@@ -19,6 +19,7 @@ import (
 	"github.com/segz7448/novabase/plugins/feeds"
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
+	"github.com/segz7448/novabase/plugins/hub"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
@@ -130,6 +131,7 @@ func main() {
 		"the directory with the NovaFunctions .js files (default: pb_functions next to the data dir)",
 	)
 	functions.MustRegister(app, functions.Config{DirVar: &functionsDir})
+	hub.MustRegister(app, hub.Config{FunctionsDir: func() string { return functionsDir }})
 
 	// MCP server (HTTP and "novabase mcp" over stdio)
 	mcp.MustRegister(app, app.RootCmd)
