@@ -12,6 +12,7 @@
 //	// @auth none|user|superuser   who may call it (default superuser)
 //	// @timeout 5                  seconds before the run is interrupted (default 10, max 120)
 //	// @methods GET,POST           allowed methods (default all)
+//	// @egress api.example.com,*.corp.io   hosts $http.send may reach (default unrestricted, "none" blocks all)
 //
 // ctx has: method, path, query, headers, params, body (parsed JSON, or text),
 // auth (the authenticated record or null) and secrets (the NB_FN_* environment
@@ -31,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -68,6 +70,7 @@ type fn struct {
 	auth     string
 	timeout  time.Duration
 	methods  map[string]bool
+	egress   []string // nil means unrestricted
 	loadedAt time.Time
 }
 
@@ -184,6 +187,13 @@ func (p *plugin) load(name string) (*fn, error) {
 				}
 				f.timeout = time.Duration(n) * time.Second
 			}
+		case "egress":
+			f.egress = []string{}
+			for _, x := range strings.Split(m[2], ",") {
+				if x = strings.ToLower(strings.TrimSpace(x)); x != "" && x != "none" {
+					f.egress = append(f.egress, x)
+				}
+			}
 		case "methods":
 			f.methods = map[string]bool{}
 			for _, x := range strings.Split(m[2], ",") {
@@ -227,6 +237,31 @@ func (p *plugin) list(e *core.RequestEvent) error {
 func (p *plugin) run(f *fn, ctx map[string]any) (result any, err error) {
 	vm := p.vms.Get().(*goja.Runtime)
 	defer p.vms.Put(vm)
+	if f.egress != nil {
+		if ho, ok := vm.Get("$http").(*goja.Object); ok {
+			orig := ho.Get("send")
+			if of, ok := goja.AssertFunction(orig); ok {
+				allowed := f.egress
+				ho.Set("send", func(call goja.FunctionCall) goja.Value {
+					raw := ""
+					if o, ok := call.Argument(0).(*goja.Object); ok && o != nil {
+						if u := o.Get("url"); u != nil {
+							raw = u.String()
+						}
+					}
+					if err := egressAllowed(allowed, raw); err != nil {
+						panic(vm.NewGoError(err))
+					}
+					v, err := of(call.This, call.Arguments...)
+					if err != nil {
+						panic(err)
+					}
+					return v
+				})
+				defer ho.Set("send", orig)
+			}
+		}
+	}
 	timer := time.AfterFunc(f.timeout, func() { vm.Interrupt("function timed out") })
 	defer func() { timer.Stop(); vm.ClearInterrupt() }()
 
@@ -406,4 +441,20 @@ func (p *plugin) call(e *core.RequestEvent) error {
 		return e.NoContent(http.StatusNoContent)
 	}
 	return e.JSON(status, result)
+}
+
+// egressAllowed reports whether rawURL targets a host on the allowlist.
+// Entries are exact hostnames or "*.suffix" wildcards; ports are ignored.
+func egressAllowed(allowed []string, rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return fmt.Errorf("egress blocked: cannot determine host of %q", rawURL)
+	}
+	h := strings.ToLower(u.Hostname())
+	for _, a := range allowed {
+		if a == h || (strings.HasPrefix(a, "*.") && strings.HasSuffix(h, a[1:])) {
+			return nil
+		}
+	}
+	return fmt.Errorf("egress blocked: host %q is not in this function's @egress allowlist", h)
 }
