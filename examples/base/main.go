@@ -16,6 +16,7 @@ import (
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
 	"github.com/segz7448/novabase/plugins/broadcast"
+	"github.com/segz7448/novabase/plugins/feeds"
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/jsvm"
@@ -142,6 +143,7 @@ func main() {
 
 	aiproxy.MustRegister(app)
 	prompts.MustRegister(app)
+	feeds.MustRegister(app)
 	uploads.MustRegister(app)
 	stats.MustRegister(app)
 
