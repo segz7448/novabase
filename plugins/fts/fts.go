@@ -90,6 +90,7 @@ func Register(app core.App) error {
 		delete(p.sig, e.Collection.Id)
 		p.mu.Unlock()
 		_, _ = e.App.DB().NewQuery("DROP TABLE IF EXISTS " + quote(tablePrefix+e.Collection.Id)).Execute()
+		_, _ = e.App.DB().NewQuery("DROP TABLE IF EXISTS " + quote(tablePrefix+e.Collection.Id+"_map")).Execute()
 		return e.Next()
 	})
 
@@ -154,16 +155,23 @@ func (p *plugin) ensure(app core.App, c *core.Collection) error {
 	for i, f := range fields {
 		cols[i] = quote(f)
 	}
+	mapTbl := quote(tableFor(c) + "_map")
 	stmts := []string{
 		"DROP TABLE IF EXISTS " + tbl,
+		"DROP TABLE IF EXISTS " + mapTbl,
+		// Turbo Engine X100: the FTS5 table cannot be searched by its record_id column
+		// without scanning every row, so each record gets a numeric rowid through this map
+		// and writes find their index row by rowid (O(log n) instead of O(n)).
+		"CREATE TABLE " + mapTbl + " (rid INTEGER PRIMARY KEY, record_id TEXT NOT NULL UNIQUE)",
+		"INSERT INTO " + mapTbl + "(record_id) SELECT id FROM " + quote(c.Name),
 		fmt.Sprintf("CREATE VIRTUAL TABLE %s USING fts5(record_id UNINDEXED, %s, tokenize='unicode61 remove_diacritics 2', prefix='2 3')", tbl, strings.Join(cols, ", ")),
 	}
 	sel := make([]string, len(fields))
 	for i, f := range fields {
 		sel[i] = "COALESCE(" + quote(f) + ", '')"
 	}
-	stmts = append(stmts, fmt.Sprintf("INSERT INTO %s(record_id, %s) SELECT id, %s FROM %s",
-		tbl, strings.Join(cols, ", "), strings.Join(sel, ", "), quote(c.Name)))
+	stmts = append(stmts, fmt.Sprintf("INSERT INTO %s(rowid, record_id, %s) SELECT m.rid, c.id, %s FROM %s c JOIN %s m ON m.record_id = c.id",
+		tbl, strings.Join(cols, ", "), strings.Join(sel, ", "), quote(c.Name), mapTbl))
 
 	for _, s := range stmts {
 		if _, err := app.DB().NewQuery(s).Execute(); err != nil {
@@ -177,6 +185,10 @@ func (p *plugin) ensure(app core.App, c *core.Collection) error {
 func (p *plugin) sameColumns(app core.App, table string, fields []string) bool {
 	var names []string
 	if err := app.DB().NewQuery("SELECT name FROM pragma_table_info({:t})").Bind(dbx.Params{"t": table}).Column(&names); err != nil || len(names) == 0 {
+		return false
+	}
+	var n int
+	if err := app.DB().NewQuery("SELECT count(*) FROM sqlite_master WHERE type='table' AND name={:t}").Bind(dbx.Params{"t": table + "_map"}).Row(&n); err != nil || n == 0 {
 		return false
 	}
 	want := append([]string{"record_id"}, fields...)
@@ -202,12 +214,28 @@ func (p *plugin) sync(app core.App, r *core.Record, deleted bool) {
 		return
 	}
 	tbl := quote(tableFor(c))
-	if _, err := app.DB().NewQuery("DELETE FROM " + tbl + " WHERE record_id = {:id}").Bind(dbx.Params{"id": r.Id}).Execute(); err != nil {
-		app.Logger().Error("fts: delete failed", "error", err)
-		return
+	mapTbl := quote(tableFor(c) + "_map")
+	var rid int64
+	err := app.DB().NewQuery("SELECT rid FROM " + mapTbl + " WHERE record_id = {:id}").Bind(dbx.Params{"id": r.Id}).Row(&rid)
+	if err == nil {
+		if _, err := app.DB().NewQuery("DELETE FROM " + tbl + " WHERE rowid = {:rid}").Bind(dbx.Params{"rid": rid}).Execute(); err != nil {
+			app.Logger().Error("fts: delete failed", "error", err)
+			return
+		}
 	}
 	if deleted {
+		if err == nil {
+			_, _ = app.DB().NewQuery("DELETE FROM " + mapTbl + " WHERE rid = {:rid}").Bind(dbx.Params{"rid": rid}).Execute()
+		}
 		return
+	}
+	if err != nil {
+		res, ierr := app.DB().NewQuery("INSERT INTO " + mapTbl + "(record_id) VALUES ({:id})").Bind(dbx.Params{"id": r.Id}).Execute()
+		if ierr != nil {
+			app.Logger().Error("fts: map insert failed", "error", ierr)
+			return
+		}
+		rid, _ = res.LastInsertId()
 	}
 	cols := make([]string, len(fields))
 	ph := make([]string, len(fields))
@@ -217,7 +245,8 @@ func (p *plugin) sync(app core.App, r *core.Record, deleted bool) {
 		ph[i] = "{:f" + strconv.Itoa(i) + "}"
 		params["f"+strconv.Itoa(i)] = r.GetString(f)
 	}
-	q := fmt.Sprintf("INSERT INTO %s(record_id, %s) VALUES ({:id}, %s)", tbl, strings.Join(cols, ", "), strings.Join(ph, ", "))
+	q := fmt.Sprintf("INSERT INTO %s(rowid, record_id, %s) VALUES ({:rid}, {:id}, %s)", tbl, strings.Join(cols, ", "), strings.Join(ph, ", "))
+	params["rid"] = rid
 	if _, err := app.DB().NewQuery(q).Bind(params).Execute(); err != nil {
 		app.Logger().Error("fts: insert failed", "error", err)
 	}

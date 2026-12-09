@@ -91,6 +91,19 @@ func fnv32(s string) uint32 {
 }
 
 func MustRegister(app core.App) {
+	// Turbo Engine X100 write path: checkpoints leave the write path. Writers no
+	// longer pause to copy the WAL; a background loop runs PASSIVE checkpoints
+	// (never blocks writers) and a TRUNCATE one when the WAL is large and idle.
+	// durability is unchanged: WAL + synchronous=NORMAL stay as they were.
+	// NB_WAL_BG=0 restores the SQLite default.
+	if os.Getenv("NB_WAL_BG") != "0" {
+		core.WALAutoCheckpoint = 0
+		app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+			go walLoop(e.App)
+			return e.Next()
+		})
+	}
+
 	// soft heap limit so a connection flood makes the GC work harder instead of
 	// letting the process grow until the OS kills it (NB_MEMLIMIT_MB, default 1024, 0 = off)
 	if os.Getenv("GOMEMLIMIT") == "" {
@@ -294,4 +307,19 @@ func (c *cache) middleware(e *core.RequestEvent) error {
 		c.mu.Unlock()
 	}
 	return err
+}
+
+func walLoop(app core.App) {
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	for range t.C {
+		var busy, logPages, ckPages int
+		if err := app.DB().NewQuery("PRAGMA wal_checkpoint(PASSIVE)").Row(&busy, &logPages, &ckPages); err != nil {
+			continue
+		}
+		// everything checkpointed and the log is big: reset it so the file shrinks
+		if logPages > 20000 && logPages == ckPages {
+			_, _ = app.DB().NewQuery("PRAGMA wal_checkpoint(RESTART)").Execute()
+		}
+	}
 }

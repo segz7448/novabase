@@ -207,7 +207,7 @@ func main() {
 
 ## Turbo Engine X100
 
-Response cache (write-invalidated, per-identity keys, miss coalescing), batched log inserts, cached SQL rewriting, pool and GC tuning, opt-in AI answer cache (`cache_ttl`, temperature 0 only). Numbers: see `docs/turbo-benchmark.md`. Env: `NB_CACHE_TTL`, `NB_GOGC`, `NB_MEMLIMIT_MB`.
+Response cache (write-invalidated, per-identity keys, miss coalescing), batched log inserts, cached SQL rewriting, pool and GC tuning, opt-in AI answer cache (`cache_ttl`, temperature 0 only). Numbers: see `docs/turbo-benchmark.md` (reads) and `docs/turbo-write-benchmark.md` (writes). Write path: search index updates by rowid instead of a full scan, WAL checkpoints run in the background (`NB_WAL_BG=0` turns that off). Env: `NB_CACHE_TTL`, `NB_GOGC`, `NB_MEMLIMIT_MB`.
 
 ## OS sandbox for agent commands
 
