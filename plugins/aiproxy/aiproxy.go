@@ -26,6 +26,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -33,6 +34,7 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
+	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
@@ -41,6 +43,7 @@ import (
 const (
 	ProvidersCollection = "_nb_ai_providers"
 	UsageCollection     = "_nb_ai_usage"
+	TracesCollection    = "_nb_ai_traces"
 	maxBody             = 4 << 20
 )
 
@@ -52,11 +55,18 @@ type plugin struct {
 // MustRegister registers the plugin and panics on error.
 func MustRegister(app core.App) {
 	p := &plugin{app: app, client: &http.Client{Timeout: 5 * time.Minute}}
+	app.OnRecordValidate(ProvidersCollection).BindFunc(func(e *core.RecordEvent) error {
+		if _, err := ParseGuardrails(e.Record.GetString("guardrails")); err != nil {
+			return fmt.Errorf("guardrails: %w", err)
+		}
+		return e.Next()
+	})
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		if err := p.ensureCollections(); err != nil {
 			return err
 		}
 		e.Router.POST("/api/novabase/ai/chat", p.chat)
+		e.Router.GET("/api/novabase/ai/traces", p.traces).Bind(apis.RequireSuperuserAuth())
 		return e.Next()
 	})
 }
@@ -73,9 +83,36 @@ func (p *plugin) ensureCollections() error {
 			&core.TextField{Name: "allowed_models"},
 			&core.BoolField{Name: "allow_users"},
 			&core.NumberField{Name: "daily_token_limit", OnlyInt: true},
+			&core.JSONField{Name: "guardrails", MaxSize: 64 << 10},
 			&core.BoolField{Name: "enabled"},
 		)
 		c.AddIndex("idx_nb_ai_providers_name", true, "name", "")
+		if err := p.app.Save(c); err != nil {
+			return err
+		}
+	}
+	if c, err := p.app.FindCollectionByNameOrId(ProvidersCollection); err == nil && c.Fields.GetByName("guardrails") == nil {
+		c.Fields.Add(&core.JSONField{Name: "guardrails", MaxSize: 64 << 10})
+		if err := p.app.Save(c); err != nil {
+			return err
+		}
+	}
+	if _, err := p.app.FindCollectionByNameOrId(TracesCollection); err != nil {
+		c := core.NewBaseCollection(TracesCollection)
+		c.System = true
+		c.Fields.Add(
+			&core.TextField{Name: "provider"},
+			&core.TextField{Name: "model"},
+			&core.TextField{Name: "caller"},
+			&core.TextField{Name: "stage"},
+			&core.TextField{Name: "action"},
+			&core.JSONField{Name: "rules", MaxSize: 64 << 10},
+			&core.JSONField{Name: "counts", MaxSize: 64 << 10},
+			&core.NumberField{Name: "chars", OnlyInt: true},
+			&core.NumberField{Name: "ms", OnlyInt: true},
+			&core.AutodateField{Name: "created", OnCreate: true},
+		)
+		c.AddIndex("idx_nb_ai_traces_created", false, "created", "")
 		if err := p.app.Save(c); err != nil {
 			return err
 		}
@@ -173,6 +210,21 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 		}
 	}
 
+	// guardrails
+	gr, gerr := ParseGuardrails(prov.GetString("guardrails"))
+	if gerr != nil {
+		return e.InternalServerError("Provider guardrails are invalid: "+gerr.Error(), nil)
+	}
+	verdict := gr.CheckInput(body)
+	gstart := time.Now()
+	if gr != nil && verdict.Action != "pass" {
+		p.trace(prov, model, caller, "input", verdict, time.Since(gstart))
+	}
+	if verdict.Action == "blocked" {
+		p.record(e, prov, model, caller, callerKind, 0, 0, 0, http.StatusUnprocessableEntity)
+		return apiErr(e, http.StatusUnprocessableEntity, "Blocked by guardrails: "+verdict.Message)
+	}
+
 	// daily token budget per caller
 	if lim := prov.GetInt("daily_token_limit"); lim > 0 {
 		day := time.Now().UTC().Format("2006-01-02")
@@ -250,6 +302,27 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 		if json.Unmarshal(b, &r) == nil {
 			pt, ct = r.Usage.P, r.Usage.C
 		}
+		if gr != nil && len(gr.OutputTripwires) > 0 && resp.StatusCode == 200 {
+			var ans struct {
+				Choices []struct {
+					Message struct {
+						Content string `json:"content"`
+					} `json:"message"`
+				} `json:"choices"`
+			}
+			_ = json.Unmarshal(b, &ans)
+			ov := &Verdict{Action: "pass", Counts: map[string]int{}}
+			for _, c := range ans.Choices {
+				gr.CheckOutput(c.Message.Content, ov)
+			}
+			if ov.Action != "pass" {
+				p.trace(prov, model, caller, "output", ov, time.Since(start))
+			}
+			if ov.Action == "blocked" {
+				p.record(e, prov, model, caller, callerKind, pt, ct, time.Since(start), http.StatusUnprocessableEntity)
+				return apiErr(e, http.StatusUnprocessableEntity, "Blocked by guardrails: "+ov.Message)
+			}
+		}
 		e.Response.WriteHeader(resp.StatusCode)
 		_, _ = e.Response.Write(b)
 	}
@@ -280,4 +353,39 @@ func (p *plugin) record(e *core.RequestEvent, prov *core.Record, model, caller, 
 	audit.Write(p.app, "create", "_ai:"+prov.GetString("name"), r.Id, caller, kind, e.RealIP(), map[string]any{
 		"model": model, "prompt_tokens": pt, "completion_tokens": ct, "ms": d.Milliseconds(), "status": status,
 	})
+}
+
+func (p *plugin) trace(prov *core.Record, model, caller, stage string, v *Verdict, d time.Duration) {
+	col, err := p.app.FindCachedCollectionByNameOrId(TracesCollection)
+	if err != nil {
+		return
+	}
+	r := core.NewRecord(col)
+	r.Set("provider", prov.GetString("name"))
+	r.Set("model", model)
+	r.Set("caller", caller)
+	r.Set("stage", stage)
+	r.Set("action", v.Action)
+	r.Set("rules", v.Rules)
+	r.Set("counts", v.Counts)
+	r.Set("chars", v.Chars)
+	r.Set("ms", d.Milliseconds())
+	if err := p.app.Save(r); err != nil {
+		p.app.Logger().Error("aiproxy: failed to save trace", "error", err)
+	}
+}
+
+// traces returns recent guardrail traces and a summary (superusers only).
+func (p *plugin) traces(e *core.RequestEvent) error {
+	recs, err := p.app.FindRecordsByFilter(TracesCollection, "", "-created", 100, 0)
+	if err != nil {
+		return e.InternalServerError("", err)
+	}
+	items := make([]map[string]any, 0, len(recs))
+	summary := map[string]int{}
+	for _, r := range recs {
+		summary[r.GetString("action")]++
+		items = append(items, r.PublicExport())
+	}
+	return e.JSON(200, map[string]any{"summary": summary, "items": items})
 }
