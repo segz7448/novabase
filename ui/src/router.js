@@ -1,6 +1,7 @@
 import { pageSuperuserLogin } from "@/auth/pageSuperuserLogin";
 import { pageCollections } from "@/collections/pageCollections";
 import { pageLogs } from "@/logs/pageLogs";
+import { pageNovabase } from "@/novabase/pageNovabase";
 import { pageApplicationSettings } from "@/settings/application/pageApplicationSettings";
 import { pageBackupsSettings } from "@/settings/backups/pageBackupsSettings";
 import { pageCronsSettings } from "@/settings/crons/pageCronsSettings";
@@ -164,6 +165,7 @@ app.routes.blank("#/auth/oauth2-redirect-failure", async (route) => {
 
 app.routes.superuserOnly("#/collections", pageCollections);
 app.routes.superuserOnly("#/logs", pageLogs);
+app.routes.superuserOnly("#/novabase", pageNovabase);
 app.routes.superuserOnly("#/settings", pageApplicationSettings);
 app.routes.superuserOnly("#/settings/mail", pageMailSettings);
 app.routes.superuserOnly("#/settings/storage", pageStorageSettings);

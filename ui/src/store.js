@@ -63,6 +63,11 @@ window.app.store = store({
             label: "Collections",
         },
         {
+            href: "#/novabase",
+            icon: "ri-dashboard-3-line",
+            label: "Dashboard",
+        },
+        {
             href: "#/logs",
             icon: "ri-bar-chart-box-line",
             label: "Logs",
