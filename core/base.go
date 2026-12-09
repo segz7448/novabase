@@ -1532,6 +1532,7 @@ func (app *BaseApp) initLogger() error {
 				sb.WriteString("INSERT INTO {{" + LogsTableName + "}} ([[id]], [[created]], [[level]], [[message]], [[data]]) VALUES ")
 				params := dbx.Params{}
 				rows := 0
+				var written []*Log
 				for _, l := range logs[start:end] {
 					model.Id = GenerateDefaultRandomId()
 					model.Level = int(l.Level)
@@ -1550,12 +1551,21 @@ func (app *BaseApp) initLogger() error {
 					rows++
 					sb.WriteString("({:i" + n + "},{:c" + n + "},{:l" + n + "},{:m" + n + "},{:d" + n + "})")
 					params["i"+n], params["c"+n], params["l"+n], params["m"+n], params["d"+n] = model.Id, row["created"], row["level"], row["message"], row["data"]
+					cp := *model
+					written = append(written, &cp)
 				}
 				if len(params) == 0 {
 					continue
 				}
 				if _, err := txApp.AuxDB().NewQuery(sb.String()).Bind(params).Execute(); err != nil {
 					log.Println("Failed to write logs", err)
+					continue
+				}
+				// keep the model hooks working: batched rows still announce themselves
+				for _, m := range written {
+					ev := new(ModelEvent)
+					ev.App, ev.Context, ev.Type, ev.Model = txApp, context.Background(), ModelEventTypeCreate, m
+					_ = app.onModelAfterCreateSuccess.Trigger(ev)
 				}
 			}
 
