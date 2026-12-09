@@ -23,6 +23,7 @@ import (
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/update"
+	"github.com/segz7448/novabase/plugins/uploads"
 	"github.com/segz7448/novabase/plugins/vector"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/osutils"
@@ -135,6 +136,8 @@ func main() {
 	app.RootCmd.PersistentFlags().IntVar(&authWindowMin, "authWindowMin", 10, "sliding window in minutes for counting failed logins")
 	app.RootCmd.PersistentFlags().IntVar(&authLockoutSec, "authLockoutSec", 60, "first lockout in seconds (doubles on repeat, max 1h)")
 	app.RootCmd.PersistentFlags().BoolVar(&authGuardOff, "authGuardOff", false, "disable per-IP login throttling")
+
+	uploads.MustRegister(app)
 
 	// per-IP login throttling (no captcha)
 	authguard.MustRegister(app, authguard.Config{Late: func(c *authguard.Config) {
