@@ -54,6 +54,8 @@ import (
 type Config struct {
 	// Dir is the folder with the .js files (default: pb_functions next to the data dir).
 	Dir string
+	// DirVar optionally points at a string that is read lazily (for CLI flags parsed after registration).
+	DirVar *string
 	// MaxBody is the largest accepted request body in bytes (default 5MB).
 	MaxBody int64
 }
@@ -130,6 +132,9 @@ func Register(app core.App, cfg Config) error {
 }
 
 func (p *plugin) dir() string {
+	if p.cfg.DirVar != nil && *p.cfg.DirVar != "" {
+		return *p.cfg.DirVar
+	}
 	if p.cfg.Dir != "" {
 		return p.cfg.Dir
 	}

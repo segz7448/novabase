@@ -17,6 +17,7 @@ import (
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
+	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/update"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/osutils"
@@ -118,12 +119,10 @@ func main() {
 		"",
 		"the directory with the NovaFunctions .js files (default: pb_functions next to the data dir)",
 	)
-	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
-		if err := e.Next(); err != nil {
-			return err
-		}
-		return functions.Register(e.App, functions.Config{Dir: functionsDir})
-	})
+	functions.MustRegister(app, functions.Config{DirVar: &functionsDir})
+
+	// durable job queues (needs functions for "function" queues)
+	queues.MustRegister(app)
 
 	// audit log of every record change
 	audit.MustRegister(app, audit.Config{})
