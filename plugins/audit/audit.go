@@ -188,3 +188,23 @@ func mustJSON(v any) []byte {
 	}
 	return b
 }
+
+// Write adds a custom entry to the audit log. Other plugins use it to record
+// events that are not record changes, for example AI proxy calls.
+func Write(app core.App, event, collection, record, actor, actorCollection, ip string, diff map[string]any) {
+	col, err := app.FindCachedCollectionByNameOrId(CollectionName)
+	if err != nil {
+		return
+	}
+	rec := core.NewRecord(col)
+	rec.Set("event", event)
+	rec.Set("collection", collection)
+	rec.Set("record", record)
+	rec.Set("actor", actor)
+	rec.Set("actor_collection", actorCollection)
+	rec.Set("ip", ip)
+	rec.Set("diff", types.JSONRaw(mustJSON(diff)))
+	if err := app.Save(rec); err != nil {
+		app.Logger().Error("audit: failed to write entry", "error", err)
+	}
+}

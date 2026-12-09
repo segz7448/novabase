@@ -11,6 +11,7 @@ import (
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/agenthooks"
+	"github.com/segz7448/novabase/plugins/aiproxy"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
@@ -138,6 +139,7 @@ func main() {
 	app.RootCmd.PersistentFlags().IntVar(&authLockoutSec, "authLockoutSec", 60, "first lockout in seconds (doubles on repeat, max 1h)")
 	app.RootCmd.PersistentFlags().BoolVar(&authGuardOff, "authGuardOff", false, "disable per-IP login throttling")
 
+	aiproxy.MustRegister(app)
 	uploads.MustRegister(app)
 	stats.MustRegister(app)
 

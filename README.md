@@ -39,6 +39,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Broadcast | Pub/sub channels over realtime with per-channel rules and replay | `plugins/broadcast` | `_nb_channels`, subscribe to `broadcast/{channel}`, `POST /api/novabase/broadcast/{channel}` |
 | Vector search | Exact cosine, dot or L2 search on a vector field, optional auto-embedding | `plugins/vector` | `_nb_vector_fields`, `POST /api/novabase/vector/{collection}/search` |
 | MCP server | Lets AI agents use your data through the Model Context Protocol, scoped by API key | `plugins/mcp` | `novabase mcp --key KEY` (stdio) or `POST /api/novabase/mcp` |
+| AI proxy | OpenAI-compatible chat proxy with server-side provider keys, per-key rate limits, daily token budgets, streaming and usage logged to the audit log | `plugins/aiproxy` | `POST /api/novabase/ai/chat`, `_nb_ai_providers`, `_nb_ai_usage` |
 | Login throttling | Per-IP lockout after repeated failed logins, no captcha | `plugins/authguard` | On by default, `--authMaxFailures`, `--authLockoutSec`, `GET /api/novabase/authguard` |
 | Resumable uploads | tus 1.0.0 uploads for large files, resume after a drop, attach to a record | `plugins/uploads` | `POST /api/novabase/uploads`, `.../{id}/attach` |
 | Scheduled S3 backups | Cron backups to any S3-compatible bucket with pruning | Built in, Settings, Backups | Set cron and S3 in the admin UI |
