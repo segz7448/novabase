@@ -1,0 +1,27 @@
+# NovaBase Python client
+
+Official client for [NovaBase](../../README.md). Sync (`NovaBase`) and async (`AsyncNovaBase`) with the same methods, typed models (pydantic), one error type (`NovaBaseError` with `status`, `message`, `data`). The two classes are generated from one template, so they cannot drift.
+
+```bash
+pip install ./clients/python      # needs httpx and pydantic
+```
+
+```python
+from novabase import NovaBase, AsyncNovaBase
+
+with NovaBase("http://127.0.0.1:8090") as nb:
+    nb.auth_with_password("users", "ada@example.com", "secret")
+    post = nb.create("posts", {"title": "hello"})
+    print(post.title, post["id"])
+    print(nb.list("posts", filter='title ~ "hel"').totalItems)
+    print(nb.chat([{"role": "user", "content": "hi"}], provider="xai").text)   # AI proxy
+    print(nb.render_prompt("greet", {"name": "Ada"}).text)                       # prompt library
+    print(nb.feed("home", limit=10).items)                                        # feed pipeline
+
+async with AsyncNovaBase("http://127.0.0.1:8090", api_key="nbk_...") as nb:
+    rec = await nb.get("posts", "RECORD_ID")
+```
+
+Covers: auth, records (list, get, first, create, update, delete, list_all), functions, queues (enqueue), broadcast publish, vector search, AI proxy chat, prompt render, feeds (items, events, mutes), health.
+
+Not covered yet: realtime subscriptions, file upload helpers, the resumable upload protocol, backups and admin settings, streaming chat. Tested by `tests/e2e_client.py` against a running binary (see the repo's proof notes).
