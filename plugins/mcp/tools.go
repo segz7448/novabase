@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/agentpolicy"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/broadcast"
 	"github.com/segz7448/novabase/plugins/functions"
@@ -90,6 +91,9 @@ func handle(app core.App, key *apikeys.Key, body []byte) any {
 			}
 			if p.Arguments == nil {
 				p.Arguments = map[string]any{}
+			}
+			if d := agentpolicy.Gate(app, key.ID, key.Name, key.Policy, t.Name, p.Arguments, t.write); d.Effect != "allow" {
+				return reply(textResult(d.Message, true))
 			}
 			res, err := safeRun(t, app, key, p.Arguments)
 			if err != nil {

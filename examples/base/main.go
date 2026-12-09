@@ -11,6 +11,7 @@ import (
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/agenthooks"
+	"github.com/segz7448/novabase/plugins/agentpolicy"
 	"github.com/segz7448/novabase/plugins/aiproxy"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
@@ -146,6 +147,7 @@ func main() {
 
 	aiproxy.MustRegister(app)
 	hybrid.MustRegister(app)
+	agentpolicy.Register(app)
 	prompts.MustRegister(app)
 	feeds.MustRegister(app)
 	uploads.MustRegister(app)

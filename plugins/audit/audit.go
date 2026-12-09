@@ -79,11 +79,19 @@ func Register(app core.App, config Config) error {
 		Func: func(e *core.RecordEvent) error { p.log(e, "delete"); return e.Next() }, Priority: 9999,
 	})
 
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		bindVerify(e)
+		return e.Next()
+	})
 	return nil
 }
 
 func (p *plugin) ensureCollection() error {
-	if _, err := p.app.FindCollectionByNameOrId(CollectionName); err == nil {
+	if c, err := p.app.FindCollectionByNameOrId(CollectionName); err == nil {
+		if c.Fields.GetByName("hash") == nil {
+			c.Fields.Add(&core.NumberField{Name: "seq", OnlyInt: true}, &core.TextField{Name: "prev_hash"}, &core.TextField{Name: "hash"}, &core.TextField{Name: "ts"})
+			return p.app.Save(c)
+		}
 		return nil
 	}
 	c := core.NewBaseCollection(CollectionName)
@@ -97,6 +105,10 @@ func (p *plugin) ensureCollection() error {
 		&core.TextField{Name: "actor_collection"},
 		&core.TextField{Name: "ip"},
 		&core.JSONField{Name: "diff", MaxSize: 2 << 20},
+		&core.NumberField{Name: "seq", OnlyInt: true},
+		&core.TextField{Name: "prev_hash"},
+		&core.TextField{Name: "hash"},
+		&core.TextField{Name: "ts"}, // hash-covered timestamp (created is set by the database layer)
 		&core.AutodateField{Name: "created", OnCreate: true},
 	)
 	c.AddIndex("idx_nb_audit_collection", false, "collection, created", "")
@@ -166,7 +178,7 @@ func (p *plugin) log(e *core.RecordEvent, event string) {
 	rec.Set("actor_collection", a.collection)
 	rec.Set("ip", a.ip)
 	rec.Set("diff", types.JSONRaw(mustJSON(diff)))
-	if err := e.App.Save(rec); err != nil {
+	if err := saveChained(e.App, rec); err != nil {
 		e.App.Logger().Error("audit: failed to write entry", "error", err)
 	}
 }
@@ -204,7 +216,7 @@ func Write(app core.App, event, collection, record, actor, actorCollection, ip s
 	rec.Set("actor_collection", actorCollection)
 	rec.Set("ip", ip)
 	rec.Set("diff", types.JSONRaw(mustJSON(diff)))
-	if err := app.Save(rec); err != nil {
+	if err := saveChained(app, rec); err != nil {
 		app.Logger().Error("audit: failed to write entry", "error", err)
 	}
 }

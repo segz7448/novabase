@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/agentpolicy"
 	"github.com/segz7448/novabase/tools/hook"
 )
 
@@ -92,8 +94,16 @@ func Register(app core.App, config Config) error {
 func (p *plugin) ensureCollection() error {
 	if c, err := p.app.FindCollectionByNameOrId(CollectionName); err == nil {
 		// add the scope fields to collections created by earlier versions
+		changed := false
 		if c.Fields.GetByName("scopes") == nil {
 			c.Fields.Add(&core.TextField{Name: "scopes"}, &core.TextField{Name: "collections"})
+			changed = true
+		}
+		if c.Fields.GetByName("policy") == nil {
+			c.Fields.Add(&core.JSONField{Name: "policy", MaxSize: 64 << 10})
+			changed = true
+		}
+		if changed {
 			return p.app.Save(c)
 		}
 		return nil
@@ -109,6 +119,7 @@ func (p *plugin) ensureCollection() error {
 		&core.BoolField{Name: "enabled"},
 		&core.TextField{Name: "scopes"},
 		&core.TextField{Name: "collections"},
+		&core.JSONField{Name: "policy", MaxSize: 64 << 10},
 		&core.DateField{Name: "last_used"},
 		&core.AutodateField{Name: "created", OnCreate: true},
 	)
@@ -250,6 +261,7 @@ func view(r *core.Record) map[string]any {
 		"enabled":        r.GetBool("enabled"),
 		"scopes":         r.GetString("scopes"),
 		"collections":    r.GetString("collections"),
+		"policy":         json.RawMessage(policyRaw(r)),
 		"last_used":      r.GetString("last_used"),
 		"created":        r.GetString("created"),
 	}
@@ -264,6 +276,8 @@ func (p *plugin) create(e *core.RequestEvent) error {
 		Scopes string `json:"scopes"`
 		// Collections limits what MCP tools may touch (comma separated, empty means all user collections).
 		Collections string `json:"collections"`
+		// Policy limits MCP tool calls, see plugins/agentpolicy.
+		Policy json.RawMessage `json:"policy"`
 	}
 	if err := e.BindBody(&body); err != nil {
 		return e.BadRequestError("Invalid body.", err)
@@ -297,6 +311,12 @@ func (p *plugin) create(e *core.RequestEvent) error {
 	rec.Set("enabled", true)
 	rec.Set("scopes", strings.TrimSpace(body.Scopes))
 	rec.Set("collections", strings.TrimSpace(body.Collections))
+	if len(body.Policy) > 0 {
+		if _, err := agentpolicy.Parse(string(body.Policy)); err != nil {
+			return e.BadRequestError("Invalid policy: "+err.Error(), nil)
+		}
+		rec.Set("policy", string(body.Policy))
+	}
 	if err := e.App.Save(rec); err != nil {
 		return e.BadRequestError("Failed to create key.", err)
 	}
@@ -323,6 +343,7 @@ type Key struct {
 	Name        string
 	Scopes      []string
 	Collections []string // empty means all user collections
+	Policy      string   // raw JSON policy, see plugins/agentpolicy
 }
 
 func split(v string) []string {
@@ -337,7 +358,7 @@ func split(v string) []string {
 
 // FromRecord converts a key record.
 func FromRecord(r *core.Record) *Key {
-	return &Key{ID: r.Id, Name: r.GetString("name"), Scopes: split(r.GetString("scopes")), Collections: split(r.GetString("collections"))}
+	return &Key{ID: r.Id, Name: r.GetString("name"), Scopes: split(r.GetString("scopes")), Collections: split(r.GetString("collections")), Policy: policyRaw(r)}
 }
 
 // FromRequest returns the key the request carried, or nil.
@@ -378,4 +399,12 @@ func (k *Key) CanCollection(name string) bool {
 		}
 	}
 	return false
+}
+
+func policyRaw(r *core.Record) string {
+	p := strings.TrimSpace(r.GetString("policy"))
+	if p == "" {
+		return "null"
+	}
+	return p
 }

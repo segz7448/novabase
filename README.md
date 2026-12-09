@@ -33,6 +33,8 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | API keys | Per-client keys with their own rate limits and instant revoke | `plugins/apikeys` | `/api/novabase/keys`, send `X-API-Key`, start with `--requireApiKey` to enforce |
 | Agent hooks | Signed webhooks or AI agent calls when records change, with retries and a delivery log | `plugins/agenthooks` | `_nb_hooks` and `_nb_hook_deliveries` collections |
 | Event rules | JSON patterns (exact, prefix, suffix, wildcard, numeric ranges, anything-but, exists, $or, array and nested matching) that make a hook fire only for matching changes, including the old record on updates | `tools/eventrules`, `pattern` field of `_nb_hooks` | `POST /api/novabase/rules/test` |
+| Agent action policy | Per API key policy on every MCP tool call: allow, deny or require human approval per tool and collection, hourly call cap, single-use approvals, every decision in the audit log | `plugins/agentpolicy`, `policy` field of `_nb_api_keys` | `/api/novabase/approvals` |
+| Tamper-evident audit | Every audit entry carries a sequence number and a hash over its content and the previous hash (HMAC with `NB_AUDIT_KEY`), verified on demand | `plugins/audit` | `GET /api/novabase/audit/verify` |
 | Presence | Realtime who-is-online with join and leave events | `plugins/presence` | `GET /api/novabase/presence`, subscribe to `novabase/presence` |
 | Full-text search | Ranked SQLite FTS5 search that respects list rules and hidden fields | `plugins/fts` | `GET /api/novabase/search/{collection}?q=term` |
 | NovaFunctions | JavaScript endpoints in the embedded VM with auth levels, timeouts and hot reload | `plugins/functions` | Put `name.js` in `pb_functions/`, call `/api/novabase/fn/{name}` |
