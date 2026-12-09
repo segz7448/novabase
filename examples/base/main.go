@@ -22,6 +22,7 @@ import (
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
+	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/stats"
 	"github.com/segz7448/novabase/plugins/update"
@@ -140,6 +141,7 @@ func main() {
 	app.RootCmd.PersistentFlags().BoolVar(&authGuardOff, "authGuardOff", false, "disable per-IP login throttling")
 
 	aiproxy.MustRegister(app)
+	prompts.MustRegister(app)
 	uploads.MustRegister(app)
 	stats.MustRegister(app)
 
