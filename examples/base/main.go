@@ -9,6 +9,7 @@ import (
 	"github.com/segz7448/novabase"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/update"
@@ -84,6 +85,9 @@ func main() {
 	// ---------------------------------------------------------------
 	// Plugins and hooks:
 	// ---------------------------------------------------------------
+
+	// audit log of every record change
+	audit.MustRegister(app, audit.Config{})
 
 	// load jsvm (pb_hooks and pb_migrations)
 	jsvm.MustRegister(app, jsvm.Config{
