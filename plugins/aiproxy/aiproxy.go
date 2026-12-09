@@ -258,7 +258,7 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 	if ttl := prov.GetInt("cache_ttl"); ttl > 0 && !stream {
 		if t, ok := body["temperature"].(float64); ok && t == 0 {
 			kb, _ := json.Marshal(body)
-			sum := sha256.Sum256(append([]byte(prov.Id+"\x00"), kb...))
+			sum := sha256.Sum256(append([]byte(prov.Id+"\x00"+callerKind+":"+caller+"\x00"), kb...))
 			cacheKey = hex.EncodeToString(sum[:])
 			if hit := p.answers.get(cacheKey); hit != nil {
 				e.Response.Header().Set("Content-Type", "application/json")
