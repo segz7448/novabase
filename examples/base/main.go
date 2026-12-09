@@ -9,6 +9,7 @@ import (
 	"github.com/segz7448/novabase"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/migratecmd"
@@ -80,11 +81,22 @@ func main() {
 		"fallback the request to index.html on missing static path, e.g. when pretty urls are used with SPA",
 	)
 
+	var apiKeysRequired bool
+	app.RootCmd.PersistentFlags().BoolVar(
+		&apiKeysRequired,
+		"requireApiKey",
+		false,
+		"require a valid X-API-Key header on every /api/ request",
+	)
+
 	app.RootCmd.ParseFlags(os.Args[1:])
 
 	// ---------------------------------------------------------------
 	// Plugins and hooks:
 	// ---------------------------------------------------------------
+
+	// per-client API keys with rate limiting (set Require to force keys on every /api/ call)
+	apikeys.MustRegister(app, apikeys.Config{Require: apiKeysRequired})
 
 	// audit log of every record change
 	audit.MustRegister(app, audit.Config{})
