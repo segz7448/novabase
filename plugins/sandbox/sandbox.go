@@ -166,6 +166,10 @@ func Run(ctx context.Context, req Request) (*Result, error) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "prlimit", args...)
+	// bwrap itself becomes PID 1 of the sandbox and its environment is readable at
+	// /proc/1/environ from inside, so it must not inherit the server environment
+	// (NB_SECRETS_KEY, API keys, ...). Give it only what it needs to run.
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
