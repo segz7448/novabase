@@ -1,0 +1,26 @@
+# Fly.io: `fly launch --copy-config --no-deploy --config deploy/fly.toml` then
+# `fly volumes create novabase_data --size 1` and `fly deploy --config deploy/fly.toml`
+app = "novabase-app"          # change to a unique name
+primary_region = "iad"
+
+[build]
+  dockerfile = "../Dockerfile"
+
+[env]
+  PORT = "8090"
+
+[http_service]
+  internal_port = 8090
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[mounts]
+  source = "novabase_data"
+  destination = "/pb_data"
+
+[[vm]]
+  memory = "256mb"
+  cpu_kind = "shared"
+  cpus = 1

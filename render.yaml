@@ -1,0 +1,11 @@
+# Render Blueprint. Click "Deploy to Render" in the README, or New > Blueprint.
+# NOTE: Render's free web service has no persistent disk, so SQLite data is lost on
+# redeploy or restart. Use it to try NovaBase. For real data use a VM (deploy/install.sh)
+# or Fly.io with a volume.
+services:
+  - type: web
+    name: novabase
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
