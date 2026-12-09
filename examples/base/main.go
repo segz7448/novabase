@@ -19,6 +19,7 @@ import (
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/plugins/vector"
 	"github.com/segz7448/novabase/plugins/update"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/osutils"
@@ -121,6 +122,9 @@ func main() {
 		"the directory with the NovaFunctions .js files (default: pb_functions next to the data dir)",
 	)
 	functions.MustRegister(app, functions.Config{DirVar: &functionsDir})
+
+	// vector similarity search
+	vector.MustRegister(app)
 
 	// pub/sub channels with per-channel rules
 	broadcast.MustRegister(app)
