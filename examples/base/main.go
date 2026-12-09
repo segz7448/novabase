@@ -22,6 +22,7 @@ import (
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/plugins/stats"
 	"github.com/segz7448/novabase/plugins/update"
 	"github.com/segz7448/novabase/plugins/uploads"
 	"github.com/segz7448/novabase/plugins/vector"
@@ -138,6 +139,7 @@ func main() {
 	app.RootCmd.PersistentFlags().BoolVar(&authGuardOff, "authGuardOff", false, "disable per-IP login throttling")
 
 	uploads.MustRegister(app)
+	stats.MustRegister(app)
 
 	// per-IP login throttling (no captcha)
 	authguard.MustRegister(app, authguard.Config{Late: func(c *authguard.Config) {
