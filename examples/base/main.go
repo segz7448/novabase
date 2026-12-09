@@ -20,6 +20,7 @@ import (
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/hub"
+	"github.com/segz7448/novabase/plugins/hybrid"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
@@ -144,6 +145,7 @@ func main() {
 	app.RootCmd.PersistentFlags().BoolVar(&authGuardOff, "authGuardOff", false, "disable per-IP login throttling")
 
 	aiproxy.MustRegister(app)
+	hybrid.MustRegister(app)
 	prompts.MustRegister(app)
 	feeds.MustRegister(app)
 	uploads.MustRegister(app)

@@ -38,6 +38,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"sync"
 	"regexp"
 	"sort"
 	"strings"
@@ -70,6 +71,7 @@ func MustRegister(app core.App) {
 // Register registers the vector search plugin.
 func Register(app core.App) error {
 	p := &plugin{app: app}
+	instances.Store(app, p)
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
@@ -510,4 +512,52 @@ func (p *plugin) search(e *core.RequestEvent) error {
 		items = []map[string]any{}
 	}
 	return e.JSON(http.StatusOK, map[string]any{"metric": c.metric, "field": c.field, "total": len(items), "items": items})
+}
+
+var instances sync.Map // core.App -> *plugin
+
+// Rank returns up to n record ids of the collection ordered by similarity to
+// the query vector, or to the embedding of text when vec is nil. field may be
+// empty to use the first registered vector field. It does not apply access
+// rules, the caller must.
+func Rank(app core.App, collection, field string, vec []float32, text string, n int) ([]string, error) {
+	v, ok := instances.Load(app)
+	if !ok {
+		return nil, errors.New("vector plugin is not registered")
+	}
+	p := v.(*plugin)
+	var c *conf
+	for _, x := range p.confs(collection) {
+		if field == "" || x.field == field {
+			x := x
+			c = &x
+			break
+		}
+	}
+	if c == nil {
+		return nil, errors.New("no vector field is registered for this collection")
+	}
+	q := vec
+	if q == nil {
+		if c.embedURL == "" {
+			return nil, errors.New("this field has no embed_url, send a vector instead")
+		}
+		var err error
+		if q, err = c.embed(text); err != nil {
+			return nil, fmt.Errorf("embedding failed: %w", err)
+		}
+	}
+	if len(q) != c.dims {
+		return nil, fmt.Errorf("vector has %d dimensions, expected %d", len(q), c.dims)
+	}
+	p.ensureTable(*c)
+	hits, err := p.top(*c, q, n)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(hits))
+	for i, h := range hits {
+		ids[i] = h.id
+	}
+	return ids, nil
 }

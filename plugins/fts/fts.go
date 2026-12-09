@@ -41,6 +41,7 @@ func MustRegister(app core.App) {
 // Register registers the full-text search plugin.
 func Register(app core.App) error {
 	p := &plugin{app: app, sig: map[string]string{}}
+	instances.Store(app, p)
 
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
@@ -308,4 +309,31 @@ func (p *plugin) search(e *core.RequestEvent) error {
 		items[i]["record"] = rec
 	}
 	return e.JSON(http.StatusOK, map[string]any{"query": e.Request.URL.Query().Get("q"), "total": len(items), "items": items})
+}
+
+var instances sync.Map // core.App -> *plugin
+
+// Rank returns up to n record ids of c ordered by BM25 relevance for q.
+// It does not apply access rules, the caller must.
+func Rank(app core.App, c *core.Collection, q string, n int) ([]string, error) {
+	v, ok := instances.Load(app)
+	if !ok {
+		return nil, fmt.Errorf("fts plugin is not registered")
+	}
+	p := v.(*plugin)
+	if len(searchable(c)) == 0 {
+		return nil, fmt.Errorf("collection has no searchable text fields")
+	}
+	if err := p.ensure(app, c); err != nil {
+		return nil, err
+	}
+	match := matchQuery(q)
+	if match == "" {
+		return nil, fmt.Errorf("empty query")
+	}
+	tbl := quote(tableFor(c))
+	var ids []string
+	err := app.DB().NewQuery(fmt.Sprintf(`SELECT record_id FROM %[1]s WHERE %[1]s MATCH {:m} ORDER BY bm25(%[1]s) LIMIT {:l}`, tbl)).
+		Bind(dbx.Params{"m": match, "l": n}).Column(&ids)
+	return ids, err
 }
