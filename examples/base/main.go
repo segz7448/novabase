@@ -13,6 +13,7 @@ import (
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/fts"
+	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
@@ -109,6 +110,20 @@ func main() {
 
 	// full-text search (SQLite FTS5)
 	fts.MustRegister(app)
+
+	var functionsDir string
+	app.RootCmd.PersistentFlags().StringVar(
+		&functionsDir,
+		"functionsDir",
+		"",
+		"the directory with the NovaFunctions .js files (default: pb_functions next to the data dir)",
+	)
+	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
+		if err := e.Next(); err != nil {
+			return err
+		}
+		return functions.Register(e.App, functions.Config{Dir: functionsDir})
+	})
 
 	// audit log of every record change
 	audit.MustRegister(app, audit.Config{})

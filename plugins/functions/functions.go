@@ -1,0 +1,404 @@
+// Package functions runs your own JavaScript endpoints inside NovaBase.
+//
+// Put a file such as pb_functions/hello.js next to the data directory and call
+// it at /api/novabase/fn/hello. The file is the body of a function that gets
+// one argument, ctx, and returns the response:
+//
+//	// @auth user
+//	return { greeting: "hi " + (ctx.auth ? ctx.auth.email : "stranger") };
+//
+// Supported header comments (first lines of the file):
+//
+//	// @auth none|user|superuser   who may call it (default superuser)
+//	// @timeout 5                  seconds before the run is interrupted (default 10, max 120)
+//	// @methods GET,POST           allowed methods (default all)
+//
+// ctx has: method, path, query, headers, params, body (parsed JSON, or text),
+// auth (the authenticated record or null) and secrets (the NB_FN_* environment
+// variables, with the prefix removed).
+//
+// The return value is sent as JSON. To control the status or headers return
+// {status: 201, headers: {...}, body: ...}.
+//
+// Functions run in the same goja VM as the pb_hooks plugin, so $app, $http,
+// $security, $os and the other JS bindings are available. Files are re-read
+// when they change, no restart is needed.
+package functions
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dop251/goja"
+	"github.com/dop251/goja_nodejs/buffer"
+	"github.com/dop251/goja_nodejs/console"
+	"github.com/dop251/goja_nodejs/process"
+	"github.com/dop251/goja_nodejs/require"
+	"github.com/segz7448/novabase/apis"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/jsvm"
+)
+
+// Config is the plugin configuration.
+type Config struct {
+	// Dir is the folder with the .js files (default: pb_functions next to the data dir).
+	Dir string
+	// MaxBody is the largest accepted request body in bytes (default 5MB).
+	MaxBody int64
+}
+
+var nameRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+type fn struct {
+	prog     *goja.Program
+	mod      time.Time
+	auth     string
+	timeout  time.Duration
+	methods  map[string]bool
+	loadedAt time.Time
+}
+
+type plugin struct {
+	app    core.App
+	cfg    Config
+	mu     sync.Mutex
+	cache  map[string]*fn
+	vms    sync.Pool
+	secret map[string]string
+}
+
+// MustRegister registers the plugin and panics on error.
+func MustRegister(app core.App, cfg Config) {
+	if err := Register(app, cfg); err != nil {
+		panic(err)
+	}
+}
+
+// Register registers the functions plugin.
+func Register(app core.App, cfg Config) error {
+	if cfg.MaxBody <= 0 {
+		cfg.MaxBody = 5 << 20
+	}
+	p := &plugin{app: app, cfg: cfg, cache: map[string]*fn{}, secret: map[string]string{}}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "NB_FN_") {
+			k, v, _ := strings.Cut(kv, "=")
+			p.secret[strings.TrimPrefix(k, "NB_FN_")] = v
+		}
+	}
+	instances.Store(app, p)
+	registry := new(require.Registry)
+	p.vms.New = func() any {
+		vm := goja.New()
+		registry.Enable(vm)
+		console.Enable(vm)
+		process.Enable(vm)
+		buffer.Enable(vm)
+		jsvm.BindCore(vm)
+		jsvm.BindDbx(vm)
+		jsvm.BindSecurity(vm)
+		jsvm.BindOS(vm)
+		jsvm.BindFilepath(vm)
+		jsvm.BindHTTP(vm)
+		jsvm.BindFilesystem(vm)
+		jsvm.BindForms(vm)
+		jsvm.BindMails(vm)
+		jsvm.BindApis(vm)
+		vm.Set("$app", app)
+		return vm
+	}
+
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+			e.Router.Route(m, "/api/novabase/fn/{name}", p.call)
+		}
+		e.Router.GET("/api/novabase/functions", p.list).Bind(apis.RequireSuperuserAuth())
+		return e.Next()
+	})
+	return nil
+}
+
+func (p *plugin) dir() string {
+	if p.cfg.Dir != "" {
+		return p.cfg.Dir
+	}
+	return filepath.Join(filepath.Dir(p.app.DataDir()), "pb_functions")
+}
+
+var headerRe = regexp.MustCompile(`^//\s*@(\w+)\s+(.+?)\s*$`)
+
+func (p *plugin) load(name string) (*fn, error) {
+	path := filepath.Join(p.dir(), name+".js")
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if f, ok := p.cache[name]; ok && f.mod.Equal(st.ModTime()) {
+		return f, nil
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	f := &fn{mod: st.ModTime(), auth: "superuser", timeout: 10 * time.Second, loadedAt: time.Now()}
+	for _, line := range strings.Split(string(src), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		m := headerRe.FindStringSubmatch(line)
+		if m == nil {
+			if strings.HasPrefix(line, "//") {
+				continue
+			}
+			break
+		}
+		switch m[1] {
+		case "auth":
+			switch m[2] {
+			case "none", "user", "superuser":
+				f.auth = m[2]
+			}
+		case "timeout":
+			if n, err := strconv.Atoi(m[2]); err == nil && n > 0 {
+				if n > 120 {
+					n = 120
+				}
+				f.timeout = time.Duration(n) * time.Second
+			}
+		case "methods":
+			f.methods = map[string]bool{}
+			for _, x := range strings.Split(m[2], ",") {
+				f.methods[strings.ToUpper(strings.TrimSpace(x))] = true
+			}
+		}
+	}
+	f.prog, err = goja.Compile(name+".js", "(function(ctx){\n"+string(src)+"\n})", false)
+	if err != nil {
+		return nil, fmt.Errorf("compile error: %w", err)
+	}
+	p.cache[name] = f
+	return f, nil
+}
+
+func (p *plugin) list(e *core.RequestEvent) error {
+	entries, _ := os.ReadDir(p.dir())
+	out := []map[string]any{}
+	for _, en := range entries {
+		if en.IsDir() || !strings.HasSuffix(en.Name(), ".js") {
+			continue
+		}
+		name := strings.TrimSuffix(en.Name(), ".js")
+		if !nameRegex.MatchString(name) {
+			continue
+		}
+		item := map[string]any{"name": name, "url": "/api/novabase/fn/" + name}
+		if f, err := p.load(name); err != nil {
+			item["error"] = err.Error()
+		} else {
+			item["auth"] = f.auth
+			item["timeout"] = f.timeout.Seconds()
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i]["name"].(string) < out[j]["name"].(string) })
+	return e.JSON(http.StatusOK, map[string]any{"functions": out})
+}
+
+// run executes the function with the given ctx and returns its raw result.
+func (p *plugin) run(f *fn, ctx map[string]any) (result any, err error) {
+	vm := p.vms.Get().(*goja.Runtime)
+	defer p.vms.Put(vm)
+	timer := time.AfterFunc(f.timeout, func() { vm.Interrupt("function timed out") })
+	defer func() { timer.Stop(); vm.ClearInterrupt() }()
+
+	err = func() (rerr error) {
+		defer func() {
+			if r := recover(); r != nil {
+				rerr = fmt.Errorf("%v", r)
+			}
+		}()
+		fv, err := vm.RunProgram(f.prog)
+		if err != nil {
+			return err
+		}
+		callable, ok := goja.AssertFunction(fv)
+		if !ok {
+			return errors.New("invalid function")
+		}
+		v, err := callable(goja.Undefined(), vm.ToValue(ctx))
+		if err != nil {
+			return err
+		}
+		// support async functions / promises by running pending jobs
+		if pr, ok := v.Export().(*goja.Promise); ok {
+			switch pr.State() {
+			case goja.PromiseStateRejected:
+				return fmt.Errorf("%v", pr.Result().Export())
+			case goja.PromiseStatePending:
+				return errors.New("promises that never settle synchronously are not supported")
+			}
+			v = pr.Result()
+		}
+		if v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			result = v.Export()
+		}
+		return nil
+	}()
+	return result, err
+}
+
+var instances sync.Map // core.App -> *plugin
+
+// Invoke runs a NovaFunction from Go code (for example a queue worker) as the
+// system, skipping the @auth check. body is exposed as ctx.body.
+func Invoke(app core.App, name string, body any) (any, error) {
+	v, ok := instances.Load(app)
+	if !ok {
+		return nil, errors.New("functions plugin is not registered")
+	}
+	p := v.(*plugin)
+	if !nameRegex.MatchString(name) {
+		return nil, errors.New("invalid function name")
+	}
+	f, err := p.load(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx := map[string]any{"method": "POST", "path": "/api/novabase/fn/" + name, "query": map[string]any{}, "headers": map[string]string{}, "body": body, "auth": nil, "secrets": p.secret, "system": true}
+	res, err := p.run(f, ctx)
+	if m, ok := res.(map[string]any); ok {
+		if _, has := m["body"]; has {
+			res = m["body"]
+		}
+	}
+	return res, err
+}
+
+func (p *plugin) call(e *core.RequestEvent) error {
+	name := e.Request.PathValue("name")
+	if !nameRegex.MatchString(name) {
+		return e.NotFoundError("", nil)
+	}
+	f, err := p.load(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return e.NotFoundError("Function not found.", nil)
+		}
+		return e.InternalServerError("Function failed to load: "+err.Error(), nil)
+	}
+	if f.methods != nil && !f.methods[e.Request.Method] {
+		return e.JSON(http.StatusMethodNotAllowed, map[string]any{"status": 405, "message": "Method not allowed.", "data": map[string]any{}})
+	}
+	switch f.auth {
+	case "user":
+		if e.Auth == nil {
+			return e.UnauthorizedError("The request requires valid record authorization token.", nil)
+		}
+	case "superuser":
+		if !e.HasSuperuserAuth() {
+			return e.ForbiddenError("The request requires superuser authorization.", nil)
+		}
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(e.Request.Body, p.cfg.MaxBody+1))
+	if err != nil {
+		return e.BadRequestError("", err)
+	}
+	if int64(len(raw)) > p.cfg.MaxBody {
+		return e.JSON(http.StatusRequestEntityTooLarge, map[string]any{"status": 413, "message": "Request body too large.", "data": map[string]any{}})
+	}
+	var body any = string(raw)
+	if len(raw) > 0 {
+		var parsed any
+		if json.Unmarshal(raw, &parsed) == nil {
+			body = parsed
+		}
+	}
+	headers := map[string]string{}
+	for k, v := range e.Request.Header {
+		lk := strings.ToLower(k)
+		if lk == "authorization" || lk == "cookie" || lk == "x-api-key" {
+			continue
+		}
+		headers[lk] = strings.Join(v, ",")
+	}
+	query := map[string]any{}
+	for k, v := range e.Request.URL.Query() {
+		if len(v) == 1 {
+			query[k] = v[0]
+		} else {
+			query[k] = v
+		}
+	}
+
+	var auth any
+	if e.Auth != nil {
+		pub := e.Auth.PublicExport()
+		pub["collectionName"] = e.Auth.Collection().Name
+		pub["email"] = e.Auth.Email()
+		auth = pub
+	}
+	ctx := map[string]any{
+		"method":  e.Request.Method,
+		"path":    e.Request.URL.Path,
+		"query":   query,
+		"headers": headers,
+		"body":    body,
+		"auth":    auth,
+		"secrets": p.secret,
+	}
+
+	started := time.Now()
+	result, err := p.run(f, ctx)
+	took := time.Since(started)
+	e.Response.Header().Set("X-NovaBase-Fn-Time", took.Round(time.Millisecond).String())
+	if err != nil {
+		p.app.Logger().Error("function failed", "function", name, "error", err.Error())
+		msg := err.Error()
+		if len(msg) > 300 {
+			msg = msg[:300]
+		}
+		return e.JSON(http.StatusInternalServerError, map[string]any{"status": 500, "message": "Function error: " + msg, "data": map[string]any{}})
+	}
+
+	status := http.StatusOK
+	if m, ok := result.(map[string]any); ok {
+		if st, ok := m["status"]; ok {
+			if _, hasBody := m["body"]; hasBody || len(m) <= 2 {
+				switch n := st.(type) {
+				case int64:
+					status = int(n)
+				case float64:
+					status = int(n)
+				}
+				if h, ok := m["headers"].(map[string]any); ok {
+					for k, v := range h {
+						e.Response.Header().Set(k, fmt.Sprint(v))
+					}
+				}
+				result = m["body"]
+			}
+		}
+	}
+	if status < 100 || status > 599 {
+		status = http.StatusOK
+	}
+	if result == nil {
+		return e.NoContent(http.StatusNoContent)
+	}
+	return e.JSON(status, result)
+}
