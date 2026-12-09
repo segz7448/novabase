@@ -12,6 +12,7 @@
 //	// @auth none|user|superuser   who may call it (default superuser)
 //	// @timeout 5                  seconds before the run is interrupted (default 10, max 120)
 //	// @methods GET,POST           allowed methods (default all)
+//	// @secrets API_KEY,DB_PASS    stored encrypted secrets exposed in ctx.secrets (see secrets.go)
 //	// @egress api.example.com,*.corp.io   hosts $http.send may reach (default unrestricted, "none" blocks all)
 //
 // ctx has: method, path, query, headers, params, body (parsed JSON, or text),
@@ -71,6 +72,7 @@ type fn struct {
 	timeout  time.Duration
 	methods  map[string]bool
 	egress   []string // nil means unrestricted
+	secrets  []string // stored secrets this function may read
 	loadedAt time.Time
 }
 
@@ -128,6 +130,10 @@ func Register(app core.App, cfg Config) error {
 		for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 			e.Router.Route(m, "/api/novabase/fn/{name}", p.call)
 		}
+		if err := p.ensureSecrets(); err != nil {
+			return err
+		}
+		p.bindSecretRoutes(e)
 		e.Router.GET("/api/novabase/functions", p.list).Bind(apis.RequireSuperuserAuth())
 		return e.Next()
 	})
@@ -187,6 +193,8 @@ func (p *plugin) load(name string) (*fn, error) {
 				}
 				f.timeout = time.Duration(n) * time.Second
 			}
+		case "secrets":
+			f.secrets = parseNames(m[2])
 		case "egress":
 			f.egress = []string{}
 			for _, x := range strings.Split(m[2], ",") {
@@ -318,7 +326,7 @@ func Invoke(app core.App, name string, body any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx := map[string]any{"method": "POST", "path": "/api/novabase/fn/" + name, "query": map[string]any{}, "headers": map[string]string{}, "body": body, "auth": nil, "secrets": p.secret, "system": true}
+	ctx := map[string]any{"method": "POST", "path": "/api/novabase/fn/" + name, "query": map[string]any{}, "headers": map[string]string{}, "body": body, "auth": nil, "secrets": p.secretsFor(f), "system": true}
 	res, err := p.run(f, ctx)
 	if m, ok := res.(map[string]any); ok {
 		if _, has := m["body"]; has {
@@ -399,7 +407,7 @@ func (p *plugin) call(e *core.RequestEvent) error {
 		"headers": headers,
 		"body":    body,
 		"auth":    auth,
-		"secrets": p.secret,
+		"secrets": p.secretsFor(f),
 	}
 
 	started := time.Now()
