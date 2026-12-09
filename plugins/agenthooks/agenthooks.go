@@ -22,7 +22,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/eventrules"
 	"github.com/segz7448/novabase/tools/hook"
 )
 
@@ -77,6 +79,32 @@ func Register(app core.App, config Config) error {
 		return p.ensureCollections()
 	})
 
+	app.OnRecordValidate(HooksCollection).BindFunc(func(e *core.RecordEvent) error {
+		if raw := strings.TrimSpace(e.Record.GetString("pattern")); raw != "" && raw != "null" {
+			if err := eventrules.Validate([]byte(raw)); err != nil {
+				return fmt.Errorf("pattern: %w", err)
+			}
+		}
+		return e.Next()
+	})
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		e.Router.POST("/api/novabase/rules/test", func(re *core.RequestEvent) error {
+			var in struct {
+				Pattern map[string]any `json:"pattern"`
+				Event   map[string]any `json:"event"`
+			}
+			if err := re.BindBody(&in); err != nil || in.Pattern == nil || in.Event == nil {
+				return re.BadRequestError("Body needs pattern and event objects.", nil)
+			}
+			raw, _ := json.Marshal(in.Pattern)
+			if err := eventrules.Validate(raw); err != nil {
+				return re.BadRequestError(err.Error(), nil)
+			}
+			return re.JSON(200, map[string]any{"match": eventrules.Match(in.Pattern, in.Event)})
+		}).Bind(apis.RequireSuperuserAuth())
+		return e.Next()
+	})
+
 	for _, ev := range []struct {
 		name string
 		h    *hook.TaggedHook[*core.RecordEvent]
@@ -110,9 +138,16 @@ func (p *plugin) ensureCollections() error {
 			&core.TextField{Name: "prompt"},
 			&core.TextField{Name: "secret", Hidden: true},
 			&core.JSONField{Name: "headers", MaxSize: 64 << 10},
+			&core.JSONField{Name: "pattern", MaxSize: 64 << 10}, // optional event rule, see tools/eventrules
 			&core.BoolField{Name: "enabled"},
 			&core.AutodateField{Name: "created", OnCreate: true},
 		)
+		if err := p.app.Save(c); err != nil {
+			return err
+		}
+	}
+	if c, err := p.app.FindCollectionByNameOrId(HooksCollection); err == nil && c.Fields.GetByName("pattern") == nil {
+		c.Fields.Add(&core.JSONField{Name: "pattern", MaxSize: 64 << 10})
 		if err := p.app.Save(c); err != nil {
 			return err
 		}
@@ -173,6 +208,16 @@ func (p *plugin) dispatch(e *core.RecordEvent, event string) {
 		}
 		if !contains(h.GetStringSlice("events"), event) {
 			continue
+		}
+		if raw := strings.TrimSpace(h.GetString("pattern")); raw != "" && raw != "null" {
+			doc := map[string]any{"event": event, "collection": col.Name, "record": e.Record.PublicExport()}
+			if event == "update" {
+				doc["old"] = e.Record.Original().PublicExport()
+			}
+			b, _ := json.Marshal(doc)
+			if !eventrules.MatchJSON([]byte(raw), b) {
+				continue
+			}
 		}
 		pl := Payload{
 			Event:      event,

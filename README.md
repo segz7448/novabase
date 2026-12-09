@@ -32,6 +32,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Audit log | Append-only record of every create, update and delete, with actor, IP and a field diff | `plugins/audit` | Read the `_nb_audit` collection as superuser |
 | API keys | Per-client keys with their own rate limits and instant revoke | `plugins/apikeys` | `/api/novabase/keys`, send `X-API-Key`, start with `--requireApiKey` to enforce |
 | Agent hooks | Signed webhooks or AI agent calls when records change, with retries and a delivery log | `plugins/agenthooks` | `_nb_hooks` and `_nb_hook_deliveries` collections |
+| Event rules | JSON patterns (exact, prefix, suffix, wildcard, numeric ranges, anything-but, exists, $or, array and nested matching) that make a hook fire only for matching changes, including the old record on updates | `tools/eventrules`, `pattern` field of `_nb_hooks` | `POST /api/novabase/rules/test` |
 | Presence | Realtime who-is-online with join and leave events | `plugins/presence` | `GET /api/novabase/presence`, subscribe to `novabase/presence` |
 | Full-text search | Ranked SQLite FTS5 search that respects list rules and hidden fields | `plugins/fts` | `GET /api/novabase/search/{collection}?q=term` |
 | NovaFunctions | JavaScript endpoints in the embedded VM with auth levels, timeouts and hot reload | `plugins/functions` | Put `name.js` in `pb_functions/`, call `/api/novabase/fn/{name}` |

@@ -18,3 +18,5 @@ CHANGELOG.html
 CHANGELOG_16_22.html
 CHANGELOG_8_15.html
 LICENSE.html
+clients/python/build/
+clients/python/*.egg-info/
