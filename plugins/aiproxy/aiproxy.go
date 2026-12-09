@@ -25,12 +25,15 @@ package aiproxy
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -48,8 +51,9 @@ const (
 )
 
 type plugin struct {
-	app    core.App
-	client *http.Client
+	app     core.App
+	client  *http.Client
+	answers answerCache
 }
 
 // MustRegister registers the plugin and panics on error.
@@ -84,6 +88,7 @@ func (p *plugin) ensureCollections() error {
 			&core.BoolField{Name: "allow_users"},
 			&core.NumberField{Name: "daily_token_limit", OnlyInt: true},
 			&core.JSONField{Name: "guardrails", MaxSize: 64 << 10},
+			&core.NumberField{Name: "cache_ttl", OnlyInt: true}, // seconds, 0 = off
 			&core.BoolField{Name: "enabled"},
 		)
 		c.AddIndex("idx_nb_ai_providers_name", true, "name", "")
@@ -91,8 +96,13 @@ func (p *plugin) ensureCollections() error {
 			return err
 		}
 	}
-	if c, err := p.app.FindCollectionByNameOrId(ProvidersCollection); err == nil && c.Fields.GetByName("guardrails") == nil {
-		c.Fields.Add(&core.JSONField{Name: "guardrails", MaxSize: 64 << 10})
+	if c, err := p.app.FindCollectionByNameOrId(ProvidersCollection); err == nil && (c.Fields.GetByName("guardrails") == nil || c.Fields.GetByName("cache_ttl") == nil) {
+		if c.Fields.GetByName("guardrails") == nil {
+			c.Fields.Add(&core.JSONField{Name: "guardrails", MaxSize: 64 << 10})
+		}
+		if c.Fields.GetByName("cache_ttl") == nil {
+			c.Fields.Add(&core.NumberField{Name: "cache_ttl", OnlyInt: true})
+		}
 		if err := p.app.Save(c); err != nil {
 			return err
 		}
@@ -239,6 +249,27 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 	}
 
 	stream, _ := body["stream"].(bool)
+
+	// answer cache (opt in per provider with cache_ttl seconds). Only
+	// non-streamed calls with temperature explicitly 0 are cached, because those
+	// are the ones where the same prompt is expected to give the same answer.
+	// Guardrails and the token budget above run on every call, hits included.
+	cacheKey := ""
+	if ttl := prov.GetInt("cache_ttl"); ttl > 0 && !stream {
+		if t, ok := body["temperature"].(float64); ok && t == 0 {
+			kb, _ := json.Marshal(body)
+			sum := sha256.Sum256(append([]byte(prov.Id+"\x00"), kb...))
+			cacheKey = hex.EncodeToString(sum[:])
+			if hit := p.answers.get(cacheKey); hit != nil {
+				e.Response.Header().Set("Content-Type", "application/json")
+				e.Response.Header().Set("X-NovaBase-Cache", "hit")
+				e.Response.WriteHeader(http.StatusOK)
+				_, _ = e.Response.Write(hit)
+				p.record(e, prov, model, caller, callerKind, 0, 0, 0, http.StatusOK)
+				return nil
+			}
+		}
+	}
 	if stream {
 		// ask for usage in the final chunk where the provider supports it
 		body["stream_options"] = map[string]any{"include_usage": true}
@@ -323,6 +354,10 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 				return apiErr(e, http.StatusUnprocessableEntity, "Blocked by guardrails: "+ov.Message)
 			}
 		}
+		if cacheKey != "" && resp.StatusCode == 200 {
+			p.answers.put(cacheKey, b, time.Duration(prov.GetInt("cache_ttl"))*time.Second)
+			e.Response.Header().Set("X-NovaBase-Cache", "miss")
+		}
 		e.Response.WriteHeader(resp.StatusCode)
 		_, _ = e.Response.Write(b)
 	}
@@ -388,4 +423,40 @@ func (p *plugin) traces(e *core.RequestEvent) error {
 		items = append(items, r.PublicExport())
 	}
 	return e.JSON(200, map[string]any{"summary": summary, "items": items})
+}
+
+// answerCache holds complete provider answers for a short time.
+type answerCache struct {
+	mu sync.Mutex
+	m  map[string]answer
+	n  int
+}
+
+type answer struct {
+	body    []byte
+	expires time.Time
+}
+
+func (c *answerCache) get(k string) []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a, ok := c.m[k]
+	if !ok || time.Now().After(a.expires) {
+		delete(c.m, k)
+		return nil
+	}
+	return a.body
+}
+
+func (c *answerCache) put(k string, b []byte, ttl time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil || c.n > 2000 || len(b) > 1<<20 {
+		c.m, c.n = map[string]answer{}, 0
+	}
+	if len(b) > 1<<20 {
+		return
+	}
+	c.m[k] = answer{b, time.Now().Add(ttl)}
+	c.n++
 }

@@ -88,8 +88,17 @@ func Register(app core.App, config Config) error {
 
 func (p *plugin) ensureCollection() error {
 	if c, err := p.app.FindCollectionByNameOrId(CollectionName); err == nil {
+		changed := false
 		if c.Fields.GetByName("hash") == nil {
 			c.Fields.Add(&core.NumberField{Name: "seq", OnlyInt: true}, &core.TextField{Name: "prev_hash"}, &core.TextField{Name: "hash"}, &core.TextField{Name: "ts"})
+			changed = true
+		}
+		// chain head lookup is "latest seq": without this index every write scans the table
+		if c.GetIndex("idx_nb_audit_seq") == "" {
+			c.AddIndex("idx_nb_audit_seq", false, "seq", "")
+			changed = true
+		}
+		if changed {
 			return p.app.Save(c)
 		}
 		return nil
@@ -113,6 +122,7 @@ func (p *plugin) ensureCollection() error {
 	)
 	c.AddIndex("idx_nb_audit_collection", false, "collection, created", "")
 	c.AddIndex("idx_nb_audit_record", false, "record", "")
+	c.AddIndex("idx_nb_audit_seq", false, "seq", "")
 	return p.app.Save(c)
 }
 

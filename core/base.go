@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1516,18 +1517,45 @@ func (app *BaseApp) initLogger() error {
 		// note: based on several local tests there is no
 		// significant performance difference between small number
 		// of separate write queries vs 1 big INSERT
+		//
+		// NovaBase: rows are written with multi-row INSERT statements inside
+		// one transaction instead of one full model save per log.
 		app.AuxRunInTransaction(func(txApp App) error {
 			model := &Log{}
-			for _, l := range logs {
-				model.MarkAsNew()
-				model.Id = GenerateDefaultRandomId()
-				model.Level = int(l.Level)
-				model.Message = l.Message
-				model.Data = l.Data
-				model.Created, _ = types.ParseDateTime(l.Time)
-
-				if err := txApp.AuxSave(model); err != nil {
-					log.Println("Failed to write log", model, err)
+			const chunk = 100
+			for start := 0; start < len(logs); start += chunk {
+				end := start + chunk
+				if end > len(logs) {
+					end = len(logs)
+				}
+				var sb strings.Builder
+				sb.WriteString("INSERT INTO {{" + LogsTableName + "}} ([[id]], [[created]], [[level]], [[message]], [[data]]) VALUES ")
+				params := dbx.Params{}
+				rows := 0
+				for _, l := range logs[start:end] {
+					model.Id = GenerateDefaultRandomId()
+					model.Level = int(l.Level)
+					model.Message = l.Message
+					model.Data = l.Data
+					model.Created, _ = types.ParseDateTime(l.Time)
+					row, err := model.DBExport(txApp)
+					if err != nil {
+						log.Println("Failed to write log", model, err)
+						continue
+					}
+					if rows > 0 {
+						sb.WriteString(",")
+					}
+					n := strconv.Itoa(rows)
+					rows++
+					sb.WriteString("({:i" + n + "},{:c" + n + "},{:l" + n + "},{:m" + n + "},{:d" + n + "})")
+					params["i"+n], params["c"+n], params["l"+n], params["m"+n], params["d"+n] = model.Id, row["created"], row["level"], row["message"], row["data"]
+				}
+				if len(params) == 0 {
+					continue
+				}
+				if _, err := txApp.AuxDB().NewQuery(sb.String()).Bind(params).Execute(); err != nil {
+					log.Println("Failed to write logs", err)
 				}
 			}
 

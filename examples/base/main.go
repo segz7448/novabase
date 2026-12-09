@@ -3,8 +3,10 @@ package main
 import (
 	"log"
 	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/segz7448/novabase"
@@ -29,6 +31,7 @@ import (
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/stats"
+	"github.com/segz7448/novabase/plugins/turbo"
 	"github.com/segz7448/novabase/plugins/update"
 	"github.com/segz7448/novabase/plugins/uploads"
 	"github.com/segz7448/novabase/plugins/vector"
@@ -37,7 +40,18 @@ import (
 )
 
 func main() {
-	app := novabase.New()
+	// keep more warm database connections: under many concurrent requests the
+	// default of 15 idle connections makes the pool open and close connections
+	app := novabase.NewWithConfig(novabase.Config{
+		DefaultDev:       strings.HasPrefix(os.Args[0], os.TempDir()+"/go-build"),
+		DataMaxIdleConns: 64,
+		AuxMaxIdleConns:  8,
+	})
+
+	// opt-in profiling endpoint, for example NB_PPROF=127.0.0.1:6060
+	if addr := os.Getenv("NB_PPROF"); addr != "" {
+		go func() { log.Println(http.ListenAndServe(addr, nil)) }()
+	}
 
 	// ---------------------------------------------------------------
 	// Optional plugin flags:
@@ -148,6 +162,7 @@ func main() {
 	aiproxy.MustRegister(app)
 	hybrid.MustRegister(app)
 	agentpolicy.Register(app)
+	turbo.MustRegister(app)
 	prompts.MustRegister(app)
 	feeds.MustRegister(app)
 	uploads.MustRegister(app)

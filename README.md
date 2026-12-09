@@ -204,3 +204,7 @@ func main() {
 | Data directory (`pb_data`), `pb_` names | Unchanged, same as upstream |
 | JS and Dart SDKs | Still the upstream PocketBase SDKs, which work against the same API |
 | Version | Pre-1.0, no backward compatibility guarantee |
+
+## Turbo Engine X100
+
+Response cache (write-invalidated, per-identity keys, miss coalescing), batched log inserts, cached SQL rewriting, pool and GC tuning, opt-in AI answer cache (`cache_ttl`, temperature 0 only). Numbers: see `docs/turbo-benchmark.md`. Env: `NB_CACHE_TTL`, `NB_GOGC`, `NB_MEMLIMIT_MB`.
