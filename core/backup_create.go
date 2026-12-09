@@ -89,7 +89,7 @@ func (app *BaseApp) CreateBackup(ctx context.Context, name string) error {
 
 	return app.OnBackupCreate().Trigger(event, func(e *BackupEvent) error {
 		if e.Name == "" {
-			e.Name = generateBackupName(e.App, "pb_backup_")
+			e.Name = generateBackupName(e.App, "nb_backup_")
 		}
 
 		app.Logger().Debug("[" + e.Name + "] zip archive started")
@@ -97,7 +97,7 @@ func (app *BaseApp) CreateBackup(ctx context.Context, name string) error {
 		// create backup zip
 		// (it needs to be inside the current pb_data to avoid "cross-device link" errors)
 		// -----------------------------------------------------------
-		tempZipPath := filepath.Join(app.DataDir(), LocalTempDirName, "pb_backup_"+security.PseudorandomString(6))
+		tempZipPath := filepath.Join(app.DataDir(), LocalTempDirName, "nb_backup_"+security.PseudorandomString(6))
 		err := createZip(e, tempZipPath)
 		if err != nil {
 			return err
