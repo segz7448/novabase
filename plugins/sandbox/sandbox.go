@@ -72,7 +72,7 @@ func Available() error {
 	if _, err := exec.LookPath("prlimit"); err != nil {
 		return errors.New("prlimit is not installed on this server")
 	}
-	out, err := exec.Command("bwrap", "--unshare-all", "--ro-bind", "/usr", "/usr", "--dev", "/dev", "--proc", "/proc", "/usr/bin/true").CombinedOutput()
+	out, err := exec.Command("bwrap", "--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("the kernel does not allow unprivileged sandboxes here: %s", strings.TrimSpace(string(out)))
 	}

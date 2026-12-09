@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/segz7448/novabase/plugins/broadcast"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/plugins/sandbox"
 )
 
 type tool struct {
@@ -265,6 +267,19 @@ func tools() []tool {
 					return nil, err
 				}
 				return r.PublicExport(), nil
+			}},
+		{Name: "run_command", Description: "Run a command in an OS sandbox (no network by default, read-only system, time, memory and CPU limits). Needs the sandbox scope on the API key.", write: true,
+			InputSchema: obj([]string{"argv"}, map[string]any{"argv": map[string]any{"type": "array", "items": str}, "timeout": map[string]any{"type": "integer"}, "network": map[string]any{"type": "boolean"}, "files": map[string]any{"type": "object"}}),
+			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
+				if key == nil || !key.Has("sandbox") {
+					return nil, fmt.Errorf("this API key does not have the sandbox scope")
+				}
+				var req sandbox.Request
+				b, _ := json.Marshal(a)
+				if err := json.Unmarshal(b, &req); err != nil {
+					return nil, err
+				}
+				return sandbox.Run(context.Background(), req)
 			}},
 		{Name: "delete_record", Description: "Delete a record by id.", write: true,
 			InputSchema: obj([]string{"collection", "id"}, map[string]any{"collection": str, "id": str}),

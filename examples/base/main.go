@@ -30,6 +30,7 @@ import (
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/plugins/sandbox"
 	"github.com/segz7448/novabase/plugins/stats"
 	"github.com/segz7448/novabase/plugins/turbo"
 	"github.com/segz7448/novabase/plugins/update"
@@ -163,6 +164,7 @@ func main() {
 	hybrid.MustRegister(app)
 	agentpolicy.Register(app)
 	turbo.MustRegister(app)
+	sandbox.MustRegister(app)
 	prompts.MustRegister(app)
 	feeds.MustRegister(app)
 	uploads.MustRegister(app)

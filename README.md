@@ -208,3 +208,7 @@ func main() {
 ## Turbo Engine X100
 
 Response cache (write-invalidated, per-identity keys, miss coalescing), batched log inserts, cached SQL rewriting, pool and GC tuning, opt-in AI answer cache (`cache_ttl`, temperature 0 only). Numbers: see `docs/turbo-benchmark.md`. Env: `NB_CACHE_TTL`, `NB_GOGC`, `NB_MEMLIMIT_MB`.
+
+## OS sandbox for agent commands
+
+`POST /api/novabase/sandbox/run` and the MCP tool `run_command` run a command under bubblewrap: no network (opt in with `network:true`), read-only system, empty `/home` and `/etc`, private `/tmp`, wall-clock, memory and CPU limits, output cap. Needs a superuser or an API key with the `sandbox` scope. Every run is written to the audit log. Linux only; needs `bwrap` and `prlimit`.
