@@ -8,7 +8,7 @@
     },
     "dependencies": {
         "leaflet": "^1.9.4",
-        "novabase": "^0.28.1"
+        "novabase": "npm:pocketbase@^0.28.1"
     },
     "devDependencies": {
         "dprint": "^0.52.0",

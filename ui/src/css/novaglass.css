@@ -1,0 +1,301 @@
+/* ==========================================================================
+   NovaGlass: premium glassmorphic theme, phone first.
+   Loaded last so it restyles the stock admin UI through its CSS variables
+   and a small set of surface rules. Works in light and dark mode.
+   ========================================================================== */
+
+:root,
+.dropdown,
+.base-surface {
+    --novaViolet: #8b7bff;
+    --novaPink: #ff4fa3;
+    --novaLime: #b6ff3b;
+    --novaGlassBlur: 22px;
+    --novaGlassEdge: rgba(255, 255, 255, 0.55);
+
+    --accentColor: #6b5cf0;
+    --borderRadius: 12px;
+    --lgBorderRadius: 22px;
+    --inputBorderRadius: 14px;
+    --btnHeight: 46px;
+    --boxShadow: 0 18px 40px -18px rgba(60, 50, 140, 0.35);
+}
+
+/* light glass */
+:root {
+    --novaBg1: #e9e6ff;
+    --novaBg2: #ffe3f1;
+    --novaBg3: #dff7ff;
+    --surfaceColor: rgba(255, 255, 255, 0.55);
+    --surfaceAlt1Color: rgba(255, 255, 255, 0.4);
+    --surfaceAlt2Color: rgba(110, 100, 200, 0.1);
+    --surfaceAlt3Color: rgba(110, 100, 200, 0.16);
+    --surfaceAlt4Color: rgba(110, 100, 200, 0.22);
+    --surfaceAlt5Color: rgba(110, 100, 200, 0.3);
+    --surfaceTxtColor: #1d1b3a;
+    --surfaceTxtHintColor: #66648a;
+    --inputColor: rgba(255, 255, 255, 0.6);
+    --inputFocusColor: rgba(255, 255, 255, 0.85);
+    --inputBorderColor: rgba(110, 100, 200, 0.25);
+    --primaryColor: #2b2653;
+    --secondaryColor: rgba(110, 100, 200, 0.12);
+    --secondaryAlt1Color: rgba(110, 100, 200, 0.2);
+    --secondaryAlt2Color: rgba(110, 100, 200, 0.28);
+    --novaPanelBorder: rgba(255, 255, 255, 0.7);
+    --novaPanelShadow: 0 20px 50px -24px rgba(70, 55, 160, 0.45);
+}
+
+/* dark glass */
+[data-color-scheme="dark"],
+[data-color-scheme="dark"] .dropdown {
+    --novaBg1: #17133a;
+    --novaBg2: #2a0f2e;
+    --novaBg3: #0c2330;
+    --novaGlassEdge: rgba(255, 255, 255, 0.18);
+    --surfaceColor: rgba(26, 22, 56, 0.55);
+    --surfaceAlt1Color: rgba(255, 255, 255, 0.04);
+    --surfaceAlt2Color: rgba(255, 255, 255, 0.08);
+    --surfaceAlt3Color: rgba(255, 255, 255, 0.13);
+    --surfaceAlt4Color: rgba(255, 255, 255, 0.18);
+    --surfaceAlt5Color: rgba(255, 255, 255, 0.24);
+    --surfaceTxtColor: #f1f0ff;
+    --surfaceTxtHintColor: rgba(225, 222, 255, 0.62);
+    --inputColor: rgba(255, 255, 255, 0.07);
+    --inputFocusColor: rgba(255, 255, 255, 0.12);
+    --inputBorderColor: rgba(255, 255, 255, 0.16);
+    --primaryColor: #f1f0ff;
+    --primaryTxtColor: #1a1640;
+    --accentColor: #8b7bff;
+    --novaPanelBorder: rgba(255, 255, 255, 0.14);
+    --novaPanelShadow: 0 24px 60px -24px rgba(0, 0, 0, 0.7);
+    --modalOverlayColor: rgba(8, 6, 24, 0.55);
+}
+
+/* ---- backdrop: soft mesh of color behind the glass ---- */
+html,
+body {
+    background-color: var(--novaBg1);
+    background-image:
+        radial-gradient(60vmax 60vmax at 8% 4%, color-mix(in srgb, var(--novaViolet) 55%, transparent), transparent 60%),
+        radial-gradient(55vmax 55vmax at 96% 12%, color-mix(in srgb, var(--novaPink) 40%, transparent), transparent 60%),
+        radial-gradient(60vmax 60vmax at 80% 100%, color-mix(in srgb, var(--novaBg3) 90%, transparent), transparent 60%),
+        radial-gradient(50vmax 50vmax at 0% 100%, color-mix(in srgb, var(--novaLime) 16%, transparent), transparent 55%);
+    background-attachment: fixed;
+    background-repeat: no-repeat;
+}
+.app,
+.app:has(.accent-surface) {
+    background: transparent;
+    color: var(--surfaceTxtColor);
+}
+/* the top bar: violet to pink glass instead of flat blue */
+.app-header.accent-surface,
+html .app-header {
+    background-image: linear-gradient(120deg, rgba(110, 92, 245, 0.92), rgba(190, 70, 250, 0.82) 55%, rgba(255, 79, 163, 0.8));
+    border-bottom: 1px solid rgba(255, 255, 255, 0.28);
+    box-shadow: 0 10px 30px -14px rgba(120, 70, 240, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    color: #fff;
+}
+
+/* ---- glass surfaces ---- */
+.page-sidebar,
+.app-header,
+.page-header,
+.modal .overlay-panel,
+.modal-content,
+.dropdown,
+.panel,
+.bulkbar,
+.toasts-wrapper .toast,
+.tooltip,
+.table-wrapper,
+.wrapper .content-box,
+.block.panel {
+    -webkit-backdrop-filter: blur(var(--novaGlassBlur)) saturate(170%);
+    backdrop-filter: blur(var(--novaGlassBlur)) saturate(170%);
+}
+
+.page-sidebar {
+    background: var(--surfaceColor);
+    border-right: 1px solid var(--novaPanelBorder);
+    box-shadow: var(--novaPanelShadow);
+}
+.app-header {
+    background: var(--surfaceColor);
+    border-bottom: 1px solid var(--novaPanelBorder);
+}
+.page-wrapper .page-content {
+    background: transparent;
+}
+.modal .overlay-panel,
+.modal-content,
+.dropdown,
+.panel {
+    background: var(--surfaceColor);
+    border: 1px solid var(--novaPanelBorder);
+    box-shadow: var(--novaPanelShadow), inset 0 1px 0 var(--novaGlassEdge);
+    border-radius: var(--lgBorderRadius);
+}
+.dropdown {
+    border-radius: 16px;
+}
+
+/* inputs and buttons: soft, rounded, easy to hit with a thumb */
+.form-field input,
+.form-field select,
+.form-field textarea,
+.searchbar input,
+.select .selected-container,
+.form-field .select .selected-container {
+    border: 1px solid var(--inputBorderColor);
+    border-radius: var(--inputBorderRadius);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    transition: box-shadow 160ms, background 160ms, border-color 160ms;
+}
+.form-field input:focus,
+.form-field textarea:focus,
+.searchbar input:focus,
+.select .selected-container:focus-within {
+    border-color: var(--novaViolet);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--novaViolet) 28%, transparent);
+}
+
+.btn {
+    border-radius: 14px;
+    transition: transform 120ms, box-shadow 160ms, background 160ms;
+}
+.btn:not(.btn-transparent):not(.btn-outline):not(:disabled):hover {
+    transform: translateY(-1px);
+}
+.btn:active {
+    transform: scale(0.97);
+}
+.btn.btn-primary,
+.btn.btn-expanded {
+    background-image: linear-gradient(135deg, #7b6cff, #c24bff 55%, #ff4fa3);
+    color: #fff;
+    border: 0;
+    box-shadow: 0 10px 24px -10px rgba(139, 91, 255, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+/* sidebar items read as pills */
+.sidebar-list-item,
+.sidebar-item {
+    border-radius: 12px;
+}
+.sidebar-list-item.active,
+.sidebar-item.active {
+    background: color-mix(in srgb, var(--novaViolet) 22%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--novaViolet) 45%, transparent);
+}
+
+/* tables float on the glass */
+.table-wrapper,
+table.table {
+    border-radius: var(--lgBorderRadius);
+}
+.table-wrapper {
+    background: var(--surfaceColor);
+    border: 1px solid var(--novaPanelBorder);
+    overflow: auto;
+}
+table.table thead th {
+    background: var(--surfaceAlt2Color);
+    -webkit-backdrop-filter: blur(var(--novaGlassBlur));
+    backdrop-filter: blur(var(--novaGlassBlur));
+}
+
+/* login and installer cards */
+.wrapper .content-box,
+.page-wrapper.center-content .wrapper,
+.auth-box {
+    border-radius: 28px;
+}
+
+/* ==========================================================================
+   Phone first
+   ========================================================================== */
+@media (max-width: 768px) {
+    :root,
+    .dropdown,
+    .base-surface {
+        --fontSize: 15px;
+        --btnHeight: 48px;
+        --smBtnHeight: 40px;
+        --inputPadding: 15px;
+        --spacing: 16px;
+        --smSpacing: 12px;
+    }
+
+    /* 16px+ inputs stop iOS from zooming the page on focus */
+    input,
+    select,
+    textarea,
+    .form-field input,
+    .form-field select,
+    .form-field textarea {
+        font-size: 16px;
+    }
+
+    /* comfortable touch targets */
+    .btn,
+    .btn.sm,
+    .sidebar-list-item,
+    .sidebar-item,
+    .dropdown .dropdown-item,
+    .tab-item {
+        min-height: 44px;
+    }
+    .btn.circle {
+        min-width: 44px;
+    }
+
+    /* header sticks and blurs like a native nav bar */
+    .app-header {
+        position: sticky;
+        top: 0;
+        z-index: 200;
+        padding-top: max(2px, env(safe-area-inset-top));
+    }
+    .page-header {
+        position: sticky;
+        top: 8px;
+        z-index: 20;
+        margin: 0 0 var(--smSpacing);
+        padding: 8px 12px;
+        border-radius: 20px;
+        background: var(--surfaceColor);
+        border: 1px solid var(--novaPanelBorder);
+        box-shadow: var(--novaPanelShadow), inset 0 1px 0 var(--novaGlassEdge);
+    }
+
+    /* modals become bottom sheets */
+    .modal {
+        align-items: flex-end;
+    }
+    .modal .overlay-panel,
+    .modal-content {
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+        border-radius: 26px 26px 0 0;
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    /* lists and tables scroll sideways instead of squashing */
+    .table-wrapper {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    .page-content {
+        padding-bottom: calc(var(--spacing) + env(safe-area-inset-bottom));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .btn,
+    .form-field input {
+        transition: none;
+    }
+}

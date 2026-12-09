@@ -18,10 +18,64 @@ NovaBase is distributed under the MIT License, unchanged. See [LICENSE.md](LICEN
 | --- | --- | --- |
 | Core | App, collections, records, hooks, migrations | `core/`, `apis/`, `forms/` |
 | Database | Embedded SQLite, realtime subscriptions | `core/`, `tools/` |
-| Admin UI | Dashboard, prebuilt and embedded in the binary | `ui/` |
+| Admin UI | Glass dashboard, prebuilt and embedded in the binary | `ui/` |
 | JS VM | Extend with JavaScript hooks and migrations | `plugins/jsvm/` |
 | Migrations | Go and JS migration commands | `plugins/migratecmd/` |
 | Example app | The prebuilt executable entry point | `examples/base/main.go` |
+
+## NovaBase features
+
+Everything below is built into the one binary, tested end to end, and lives in `plugins/`.
+
+| Feature | What it does | Code | How to use it |
+| --- | --- | --- | --- |
+| Audit log | Append-only record of every create, update and delete, with actor, IP and a field diff | `plugins/audit` | Read the `_nb_audit` collection as superuser |
+| API keys | Per-client keys with their own rate limits and instant revoke | `plugins/apikeys` | `/api/novabase/keys`, send `X-API-Key`, start with `--requireApiKey` to enforce |
+| Agent hooks | Signed webhooks or AI agent calls when records change, with retries and a delivery log | `plugins/agenthooks` | `_nb_hooks` and `_nb_hook_deliveries` collections |
+| Presence | Realtime who-is-online with join and leave events | `plugins/presence` | `GET /api/novabase/presence`, subscribe to `novabase/presence` |
+| Full-text search | Ranked SQLite FTS5 search that respects list rules and hidden fields | `plugins/fts` | `GET /api/novabase/search/{collection}?q=term` |
+| One-command deploy | Docker, Compose, Fly.io, Render, Koyeb and a VM installer | `Dockerfile`, `deploy/` | `deploy/install.sh` or `docker compose up` |
+| Glass admin UI | Frosted glass dashboard, light and dark, phone friendly | `ui/src/css/novaglass.css` | Open `/_/` |
+
+```mermaid
+flowchart LR
+    Client[Client or AI agent] -->|X-API-Key| Keys[API keys: auth + rate limit]
+    Keys --> API[REST + realtime API]
+    API --> Rules[Collection rules]
+    Rules --> Core[Records]
+    Core --> DB[(SQLite)]
+    Core -->|every write| Audit[Audit log]
+    Core -->|record change| Hooks[Agent hooks]
+    Hooks -->|HMAC signed POST| Ext[Webhook or AI agent]
+    Core --> FTS[FTS5 search index]
+    API --> Presence[Presence: join / leave]
+```
+
+```mermaid
+sequenceDiagram
+    participant U as Client
+    participant K as API keys
+    participant R as Records
+    participant A as Audit log
+    participant H as Agent hooks
+    participant W as Webhook / agent
+    U->>K: POST record + X-API-Key
+    K->>K: check key, count against its limit
+    K->>R: allowed
+    R->>A: write audit row (actor, ip, diff)
+    R->>H: record event
+    H->>W: signed POST, retry on failure
+    R-->>U: 200 JSON
+```
+
+### Deploy
+
+| Target | File | Notes |
+| --- | --- | --- |
+| Any Linux VM | `deploy/install.sh` | Builds, installs a service, creates the superuser |
+| Docker | `Dockerfile`, `deploy/docker-compose.yml` | Mount a volume on `/pb_data` |
+| Fly.io | `deploy/fly.toml` | Free allowance, add a volume |
+| Render, Koyeb | `render.yaml`, `deploy/koyeb.md` | Free tiers have no persistent disk, use for demos |
 
 ## Architecture
 
