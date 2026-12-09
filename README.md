@@ -34,6 +34,14 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Agent hooks | Signed webhooks or AI agent calls when records change, with retries and a delivery log | `plugins/agenthooks` | `_nb_hooks` and `_nb_hook_deliveries` collections |
 | Presence | Realtime who-is-online with join and leave events | `plugins/presence` | `GET /api/novabase/presence`, subscribe to `novabase/presence` |
 | Full-text search | Ranked SQLite FTS5 search that respects list rules and hidden fields | `plugins/fts` | `GET /api/novabase/search/{collection}?q=term` |
+| NovaFunctions | JavaScript endpoints in the embedded VM with auth levels, timeouts and hot reload | `plugins/functions` | Put `name.js` in `pb_functions/`, call `/api/novabase/fn/{name}` |
+| Queues | Durable jobs with retries, backoff, dead-letter, delay, priority and dedupe | `plugins/queues` | `_nb_queues`, `_nb_jobs`, `POST /api/novabase/queues/{name}/enqueue` |
+| Broadcast | Pub/sub channels over realtime with per-channel rules and replay | `plugins/broadcast` | `_nb_channels`, subscribe to `broadcast/{channel}`, `POST /api/novabase/broadcast/{channel}` |
+| Vector search | Exact cosine, dot or L2 search on a vector field, optional auto-embedding | `plugins/vector` | `_nb_vector_fields`, `POST /api/novabase/vector/{collection}/search` |
+| MCP server | Lets AI agents use your data through the Model Context Protocol, scoped by API key | `plugins/mcp` | `novabase mcp --key KEY` (stdio) or `POST /api/novabase/mcp` |
+| Login throttling | Per-IP lockout after repeated failed logins, no captcha | `plugins/authguard` | On by default, `--authMaxFailures`, `--authLockoutSec`, `GET /api/novabase/authguard` |
+| Resumable uploads | tus 1.0.0 uploads for large files, resume after a drop, attach to a record | `plugins/uploads` | `POST /api/novabase/uploads`, `.../{id}/attach` |
+| Scheduled S3 backups | Cron backups to any S3-compatible bucket with pruning | Built in, Settings, Backups | Set cron and S3 in the admin UI |
 | One-command deploy | Docker, Compose, Fly.io, Render, Koyeb and a VM installer | `Dockerfile`, `deploy/` | `deploy/install.sh` or `docker compose up` |
 | Glass admin UI | Frosted glass dashboard, light and dark, phone friendly | `ui/src/css/novaglass.css` | Open `/_/` |
 
