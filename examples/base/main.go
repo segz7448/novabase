@@ -14,6 +14,7 @@ import (
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/migratecmd"
+	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/update"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/osutils"
@@ -101,6 +102,9 @@ func main() {
 
 	// webhooks and AI agent calls on any record change
 	agenthooks.MustRegister(app, agenthooks.Config{})
+
+	// who is online (realtime presence)
+	presence.MustRegister(app)
 
 	// audit log of every record change
 	audit.MustRegister(app, audit.Config{})
