@@ -16,6 +16,7 @@ import (
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/jsvm"
+	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/queues"
@@ -122,6 +123,9 @@ func main() {
 		"the directory with the NovaFunctions .js files (default: pb_functions next to the data dir)",
 	)
 	functions.MustRegister(app, functions.Config{DirVar: &functionsDir})
+
+	// MCP server (HTTP and "novabase mcp" over stdio)
+	mcp.MustRegister(app, app.RootCmd)
 
 	// vector similarity search
 	vector.MustRegister(app)

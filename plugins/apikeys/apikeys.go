@@ -26,6 +26,8 @@ const (
 	CollectionName = "_nb_api_keys"
 	KeyPrefix      = "nbk_"
 	Header         = "X-API-Key"
+	// ContextKey holds the validated key record on the request event.
+	ContextKey = "novabaseApiKey"
 
 	DefaultLimit  = 60
 	DefaultWindow = 60 // seconds
@@ -88,7 +90,12 @@ func Register(app core.App, config Config) error {
 }
 
 func (p *plugin) ensureCollection() error {
-	if _, err := p.app.FindCollectionByNameOrId(CollectionName); err == nil {
+	if c, err := p.app.FindCollectionByNameOrId(CollectionName); err == nil {
+		// add the scope fields to collections created by earlier versions
+		if c.Fields.GetByName("scopes") == nil {
+			c.Fields.Add(&core.TextField{Name: "scopes"}, &core.TextField{Name: "collections"})
+			return p.app.Save(c)
+		}
 		return nil
 	}
 	c := core.NewBaseCollection(CollectionName)
@@ -100,6 +107,8 @@ func (p *plugin) ensureCollection() error {
 		&core.NumberField{Name: "rate_limit", Min: ptr(1.0), OnlyInt: true},
 		&core.NumberField{Name: "window_seconds", Min: ptr(1.0), OnlyInt: true},
 		&core.BoolField{Name: "enabled"},
+		&core.TextField{Name: "scopes"},
+		&core.TextField{Name: "collections"},
 		&core.DateField{Name: "last_used"},
 		&core.AutodateField{Name: "created", OnCreate: true},
 	)
@@ -126,7 +135,12 @@ func extractKey(r *http.Request) string {
 
 func exempt(path string) bool {
 	return path == "/api/health" ||
-		strings.HasPrefix(path, "/api/novabase/") ||
+		// superuser management endpoints; data endpoints such as fn, search,
+		// vector, broadcast and mcp follow the normal key rules
+		strings.HasPrefix(path, "/api/novabase/keys") ||
+		strings.HasPrefix(path, "/api/novabase/queues") ||
+		strings.HasPrefix(path, "/api/novabase/jobs/") ||
+		strings.HasPrefix(path, "/api/novabase/functions") ||
 		strings.HasPrefix(path, "/api/collections/_superusers/") ||
 		strings.HasPrefix(path, "/_/")
 }
@@ -171,6 +185,7 @@ func (p *plugin) middleware(e *core.RequestEvent) error {
 	}
 
 	p.touch(rec)
+	e.Set(ContextKey, rec)
 	return e.Next()
 }
 
@@ -233,6 +248,8 @@ func view(r *core.Record) map[string]any {
 		"rate_limit":     r.GetInt("rate_limit"),
 		"window_seconds": r.GetInt("window_seconds"),
 		"enabled":        r.GetBool("enabled"),
+		"scopes":         r.GetString("scopes"),
+		"collections":    r.GetString("collections"),
 		"last_used":      r.GetString("last_used"),
 		"created":        r.GetString("created"),
 	}
@@ -243,6 +260,10 @@ func (p *plugin) create(e *core.RequestEvent) error {
 		Name          string `json:"name"`
 		RateLimit     int    `json:"rate_limit"`
 		WindowSeconds int    `json:"window_seconds"`
+		// Scopes is a comma separated list, for example "mcp:read,mcp:write".
+		Scopes string `json:"scopes"`
+		// Collections limits what MCP tools may touch (comma separated, empty means all user collections).
+		Collections string `json:"collections"`
 	}
 	if err := e.BindBody(&body); err != nil {
 		return e.BadRequestError("Invalid body.", err)
@@ -274,6 +295,8 @@ func (p *plugin) create(e *core.RequestEvent) error {
 	rec.Set("rate_limit", body.RateLimit)
 	rec.Set("window_seconds", body.WindowSeconds)
 	rec.Set("enabled", true)
+	rec.Set("scopes", strings.TrimSpace(body.Scopes))
+	rec.Set("collections", strings.TrimSpace(body.Collections))
 	if err := e.App.Save(rec); err != nil {
 		return e.BadRequestError("Failed to create key.", err)
 	}
@@ -292,4 +315,67 @@ func (p *plugin) remove(e *core.RequestEvent) error {
 		return e.InternalServerError("", err)
 	}
 	return e.NoContent(http.StatusNoContent)
+}
+
+// Key describes the API key a request was made with.
+type Key struct {
+	ID          string
+	Name        string
+	Scopes      []string
+	Collections []string // empty means all user collections
+}
+
+func split(v string) []string {
+	var out []string
+	for _, x := range strings.Split(v, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// FromRecord converts a key record.
+func FromRecord(r *core.Record) *Key {
+	return &Key{ID: r.Id, Name: r.GetString("name"), Scopes: split(r.GetString("scopes")), Collections: split(r.GetString("collections"))}
+}
+
+// FromRequest returns the key the request carried, or nil.
+func FromRequest(e *core.RequestEvent) *Key {
+	if r, ok := e.Get(ContextKey).(*core.Record); ok && r != nil {
+		return FromRecord(r)
+	}
+	return nil
+}
+
+// Lookup validates a raw key outside of a request (for example the MCP stdio mode).
+func Lookup(app core.App, raw string) (*Key, error) {
+	rec, err := app.FindFirstRecordByData(CollectionName, "key_hash", hashKey(raw))
+	if err != nil || !rec.GetBool("enabled") {
+		return nil, http.ErrNoCookie
+	}
+	return FromRecord(rec), nil
+}
+
+// Has reports whether the key carries the scope.
+func (k *Key) Has(scope string) bool {
+	for _, s := range k.Scopes {
+		if s == scope || s == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+// CanCollection reports whether the key may touch the collection.
+func (k *Key) CanCollection(name string) bool {
+	if len(k.Collections) == 0 {
+		return true
+	}
+	for _, c := range k.Collections {
+		if c == name {
+			return true
+		}
+	}
+	return false
 }
