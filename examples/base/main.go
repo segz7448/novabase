@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/segz7448/novabase"
 	"github.com/segz7448/novabase/apis"
@@ -12,6 +13,7 @@ import (
 	"github.com/segz7448/novabase/plugins/agenthooks"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
+	"github.com/segz7448/novabase/plugins/authguard"
 	"github.com/segz7448/novabase/plugins/broadcast"
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
@@ -20,8 +22,8 @@ import (
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/queues"
-	"github.com/segz7448/novabase/plugins/vector"
 	"github.com/segz7448/novabase/plugins/update"
+	"github.com/segz7448/novabase/plugins/vector"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/osutils"
 )
@@ -126,6 +128,21 @@ func main() {
 
 	// MCP server (HTTP and "novabase mcp" over stdio)
 	mcp.MustRegister(app, app.RootCmd)
+
+	var authMaxFailures, authWindowMin, authLockoutSec int
+	var authGuardOff bool
+	app.RootCmd.PersistentFlags().IntVar(&authMaxFailures, "authMaxFailures", 8, "failed logins per IP before a temporary lockout")
+	app.RootCmd.PersistentFlags().IntVar(&authWindowMin, "authWindowMin", 10, "sliding window in minutes for counting failed logins")
+	app.RootCmd.PersistentFlags().IntVar(&authLockoutSec, "authLockoutSec", 60, "first lockout in seconds (doubles on repeat, max 1h)")
+	app.RootCmd.PersistentFlags().BoolVar(&authGuardOff, "authGuardOff", false, "disable per-IP login throttling")
+
+	// per-IP login throttling (no captcha)
+	authguard.MustRegister(app, authguard.Config{Late: func(c *authguard.Config) {
+		c.MaxFailures = authMaxFailures
+		c.Window = time.Duration(authWindowMin) * time.Minute
+		c.Lockout = time.Duration(authLockoutSec) * time.Second
+		c.Disabled = authGuardOff
+	}})
 
 	// vector similarity search
 	vector.MustRegister(app)
