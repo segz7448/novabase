@@ -9,8 +9,8 @@ import (
 	"time"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/router"
 )
 
 const (

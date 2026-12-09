@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 func TestNowDateTime(t *testing.T) {

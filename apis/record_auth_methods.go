@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/auth"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/auth"
+	"github.com/segz7448/novabase/tools/security"
 	"golang.org/x/oauth2"
 )
 

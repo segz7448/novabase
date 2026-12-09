@@ -7,10 +7,10 @@ import (
 	"strings"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/tools/dbutils"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/security"
+	"github.com/segz7448/novabase/tools/types"
 	"github.com/spf13/cast"
 )
 

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/list"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/list"
 )
 
 func TestFormDataAppendAndSet(t *testing.T) {

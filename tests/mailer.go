@@ -4,7 +4,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/pocketbase/pocketbase/tools/mailer"
+	"github.com/segz7448/novabase/tools/mailer"
 )
 
 var _ mailer.Mailer = (*TestMailer)(nil)

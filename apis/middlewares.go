@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/list"
+	"github.com/segz7448/novabase/tools/router"
+	"github.com/segz7448/novabase/tools/routine"
 	"github.com/spf13/cast"
 )
 
@@ -211,7 +211,7 @@ func loadAuthToken() *hook.Handler[*core.RequestEvent] {
 func getAuthTokenFromRequest(e *core.RequestEvent) string {
 	token := e.Request.Header.Get("Authorization")
 
-	// the "Bearer" schema prefix is not required by PocketBase and it is
+	// the "Bearer" schema prefix is not required by NovaBase and it is
 	// supported only for compatibility with the defaults of some HTTP clients
 	if len(token) > 7 && strings.EqualFold(token[:7], "Bearer ") {
 		return token[7:]

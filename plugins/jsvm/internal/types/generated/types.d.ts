@@ -22,7 +22,7 @@
  *
  * _Note that this method is available only in pb_hooks context._
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function cronAdd(
   jobId:    string,
@@ -41,7 +41,7 @@ declare function cronAdd(
  *
  * _Note that this method is available only in pb_hooks context._
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function cronRemove(jobId: string): void;
 
@@ -62,7 +62,7 @@ declare function cronRemove(jobId: string): void;
  *
  * _Note that this method is available only in pb_hooks context._
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function routerAdd(
   method: string,
@@ -86,7 +86,7 @@ declare function routerAdd(
  *
  * _Note that this method is available only in pb_hooks context._
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function routerUse(...middlewares: Array<string|((e: core.RequestEvent) => void)|Middleware>): void;
 
@@ -97,7 +97,7 @@ declare function routerUse(...middlewares: Array<string|((e: core.RequestEvent) 
 /**
  * Global helper variable that contains the absolute path to the app pb_hooks directory.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare var __hooks: string
 
@@ -112,19 +112,19 @@ type excludeHooks<Type> = {
 // CoreApp without the on* hook methods
 type CoreApp = excludeHooks<core.App>
 
-// PocketBase without the on* hook methods
-interface PocketBase extends excludeHooks<pocketbase.PocketBase>{}
+// NovaBase without the on* hook methods
+interface NovaBase extends excludeHooks<novabase.NovaBase>{}
 
 /**
- * `$app` is the current running PocketBase instance that is globally
+ * `$app` is the current running NovaBase instance that is globally
  * available in each .pb.js file.
  *
  * _Note that this variable is available only in pb_hooks context._
  *
  * @namespace
- * @group PocketBase
+ * @group NovaBase
  */
-declare var $app: PocketBase
+declare var $app: NovaBase
 
 /**
  * `$template` is a global helper to load and cache HTML templates on the fly.
@@ -142,7 +142,7 @@ declare var $app: PocketBase
  * ```
  *
  * @namespace
- * @group PocketBase
+ * @group NovaBase
  */
 declare var $template: template.Registry
 
@@ -150,7 +150,7 @@ declare var $template: template.Registry
  * This method is superseded by toString.
  *
  * @deprecated
- * @group PocketBase
+ * @group NovaBase
  */
 declare function readerToString(reader: any, maxBytes?: number): string;
 
@@ -175,7 +175,7 @@ declare function readerToString(reader: any, maxBytes?: number): string;
  * const ex3 = toString(null) // ""
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function toString(val: any, maxBytes?: number): string;
 
@@ -204,7 +204,7 @@ declare function toString(val: any, maxBytes?: number): string;
  * const ex4 = toBytes(null) // []
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function toBytes(val: any, maxBytes?: number): Array<number>;
 
@@ -218,7 +218,7 @@ declare function toBytes(val: any, maxBytes?: number): Array<number>;
  * sleep(250) // sleeps for 250ms
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function sleep(milliseconds: number): void;
 
@@ -234,7 +234,7 @@ declare function sleep(milliseconds: number): void;
  * $app.recordQuery("articles").limit(10).all(records)
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function arrayOf<T>(model: T): Array<T>;
 
@@ -257,7 +257,7 @@ declare function arrayOf<T>(model: T): Array<T>;
  * unmarshal({ authAlert: { enabled: true } }, collection)
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function unmarshal(data: any, dst: any): void;
 
@@ -283,7 +283,7 @@ declare function unmarshal(data: any, dst: any): void;
  * })
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class DynamicModel {
   [key: string]: any;
@@ -294,7 +294,7 @@ declare class DynamicModel {
  * nullString creates an empty Go string pointer usually used for
  * describing a **nullable** `DynamicModel` string value.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function nullString(): string;
 
@@ -302,7 +302,7 @@ declare function nullString(): string;
  * nullInt creates an empty Go int64 pointer usually used for
  * describing a **nullable** `DynamicModel` int value.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function nullInt(): number;
 
@@ -310,7 +310,7 @@ declare function nullInt(): number;
  * nullFloat creates an empty Go float64 pointer usually used for
  * describing a **nullable** `DynamicModel` float value.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function nullFloat(): number;
 
@@ -318,7 +318,7 @@ declare function nullFloat(): number;
  * nullBool creates an empty Go bool pointer usually used for
  * describing a **nullable** `DynamicModel` bool value.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function nullBool(): boolean;
 
@@ -326,7 +326,7 @@ declare function nullBool(): boolean;
  * nullArray creates an empty Go types.JSONArray pointer usually used for
  * describing a **nullable** `DynamicModel` JSON array value.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function nullArray(): Array<any>;
 
@@ -334,7 +334,7 @@ declare function nullArray(): Array<any>;
  * nullObject creates an empty Go types.JSONMap pointer usually used for
  * describing a **nullable** `DynamicModel` JSON object value.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function nullObject(): { get(key:string):any; set(key:string,value:any):void };
 
@@ -359,7 +359,7 @@ interface Context extends context.Context{} // merge
  * console.log(sub.value("b")) // 456
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class Context implements context.Context {
   constructor(parentCtx?: Context, key?: any, value?: any)
@@ -379,7 +379,7 @@ declare class Context implements context.Context {
  * record.set("description", "...")
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare const Record: {
   new(collection?: core.Collection, data?: { [key:string]: any }): core.Record
@@ -416,7 +416,7 @@ interface Collection extends core.Collection{
  * })
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class Collection implements core.Collection {
   constructor(data?: Partial<Collection>)
@@ -426,7 +426,7 @@ interface FieldsList extends core.FieldsList{} // merge
 /**
  * FieldsList model class, usually used to define the Collection.fields.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class FieldsList implements core.FieldsList {
   constructor(data?: Partial<core.FieldsList>)
@@ -436,7 +436,7 @@ interface Field extends core.Field{} // merge
 /**
  * Field model class, usually used as part of the FieldsList model.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class Field implements core.Field {
   constructor(data?: Partial<core.Field>)
@@ -446,7 +446,7 @@ interface NumberField extends core.NumberField{} // merge
 /**
  * {@inheritDoc core.NumberField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class NumberField implements core.NumberField {
   constructor(data?: Partial<core.NumberField>)
@@ -456,7 +456,7 @@ interface BoolField extends core.BoolField{} // merge
 /**
  * {@inheritDoc core.BoolField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class BoolField implements core.BoolField {
   constructor(data?: Partial<core.BoolField>)
@@ -466,7 +466,7 @@ interface TextField extends core.TextField{} // merge
 /**
  * {@inheritDoc core.TextField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class TextField implements core.TextField {
   constructor(data?: Partial<core.TextField>)
@@ -476,7 +476,7 @@ interface URLField extends core.URLField{} // merge
 /**
  * {@inheritDoc core.URLField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class URLField implements core.URLField {
   constructor(data?: Partial<core.URLField>)
@@ -486,7 +486,7 @@ interface EmailField extends core.EmailField{} // merge
 /**
  * {@inheritDoc core.EmailField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class EmailField implements core.EmailField {
   constructor(data?: Partial<core.EmailField>)
@@ -496,7 +496,7 @@ interface EditorField extends core.EditorField{} // merge
 /**
  * {@inheritDoc core.EditorField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class EditorField implements core.EditorField {
   constructor(data?: Partial<core.EditorField>)
@@ -506,7 +506,7 @@ interface PasswordField extends core.PasswordField{} // merge
 /**
  * {@inheritDoc core.PasswordField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class PasswordField implements core.PasswordField {
   constructor(data?: Partial<core.PasswordField>)
@@ -516,7 +516,7 @@ interface DateField extends core.DateField{} // merge
 /**
  * {@inheritDoc core.DateField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class DateField implements core.DateField {
   constructor(data?: Partial<core.DateField>)
@@ -526,7 +526,7 @@ interface AutodateField extends core.AutodateField{} // merge
 /**
  * {@inheritDoc core.AutodateField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class AutodateField implements core.AutodateField {
   constructor(data?: Partial<core.AutodateField>)
@@ -536,7 +536,7 @@ interface JSONField extends core.JSONField{} // merge
 /**
  * {@inheritDoc core.JSONField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class JSONField implements core.JSONField {
   constructor(data?: Partial<core.JSONField>)
@@ -546,7 +546,7 @@ interface RelationField extends core.RelationField{} // merge
 /**
  * {@inheritDoc core.RelationField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class RelationField implements core.RelationField {
   constructor(data?: Partial<core.RelationField>)
@@ -556,7 +556,7 @@ interface SelectField extends core.SelectField{} // merge
 /**
  * {@inheritDoc core.SelectField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class SelectField implements core.SelectField {
   constructor(data?: Partial<core.SelectField>)
@@ -566,7 +566,7 @@ interface FileField extends core.FileField{} // merge
 /**
  * {@inheritDoc core.FileField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class FileField implements core.FileField {
   constructor(data?: Partial<core.FileField>)
@@ -576,7 +576,7 @@ interface GeoPointField extends core.GeoPointField{} // merge
 /**
  * {@inheritDoc core.GeoPointField}
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class GeoPointField implements core.GeoPointField {
   constructor(data?: Partial<core.GeoPointField>)
@@ -600,7 +600,7 @@ interface MailerMessage extends mailer.Message{} // merge
  * $app.newMailClient().send(message)
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class MailerMessage implements mailer.Message {
   constructor(message?: Partial<mailer.Message>)
@@ -621,7 +621,7 @@ interface Command extends cobra.Command{} // merge
  * $app.rootCmd.addCommand(command);
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class Command implements cobra.Command {
   constructor(cmd?: Partial<cobra.Command>)
@@ -647,7 +647,7 @@ declare class Command implements cobra.Command {
  * const canAccess = $app.canAccessRecord(record, info, "@request.auth.id != '' && @request.body.name = 123")
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare const RequestInfo: {
   new(info?: Partial<core.RequestInfo>): core.RequestInfo
@@ -669,7 +669,7 @@ declare const RequestInfo: {
  * }, -10))
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class Middleware {
   constructor(
@@ -699,7 +699,7 @@ interface Timezone extends time.Location{} // merge
  * $app.cron().setTimezone(zone)
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class Timezone implements time.Location {
   constructor(name?: string)
@@ -725,7 +725,7 @@ interface DateTime extends types.DateTime{} // merge
  * const dt2 = new DateTime('2023-07-01 00:00:00', 'Europe/Amsterdam')
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class DateTime implements types.DateTime {
   constructor(date?: string, defaultParseInLocation?: string)
@@ -740,7 +740,7 @@ interface ValidationError extends ozzo_validation.Error{} // merge
  * new ValidationError("invalid_title", "Title is not valid")
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class ValidationError implements ozzo_validation.Error {
   constructor(code?: string, message?: string)
@@ -770,7 +770,7 @@ interface Cookie extends http.Cookie{} // merge
  * })
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class Cookie implements http.Cookie {
   constructor(options?: Partial<http.Cookie>)
@@ -791,7 +791,7 @@ interface SubscriptionMessage extends subscriptions.Message{} // merge
  * })
  * ```
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class SubscriptionMessage implements subscriptions.Message {
   constructor(options?: Partial<subscriptions.Message>)
@@ -805,7 +805,7 @@ declare class SubscriptionMessage implements subscriptions.Message {
  * `$dbx` defines common utility for working with the DB abstraction.
  * For examples and guides please check the [Database guide](https://pocketbase.io/docs/js-database).
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare namespace $dbx {
   /**
@@ -839,7 +839,7 @@ declare namespace $dbx {
  * `$mails` defines helpers to send common
  * auth records emails like verification, password reset, etc.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare namespace $mails {
   let sendRecordPasswordReset: mails.sendRecordPasswordReset
@@ -857,7 +857,7 @@ declare namespace $mails {
  * `$security` defines low level helpers for creating
  * and parsing JWTs, random string generation, AES encryption, etc.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare namespace $security {
   let randomString:                   security.randomString
@@ -896,9 +896,9 @@ declare namespace $security {
 
 /**
  * `$filesystem` defines common helpers for working
- * with the PocketBase filesystem abstraction.
+ * with the NovaBase filesystem abstraction.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare namespace $filesystem {
   let fileFromPath:      filesystem.newFileFromPath
@@ -948,7 +948,7 @@ declare namespace $filesystem {
  * `$filepath` defines common helpers for manipulating filename
  * paths in a way compatible with the target operating system-defined file paths.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare namespace $filepath {
   let base:      filepath.base
@@ -976,7 +976,7 @@ declare namespace $filepath {
  * `$os` defines common helpers for working with the OS level primitives
  * (eg. deleting directories, executing shell commands, etc.).
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare namespace $os {
   /**
@@ -1030,7 +1030,7 @@ declare namespace $os {
 interface AppleClientSecretCreateForm extends forms.AppleClientSecretCreate{} // merge
 /**
  * @inheritDoc
- * @group PocketBase
+ * @group NovaBase
  */
 declare class AppleClientSecretCreateForm implements forms.AppleClientSecretCreate {
   constructor(app: CoreApp)
@@ -1039,7 +1039,7 @@ declare class AppleClientSecretCreateForm implements forms.AppleClientSecretCrea
 interface RecordUpsertForm extends forms.RecordUpsert{} // merge
 /**
  * @inheritDoc
- * @group PocketBase
+ * @group NovaBase
  */
 declare class RecordUpsertForm implements forms.RecordUpsert {
   constructor(app: CoreApp, record: core.Record)
@@ -1048,7 +1048,7 @@ declare class RecordUpsertForm implements forms.RecordUpsert {
 interface TestEmailSendForm extends forms.TestEmailSend{} // merge
 /**
  * @inheritDoc
- * @group PocketBase
+ * @group NovaBase
  */
 declare class TestEmailSendForm implements forms.TestEmailSend {
   constructor(app: CoreApp)
@@ -1057,7 +1057,7 @@ declare class TestEmailSendForm implements forms.TestEmailSend {
 interface TestS3FilesystemForm extends forms.TestS3Filesystem{} // merge
 /**
  * @inheritDoc
- * @group PocketBase
+ * @group NovaBase
  */
 declare class TestS3FilesystemForm implements forms.TestS3Filesystem {
   constructor(app: CoreApp)
@@ -1071,7 +1071,7 @@ interface ApiError extends router.ApiError{} // merge
 /**
  * @inheritDoc
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class ApiError implements router.ApiError {
   constructor(status?: number, message?: string, data?: any)
@@ -1081,7 +1081,7 @@ interface NotFoundError extends router.ApiError{} // merge
 /**
  * NotFounderor returns 404 ApiError.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class NotFoundError implements router.ApiError {
   constructor(message?: string, data?: any)
@@ -1091,7 +1091,7 @@ interface BadRequestError extends router.ApiError{} // merge
 /**
  * BadRequestError returns 400 ApiError.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class BadRequestError implements router.ApiError {
   constructor(message?: string, data?: any)
@@ -1101,7 +1101,7 @@ interface ForbiddenError extends router.ApiError{} // merge
 /**
  * ForbiddenError returns 403 ApiError.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class ForbiddenError implements router.ApiError {
   constructor(message?: string, data?: any)
@@ -1111,7 +1111,7 @@ interface UnauthorizedError extends router.ApiError{} // merge
 /**
  * UnauthorizedError returns 401 ApiError.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class UnauthorizedError implements router.ApiError {
   constructor(message?: string, data?: any)
@@ -1121,7 +1121,7 @@ interface TooManyRequestsError extends router.ApiError{} // merge
 /**
  * TooManyRequestsError returns 429 ApiError.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class TooManyRequestsError implements router.ApiError {
   constructor(message?: string, data?: any)
@@ -1131,16 +1131,16 @@ interface InternalServerError extends router.ApiError{} // merge
 /**
  * InternalServerError returns 429 ApiError.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare class InternalServerError implements router.ApiError {
   constructor(message?: string, data?: any)
 }
 
 /**
- * `$apis` defines commonly used PocketBase api helpers and middlewares.
+ * `$apis` defines commonly used NovaBase api helpers and middlewares.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare namespace $apis {
   /**
@@ -1205,7 +1205,7 @@ interface FormData {
 /**
  * `$http` defines common methods for working with HTTP requests.
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare namespace $http {
   /**
@@ -1258,95 +1258,95 @@ declare namespace $http {
  *
  * _Note that this method is available only in pb_migrations context._
  *
- * @group PocketBase
+ * @group NovaBase
  */
 declare function migrate(
   up: (txApp: CoreApp) => void,
   down?: (txApp: CoreApp) => void
 ): void;
-/** @group PocketBase */declare function onBackupCreate(handler: (e: core.BackupEvent) => void): void
-/** @group PocketBase */declare function onBackupRestore(handler: (e: core.BackupEvent) => void): void
-/** @group PocketBase */declare function onBatchRequest(handler: (e: core.BatchRequestEvent) => void): void
-/** @group PocketBase */declare function onBootstrap(handler: (e: core.BootstrapEvent) => void): void
-/** @group PocketBase */declare function onBootstrapClear(handler: (e: core.BootstrapEvent) => void): void
-/** @group PocketBase */declare function onCollectionAfterCreateError(handler: (e: core.CollectionErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionAfterCreateSuccess(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionAfterDeleteError(handler: (e: core.CollectionErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionAfterDeleteSuccess(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionAfterUpdateError(handler: (e: core.CollectionErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionAfterUpdateSuccess(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionCreate(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionCreateExecute(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionCreateRequest(handler: (e: core.CollectionRequestEvent) => void): void
-/** @group PocketBase */declare function onCollectionDelete(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionDeleteExecute(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionDeleteRequest(handler: (e: core.CollectionRequestEvent) => void): void
-/** @group PocketBase */declare function onCollectionUpdate(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionUpdateExecute(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionUpdateRequest(handler: (e: core.CollectionRequestEvent) => void): void
-/** @group PocketBase */declare function onCollectionValidate(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onCollectionViewRequest(handler: (e: core.CollectionRequestEvent) => void): void
-/** @group PocketBase */declare function onCollectionsImportRequest(handler: (e: core.CollectionsImportRequestEvent) => void): void
-/** @group PocketBase */declare function onCollectionsListRequest(handler: (e: core.CollectionsListRequestEvent) => void): void
-/** @group PocketBase */declare function onFileDownloadRequest(handler: (e: core.FileDownloadRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onFileTokenRequest(handler: (e: core.FileTokenRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onMailerRecordAuthAlertSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onMailerRecordEmailChangeSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onMailerRecordOTPSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onMailerRecordPasswordResetSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onMailerRecordVerificationSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onMailerSend(handler: (e: core.MailerEvent) => void): void
-/** @group PocketBase */declare function onModelAfterCreateError(handler: (e: core.ModelErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelAfterCreateSuccess(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelAfterDeleteError(handler: (e: core.ModelErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelAfterDeleteSuccess(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelAfterUpdateError(handler: (e: core.ModelErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelAfterUpdateSuccess(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelCreate(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelCreateExecute(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelDelete(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelDeleteExecute(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelUpdate(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelUpdateExecute(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onModelValidate(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRealtimeConnectRequest(handler: (e: core.RealtimeConnectRequestEvent) => void): void
-/** @group PocketBase */declare function onRealtimeMessageSend(handler: (e: core.RealtimeMessageEvent) => void): void
-/** @group PocketBase */declare function onRealtimeSubscribeRequest(handler: (e: core.RealtimeSubscribeRequestEvent) => void): void
-/** @group PocketBase */declare function onRecordAfterCreateError(handler: (e: core.RecordErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAfterCreateSuccess(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAfterDeleteError(handler: (e: core.RecordErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAfterDeleteSuccess(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAfterUpdateError(handler: (e: core.RecordErrorEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAfterUpdateSuccess(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAuthRefreshRequest(handler: (e: core.RecordAuthRefreshRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAuthRequest(handler: (e: core.RecordAuthRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAuthWithOAuth2Request(handler: (e: core.RecordAuthWithOAuth2RequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAuthWithOTPRequest(handler: (e: core.RecordAuthWithOTPRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordAuthWithPasswordRequest(handler: (e: core.RecordAuthWithPasswordRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordConfirmEmailChangeRequest(handler: (e: core.RecordConfirmEmailChangeRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordConfirmPasswordResetRequest(handler: (e: core.RecordConfirmPasswordResetRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordConfirmVerificationRequest(handler: (e: core.RecordConfirmVerificationRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordCreate(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordCreateExecute(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordCreateRequest(handler: (e: core.RecordRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordDelete(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordDeleteExecute(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordDeleteRequest(handler: (e: core.RecordRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordEnrich(handler: (e: core.RecordEnrichEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordRequestEmailChangeRequest(handler: (e: core.RecordRequestEmailChangeRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordRequestOTPRequest(handler: (e: core.RecordCreateOTPRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordRequestPasswordResetRequest(handler: (e: core.RecordRequestPasswordResetRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordRequestVerificationRequest(handler: (e: core.RecordRequestVerificationRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordUpdate(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordUpdateExecute(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordUpdateRequest(handler: (e: core.RecordRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordValidate(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordViewRequest(handler: (e: core.RecordRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onRecordsListRequest(handler: (e: core.RecordsListRequestEvent) => void, ...tags: string[]): void
-/** @group PocketBase */declare function onSettingsListRequest(handler: (e: core.SettingsListRequestEvent) => void): void
-/** @group PocketBase */declare function onSettingsReload(handler: (e: core.SettingsReloadEvent) => void): void
-/** @group PocketBase */declare function onSettingsUpdateRequest(handler: (e: core.SettingsUpdateRequestEvent) => void): void
-/** @group PocketBase */declare function onTerminate(handler: (e: core.TerminateEvent) => void): void
+/** @group NovaBase */declare function onBackupCreate(handler: (e: core.BackupEvent) => void): void
+/** @group NovaBase */declare function onBackupRestore(handler: (e: core.BackupEvent) => void): void
+/** @group NovaBase */declare function onBatchRequest(handler: (e: core.BatchRequestEvent) => void): void
+/** @group NovaBase */declare function onBootstrap(handler: (e: core.BootstrapEvent) => void): void
+/** @group NovaBase */declare function onBootstrapClear(handler: (e: core.BootstrapEvent) => void): void
+/** @group NovaBase */declare function onCollectionAfterCreateError(handler: (e: core.CollectionErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionAfterCreateSuccess(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionAfterDeleteError(handler: (e: core.CollectionErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionAfterDeleteSuccess(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionAfterUpdateError(handler: (e: core.CollectionErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionAfterUpdateSuccess(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionCreate(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionCreateExecute(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionCreateRequest(handler: (e: core.CollectionRequestEvent) => void): void
+/** @group NovaBase */declare function onCollectionDelete(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionDeleteExecute(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionDeleteRequest(handler: (e: core.CollectionRequestEvent) => void): void
+/** @group NovaBase */declare function onCollectionUpdate(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionUpdateExecute(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionUpdateRequest(handler: (e: core.CollectionRequestEvent) => void): void
+/** @group NovaBase */declare function onCollectionValidate(handler: (e: core.CollectionEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onCollectionViewRequest(handler: (e: core.CollectionRequestEvent) => void): void
+/** @group NovaBase */declare function onCollectionsImportRequest(handler: (e: core.CollectionsImportRequestEvent) => void): void
+/** @group NovaBase */declare function onCollectionsListRequest(handler: (e: core.CollectionsListRequestEvent) => void): void
+/** @group NovaBase */declare function onFileDownloadRequest(handler: (e: core.FileDownloadRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onFileTokenRequest(handler: (e: core.FileTokenRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onMailerRecordAuthAlertSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onMailerRecordEmailChangeSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onMailerRecordOTPSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onMailerRecordPasswordResetSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onMailerRecordVerificationSend(handler: (e: core.MailerRecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onMailerSend(handler: (e: core.MailerEvent) => void): void
+/** @group NovaBase */declare function onModelAfterCreateError(handler: (e: core.ModelErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelAfterCreateSuccess(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelAfterDeleteError(handler: (e: core.ModelErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelAfterDeleteSuccess(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelAfterUpdateError(handler: (e: core.ModelErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelAfterUpdateSuccess(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelCreate(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelCreateExecute(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelDelete(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelDeleteExecute(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelUpdate(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelUpdateExecute(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onModelValidate(handler: (e: core.ModelEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRealtimeConnectRequest(handler: (e: core.RealtimeConnectRequestEvent) => void): void
+/** @group NovaBase */declare function onRealtimeMessageSend(handler: (e: core.RealtimeMessageEvent) => void): void
+/** @group NovaBase */declare function onRealtimeSubscribeRequest(handler: (e: core.RealtimeSubscribeRequestEvent) => void): void
+/** @group NovaBase */declare function onRecordAfterCreateError(handler: (e: core.RecordErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAfterCreateSuccess(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAfterDeleteError(handler: (e: core.RecordErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAfterDeleteSuccess(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAfterUpdateError(handler: (e: core.RecordErrorEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAfterUpdateSuccess(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAuthRefreshRequest(handler: (e: core.RecordAuthRefreshRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAuthRequest(handler: (e: core.RecordAuthRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAuthWithOAuth2Request(handler: (e: core.RecordAuthWithOAuth2RequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAuthWithOTPRequest(handler: (e: core.RecordAuthWithOTPRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordAuthWithPasswordRequest(handler: (e: core.RecordAuthWithPasswordRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordConfirmEmailChangeRequest(handler: (e: core.RecordConfirmEmailChangeRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordConfirmPasswordResetRequest(handler: (e: core.RecordConfirmPasswordResetRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordConfirmVerificationRequest(handler: (e: core.RecordConfirmVerificationRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordCreate(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordCreateExecute(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordCreateRequest(handler: (e: core.RecordRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordDelete(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordDeleteExecute(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordDeleteRequest(handler: (e: core.RecordRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordEnrich(handler: (e: core.RecordEnrichEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordRequestEmailChangeRequest(handler: (e: core.RecordRequestEmailChangeRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordRequestOTPRequest(handler: (e: core.RecordCreateOTPRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordRequestPasswordResetRequest(handler: (e: core.RecordRequestPasswordResetRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordRequestVerificationRequest(handler: (e: core.RecordRequestVerificationRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordUpdate(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordUpdateExecute(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordUpdateRequest(handler: (e: core.RecordRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordValidate(handler: (e: core.RecordEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordViewRequest(handler: (e: core.RecordRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onRecordsListRequest(handler: (e: core.RecordsListRequestEvent) => void, ...tags: string[]): void
+/** @group NovaBase */declare function onSettingsListRequest(handler: (e: core.SettingsListRequestEvent) => void): void
+/** @group NovaBase */declare function onSettingsReload(handler: (e: core.SettingsReloadEvent) => void): void
+/** @group NovaBase */declare function onSettingsUpdateRequest(handler: (e: core.SettingsUpdateRequestEvent) => void): void
+/** @group NovaBase */declare function onTerminate(handler: (e: core.TerminateEvent) => void): void
 type _TygojaDict = { [key:string | number | symbol]: any; }
 type _TygojaAny = any
 
@@ -6065,13 +6065,13 @@ namespace exec {
 }
 
 /**
- * Package core is the backbone of PocketBase.
+ * Package core is the backbone of NovaBase.
  * 
- * It defines the main PocketBase App interface and its base implementation.
+ * It defines the main NovaBase App interface and its base implementation.
  */
 namespace core {
  /**
-  * App defines the main PocketBase app interface.
+  * App defines the main NovaBase app interface.
   * 
   * Note that the interface is not intended to be implemented manually by users
   * and instead they should use core.BaseApp (either directly or as embedded field in a custom struct).
@@ -7967,7 +7967,7 @@ namespace core {
    * 
    * Note that if your pb_data has custom network mounts as subdirectories, then
    * it is possible the restore to fail during the `os.Rename` operations
-   * (see https://github.com/pocketbase/pocketbase/issues/4647).
+   * (see https://github.com/segz7448/novabase/issues/4647).
    */
   restoreBackup(ctx: context.Context, name: string): void
  }
@@ -8000,7 +8000,7 @@ namespace core {
   isDev: boolean
  }
  /**
-  * BaseApp implements CoreApp and defines the base PocketBase app structure.
+  * BaseApp implements CoreApp and defines the base NovaBase app structure.
   */
  interface BaseApp {
  }
@@ -8900,7 +8900,7 @@ namespace core {
    * instead of replacing the entire providers config slice, we ensure
    * that partially submitted provider data (e.g. without clientSecret)
    * is merged on per config level based on the provider name
-   * (https://github.com/pocketbase/pocketbase/issues/7815).
+   * (https://github.com/segz7448/novabase/issues/7815).
    */
   unmarshalJSON(b: string|Array<number>): void
  }
@@ -8924,7 +8924,7 @@ namespace core {
    * 
    * This usually shouldn't be needed but some OAuth2 vendors, like the LinkedIn OIDC,
    * may require manual adjustment due to returning error if extra parameters are added to the request
-   * (https://github.com/pocketbase/pocketbase/discussions/3799#discussioncomment-7640312)
+   * (https://github.com/segz7448/novabase/discussions/3799#discussioncomment-7640312)
    */
   pkce?: boolean
   name: string
@@ -9589,7 +9589,7 @@ namespace core {
   onComplete(fn: (txErr: Error) => void): void
  }
  /**
-  * RequestEvent defines the PocketBase router handler event.
+  * RequestEvent defines the NovaBase router handler event.
   */
  type _sUyRsEx = router.Event
  interface RequestEvent extends _sUyRsEx {
@@ -9855,7 +9855,7 @@ namespace core {
    * ThumbError indicates the a thumb wasn't able to be generated
    * (e.g. because it didn't satisfy the support image formats or it timed out).
    * 
-   * Note that PocketBase fallbacks to the original file in case of a thumb error,
+   * Note that NovaBase fallbacks to the original file in case of a thumb error,
    * but developers can check the field and provide their own custom thumb generation if necessary.
    */
   thumbError: Error
@@ -13819,7 +13819,7 @@ namespace core {
   logs: LogsConfig
  }
  /**
-  * Settings defines the PocketBase app settings.
+  * Settings defines the NovaBase app settings.
   */
  type _sAPPeIK = settings
  interface Settings extends _sAPPeIK {
@@ -14513,13 +14513,13 @@ namespace apis {
  }
  interface wrapStdHandler {
   /**
-   * WrapStdHandler wraps Go [http.Handler] into a PocketBase handler func.
+   * WrapStdHandler wraps Go [http.Handler] into a NovaBase handler func.
    */
   (h: http.Handler): (_arg0: core.RequestEvent) => void
  }
  interface wrapStdMiddleware {
   /**
-   * WrapStdMiddleware wraps Go [func(http.Handler) http.Handle] into a PocketBase middleware func.
+   * WrapStdMiddleware wraps Go [func(http.Handler) http.Handle] into a NovaBase middleware func.
    */
   (m: (_arg0: http.Handler) => http.Handler): (_arg0: core.RequestEvent) => void
  }
@@ -14600,13 +14600,13 @@ namespace apis {
  }
  interface defaultInstallerFunc {
   /**
-   * DefaultInstallerFunc is the default PocketBase installer function.
+   * DefaultInstallerFunc is the default NovaBase installer function.
    * 
    * It will attempt to open a link in the browser (with a short-lived auth
    * token for the systemSuperuser) to the installer UI so that users can
    * create their own custom superuser record.
    * 
-   * See https://github.com/pocketbase/pocketbase/discussions/5814.
+   * See https://github.com/segz7448/novabase/discussions/5814.
    */
   (app: CoreApp, systemSuperuser: core.Record, baseURL: string): void
  }
@@ -15229,22 +15229,22 @@ namespace template {
  }
 }
 
-namespace pocketbase {
+namespace novabase {
  /**
-  * PocketBase defines a PocketBase app launcher.
+  * NovaBase defines a NovaBase app launcher.
   * 
   * It implements [CoreApp] via embedding and all of the app interface methods
-  * could be accessed directly through the instance (eg. PocketBase.DataDir()).
+  * could be accessed directly through the instance (eg. NovaBase.DataDir()).
   */
  type _sCrESXQ = CoreApp
- interface PocketBase extends _sCrESXQ {
+ interface NovaBase extends _sCrESXQ {
   /**
    * RootCmd is the main console command
    */
   rootCmd?: cobra.Command
  }
  /**
-  * Config is the PocketBase initialization config struct.
+  * Config is the NovaBase initialization config struct.
   */
  interface Config {
   /**
@@ -15269,37 +15269,37 @@ namespace pocketbase {
  }
  interface _new {
   /**
-   * New creates a new PocketBase instance with the default configuration.
+   * New creates a new NovaBase instance with the default configuration.
    * Use [NewWithConfig] if you want to provide a custom configuration.
    * 
    * Note that the application will not be initialized/bootstrapped yet,
    * aka. DB connections, migrations, app settings, etc. will not be accessible.
-   * Everything will be initialized when [PocketBase.Start] is executed.
-   * If you want to initialize the application before calling [PocketBase.Start],
-   * then you'll have to manually call [PocketBase.Bootstrap].
+   * Everything will be initialized when [NovaBase.Start] is executed.
+   * If you want to initialize the application before calling [NovaBase.Start],
+   * then you'll have to manually call [NovaBase.Bootstrap].
    */
-  (): (PocketBase)
+  (): (NovaBase)
  }
  interface newWithConfig {
   /**
-   * NewWithConfig creates a new PocketBase instance with the provided config.
+   * NewWithConfig creates a new NovaBase instance with the provided config.
    * 
    * Note that the application will not be initialized/bootstrapped yet,
    * aka. DB connections, migrations, app settings, etc. will not be accessible.
-   * Everything will be initialized when [PocketBase.Start] is executed.
-   * If you want to initialize the application before calling [PocketBase.Start],
-   * then you'll have to manually call [PocketBase.Bootstrap].
+   * Everything will be initialized when [NovaBase.Start] is executed.
+   * If you want to initialize the application before calling [NovaBase.Start],
+   * then you'll have to manually call [NovaBase.Bootstrap].
    */
-  (config: Config): (PocketBase)
+  (config: Config): (NovaBase)
  }
- interface PocketBase {
+ interface NovaBase {
   /**
    * Start starts the application, aka. registers the default system
    * commands (serve, superuser, version) and executes pb.RootCmd.
    */
   start(): void
  }
- interface PocketBase {
+ interface NovaBase {
   /**
    * Execute initializes the application (if not already) and executes
    * the pb.RootCmd with graceful shutdown support.
@@ -19885,11 +19885,11 @@ namespace sql {
  * various storage services (local filesystem, S3, etc.).
  * 
  * NB!
- * For compatibility with earlier PocketBase versions and to prevent
+ * For compatibility with earlier NovaBase versions and to prevent
  * unnecessary breaking changes, this package is based and implemented
  * as a minimal, stripped down version of the previously used gocloud.dev/blob.
  * While there is no promise that it won't diverge in the future to accommodate
- * better some PocketBase specific use cases, currently it copies and
+ * better some NovaBase specific use cases, currently it copies and
  * tries to follow as close as possible the same implementations,
  * conventions and rules for the key escaping/unescaping, blob read/write
  * interfaces and struct options as gocloud.dev/blob, therefore the

@@ -5,9 +5,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/ui"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tests"
+	"github.com/segz7448/novabase/ui"
 )
 
 // note: don't run in parallel to avoid conflicts with the ui.DistDirFS nil test

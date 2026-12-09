@@ -19,11 +19,11 @@ import (
 
 	"github.com/pocketbase/dbx"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/auth"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/inflector"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/auth"
+	"github.com/segz7448/novabase/tools/dbutils"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/inflector"
 	"golang.org/x/oauth2"
 )
 

@@ -1,6 +1,6 @@
 // Package s3blob provides a blob.Bucket S3 driver implementation.
 //
-// NB! To minimize breaking changes with older PocketBase releases,
+// NB! To minimize breaking changes with older NovaBase releases,
 // the driver is based of the previously used gocloud.dev/blob/s3blob,
 // hence many of the below doc comments, struct options and interface
 // implementations are the same.
@@ -40,9 +40,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/tools/filesystem/blob"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob/s3"
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/segz7448/novabase/tools/filesystem/blob"
+	"github.com/segz7448/novabase/tools/filesystem/internal/s3blob/s3"
+	"github.com/segz7448/novabase/tools/routine"
 )
 
 const defaultPageSize = 1000

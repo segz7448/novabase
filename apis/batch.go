@@ -15,11 +15,11 @@ import (
 	"time"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/router"
+	"github.com/segz7448/novabase/tools/routine"
+	"github.com/segz7448/novabase/tools/types"
 	"github.com/spf13/cast"
 )
 

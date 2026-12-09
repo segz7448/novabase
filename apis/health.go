@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/router"
 )
 
 // bindHealthApi registers the health api endpoint.

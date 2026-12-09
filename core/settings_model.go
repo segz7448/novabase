@@ -15,12 +15,12 @@ import (
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/cron"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/mailer"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/core/validators"
+	"github.com/segz7448/novabase/tools/cron"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/mailer"
+	"github.com/segz7448/novabase/tools/security"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 const (
@@ -134,7 +134,7 @@ type settings struct {
 	Logs         LogsConfig         `form:"logs" json:"logs"`
 }
 
-// Settings defines the PocketBase app settings.
+// Settings defines the NovaBase app settings.
 type Settings struct {
 	settings
 

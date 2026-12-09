@@ -3,7 +3,7 @@ package inflector_test
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/inflector"
+	"github.com/segz7448/novabase/tools/inflector"
 )
 
 func TestSingularize(t *testing.T) {

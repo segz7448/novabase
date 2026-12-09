@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/picker"
-	"github.com/pocketbase/pocketbase/tools/search"
+	"github.com/segz7448/novabase/tools/picker"
+	"github.com/segz7448/novabase/tools/search"
 )
 
 type brokenModifier struct {

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/tools/store"
+	"github.com/segz7448/novabase/tools/store"
 	"github.com/spf13/cast"
 )
 

@@ -8,9 +8,9 @@ import (
 
 	"github.com/pocketbase/dbx"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/core/validators"
+	"github.com/segz7448/novabase/tools/security"
 	"github.com/spf13/cast"
 )
 

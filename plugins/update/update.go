@@ -1,5 +1,5 @@
 // Package update implements a new command to replace the current
-// PocketBase executable with the one from the latest BugStage releases.
+// NovaBase executable with the one from the latest BugStage releases.
 //
 // Note that it expects the fetched release to have file(s) in the following formats:
 //   - "*_linux_amd64.zip"
@@ -17,8 +17,8 @@
 //
 //	update.MustRegister(app, app.RootCmd, update.Config{
 //		BaseURL:    "https://ganigeorgiev.com",
-//		Project:    "pocketbase",
-//		Repository: "pocketbase",
+//		Project:    "novabase",
+//		Repository: "novabase",
 //	})
 package update
 
@@ -38,9 +38,9 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/archive"
-	"github.com/pocketbase/pocketbase/tools/osutils"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/archive"
+	"github.com/segz7448/novabase/tools/osutils"
 	"github.com/spf13/cobra"
 )
 

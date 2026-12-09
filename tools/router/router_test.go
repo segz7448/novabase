@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/router"
 )
 
 func TestRouter(t *testing.T) {

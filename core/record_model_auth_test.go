@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tests"
+	"github.com/segz7448/novabase/tools/security"
 )
 
 func TestRecordEmail(t *testing.T) {

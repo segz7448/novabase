@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/search"
+	"github.com/segz7448/novabase/tools/search"
 )
 
 func TestSimpleFieldResolverUpdateQuery(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/tools/types"
 	"golang.org/x/oauth2"
 )
 

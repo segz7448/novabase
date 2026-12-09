@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/store"
+	"github.com/segz7448/novabase/tools/store"
 )
 
 func TestNew(t *testing.T) {

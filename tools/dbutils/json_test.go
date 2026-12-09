@@ -3,7 +3,7 @@ package dbutils_test
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/dbutils"
+	"github.com/segz7448/novabase/tools/dbutils"
 )
 
 func TestJSONEach(t *testing.T) {

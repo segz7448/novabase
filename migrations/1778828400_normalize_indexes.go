@@ -5,11 +5,11 @@ import (
 	"strings"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/dbutils"
 )
 
-// see https://github.com/pocketbase/pocketbase/issues/7689
+// see https://github.com/segz7448/novabase/issues/7689
 func init() {
 	core.SystemMigrations.Register(func(txApp core.App) error {
 		collections, err := txApp.FindAllCollections()

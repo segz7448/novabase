@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/store"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/security"
+	"github.com/segz7448/novabase/tools/store"
 )
 
 var errIsDir = errors.New("the specified path is a directory and not a regular file")

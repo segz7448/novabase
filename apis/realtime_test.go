@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/apis"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tests"
+	"github.com/segz7448/novabase/tools/subscriptions"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 func TestRealtimeConnect(t *testing.T) {

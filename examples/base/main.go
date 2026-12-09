@@ -6,18 +6,18 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/plugins/jsvm"
-	"github.com/pocketbase/pocketbase/plugins/migratecmd"
-	"github.com/pocketbase/pocketbase/plugins/update"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/osutils"
+	"github.com/segz7448/novabase"
+	"github.com/segz7448/novabase/apis"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/jsvm"
+	"github.com/segz7448/novabase/plugins/migratecmd"
+	"github.com/segz7448/novabase/plugins/update"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/osutils"
 )
 
 func main() {
-	app := pocketbase.New()
+	app := novabase.New()
 
 	// ---------------------------------------------------------------
 	// Optional plugin flags:
@@ -103,8 +103,8 @@ func main() {
 	// update command
 	update.MustRegister(app, app.RootCmd, update.Config{
 		BaseURL:    "https://ganigeorgiev.com",
-		Project:    "pocketbase",
-		Repository: "pocketbase",
+		Project:    "novabase",
+		Repository: "novabase",
 	})
 
 	// static route to serves files from the provided public dir

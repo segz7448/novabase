@@ -1,6 +1,6 @@
-// Package core is the backbone of PocketBase.
+// Package core is the backbone of NovaBase.
 //
-// It defines the main PocketBase App interface and its base implementation.
+// It defines the main NovaBase App interface and its base implementation.
 package core
 
 import (
@@ -9,15 +9,15 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/cron"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/mailer"
-	"github.com/pocketbase/pocketbase/tools/store"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/segz7448/novabase/tools/cron"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/mailer"
+	"github.com/segz7448/novabase/tools/store"
+	"github.com/segz7448/novabase/tools/subscriptions"
 )
 
-// App defines the main PocketBase app interface.
+// App defines the main NovaBase app interface.
 //
 // Note that the interface is not intended to be implemented manually by users
 // and instead they should use core.BaseApp (either directly or as embedded field in a custom struct).

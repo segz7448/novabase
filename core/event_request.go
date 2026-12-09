@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/segz7448/novabase/tools/inflector"
+	"github.com/segz7448/novabase/tools/router"
 )
 
 // Common request store keys used by the middlewares and api handlers.
@@ -15,7 +15,7 @@ const (
 	RequestEventKeyInfoContext = "infoContext"
 )
 
-// RequestEvent defines the PocketBase router handler event.
+// RequestEvent defines the NovaBase router handler event.
 type RequestEvent struct {
 	App App
 

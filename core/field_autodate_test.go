@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tests"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 func TestAutodateFieldBaseMethods(t *testing.T) {

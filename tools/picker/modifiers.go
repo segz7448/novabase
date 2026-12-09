@@ -3,7 +3,7 @@ package picker
 import (
 	"fmt"
 
-	"github.com/pocketbase/pocketbase/tools/tokenizer"
+	"github.com/segz7448/novabase/tools/tokenizer"
 )
 
 var Modifiers = map[string]ModifierFactoryFunc{}

@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/segz7448/novabase/tools/dbutils"
+	"github.com/segz7448/novabase/tools/inflector"
+	"github.com/segz7448/novabase/tools/routine"
 	"golang.org/x/sync/errgroup"
 )
 

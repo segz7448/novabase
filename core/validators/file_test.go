@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
+	"github.com/segz7448/novabase/core/validators"
+	"github.com/segz7448/novabase/tools/filesystem"
 )
 
 func TestUploadedFileSize(t *testing.T) {

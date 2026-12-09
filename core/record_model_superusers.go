@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/router"
 )
 
 const CollectionNameSuperusers = "_superusers"

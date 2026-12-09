@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tests"
 )
 
 func TestFindAllAuthOriginsByRecord(t *testing.T) {

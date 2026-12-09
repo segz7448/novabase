@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core/validators"
+	"github.com/segz7448/novabase/core/validators"
 )
 
 func Equal(t *testing.T) {

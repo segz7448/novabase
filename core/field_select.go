@@ -6,8 +6,8 @@ import (
 	"slices"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/tools/list"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 func init() {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/dbutils"
+	"github.com/segz7448/novabase/tools/dbutils"
 )
 
 func TestParseIndex(t *testing.T) {

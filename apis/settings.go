@@ -4,9 +4,9 @@ import (
 	"net/http"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/forms"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/forms"
+	"github.com/segz7448/novabase/tools/router"
 )
 
 // bindSettingsApi registers the settings api endpoints.

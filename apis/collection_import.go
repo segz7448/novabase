@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/segz7448/novabase/core"
 )
 
 func collectionsImport(e *core.RequestEvent) error {

@@ -7,7 +7,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/inflector"
+	"github.com/segz7448/novabase/tools/inflector"
 )
 
 const (

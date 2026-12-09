@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/mails"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/segz7448/novabase/mails"
+	"github.com/segz7448/novabase/tests"
 )
 
 func TestSendRecordAuthAlert(t *testing.T) {

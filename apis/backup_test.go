@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/filesystem/blob"
+	"github.com/segz7448/novabase/apis"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tests"
+	"github.com/segz7448/novabase/tools/filesystem/blob"
 )
 
 func TestBackupsList(t *testing.T) {

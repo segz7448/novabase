@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 // Register is a short alias for `AppMigrations.Register()`

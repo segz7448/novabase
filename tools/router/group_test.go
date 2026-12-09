@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/segz7448/novabase/tools/hook"
 )
 
 func TestRouterGroupGroup(t *testing.T) {

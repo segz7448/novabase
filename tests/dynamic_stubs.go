@@ -4,8 +4,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 func StubOTPRecords(app core.App) error {

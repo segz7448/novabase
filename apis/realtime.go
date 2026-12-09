@@ -12,13 +12,13 @@ import (
 
 	"github.com/pocketbase/dbx"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/picker"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/picker"
+	"github.com/segz7448/novabase/tools/router"
+	"github.com/segz7448/novabase/tools/routine"
+	"github.com/segz7448/novabase/tools/search"
+	"github.com/segz7448/novabase/tools/subscriptions"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -60,7 +60,7 @@ func realtimeConnect(e *core.RequestEvent) error {
 
 	e.Response.Header().Set("Content-Type", "text/event-stream")
 	e.Response.Header().Set("Cache-Control", "no-store")
-	// https://github.com/pocketbase/pocketbase/discussions/480#discussioncomment-3657640
+	// https://github.com/segz7448/novabase/discussions/480#discussioncomment-3657640
 	// https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering
 	e.Response.Header().Set("X-Accel-Buffering", "no")
 
@@ -661,7 +661,7 @@ func realtimeBroadcastRecord(app core.App, action string, record *core.Record, d
 						// can be reused here too to avoid eventual future
 						// discrepencies in the record event data
 						//
-						// https://github.com/pocketbase/pocketbase/issues/7721
+						// https://github.com/segz7448/novabase/issues/7721
 						// -------------------------------------------
 
 						// enable hidden fields for superuser subscribers

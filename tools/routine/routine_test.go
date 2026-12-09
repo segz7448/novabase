@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/segz7448/novabase/tools/routine"
 )
 
 func TestFireAndForget(t *testing.T) {

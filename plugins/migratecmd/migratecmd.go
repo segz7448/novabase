@@ -1,4 +1,4 @@
-// Package migratecmd adds a new "migrate" command support to a PocketBase instance.
+// Package migratecmd adds a new "migrate" command support to a NovaBase instance.
 //
 // It also comes with automigrations support and templates generation
 // (both for JS and GO migration files).
@@ -23,9 +23,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/osutils"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/inflector"
+	"github.com/segz7448/novabase/tools/osutils"
 	"github.com/spf13/cobra"
 )
 

@@ -125,9 +125,9 @@ function recordImpersonateModal(record) {
                         title: "JS SDK",
                         language: "js",
                         value: `
-                            import PocketBase from 'pocketbase';
+                            import NovaBase from 'novabase';
 
-                            const pb = new PocketBase('${baseURL}');
+                            const pb = new NovaBase('${baseURL}');
 
                             // load the token into the store
                             const token = '...';
@@ -149,7 +149,7 @@ function recordImpersonateModal(record) {
                         value: `
                             import 'package:pocketbase/pocketbase.dart';
 
-                            final pb = PocketBase('${baseURL}');
+                            final pb = NovaBase('${baseURL}');
 
                             // load the token into the store
                             final token = '...';

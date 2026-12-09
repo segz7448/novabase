@@ -17,15 +17,15 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/cron"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/logger"
-	"github.com/pocketbase/pocketbase/tools/mailer"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/store"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/tools/cron"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/logger"
+	"github.com/segz7448/novabase/tools/mailer"
+	"github.com/segz7448/novabase/tools/routine"
+	"github.com/segz7448/novabase/tools/store"
+	"github.com/segz7448/novabase/tools/subscriptions"
+	"github.com/segz7448/novabase/tools/types"
 	"github.com/spf13/cast"
 	"golang.org/x/sync/semaphore"
 )
@@ -40,7 +40,7 @@ const (
 	LocalStorageDirName       string = "storage"
 	LocalBackupsDirName       string = "backups"
 	LocalAutocertCacheDirName string = ".autocert_cache"
-	LocalNotifyDirName        string = ".notify"            // optional watched directory that is used as a cross-platform workaround for synchronizing various runtime states between multiple PocketBase instances pointing to the same pb_data
+	LocalNotifyDirName        string = ".notify"            // optional watched directory that is used as a cross-platform workaround for synchronizing various runtime states between multiple NovaBase instances pointing to the same pb_data
 	LocalTempDirName          string = ".pb_temp_to_delete" // temp pb_data sub directory that will be deleted on each app.Bootstrap()
 
 	// @todo consider removing after backups refactoring
@@ -75,7 +75,7 @@ type BaseAppConfig struct {
 // ensures that the BaseApp implements the App interface.
 var _ App = (*BaseApp)(nil)
 
-// BaseApp implements core.App and defines the base PocketBase app structure.
+// BaseApp implements core.App and defines the base NovaBase app structure.
 type BaseApp struct {
 	config              *BaseAppConfig
 	txInfo              *TxAppInfo
@@ -1317,7 +1317,7 @@ func normalizeSQLLog(sql string) string {
 
 func (app *BaseApp) initAuxDB() error {
 	// note: renamed to "auxiliary" because "aux" is a reserved Windows filename
-	// (see https://github.com/pocketbase/pocketbase/issues/5607)
+	// (see https://github.com/segz7448/novabase/issues/5607)
 	dbPath := filepath.Join(app.DataDir(), auxDBFilename)
 
 	concurrentDB, err := app.config.DBConnect(dbPath)
@@ -1398,7 +1398,7 @@ func (app *BaseApp) registerBaseHooks() {
 		Func: func(e *ModelEvent) error {
 			if m, ok := e.Model.(FilesManager); ok && m.BaseFilesPath() != "" && supportFiles(e.Model) {
 				// ensure that there is a trailing slash so that the list iterator could start walking from the prefix dir
-				// (https://github.com/pocketbase/pocketbase/discussions/5246#discussioncomment-10128955)
+				// (https://github.com/segz7448/novabase/discussions/5246#discussioncomment-10128955)
 				prefix := strings.TrimRight(m.BaseFilesPath(), "/") + "/"
 
 				// note: for now assume no context cancellation
@@ -1559,7 +1559,7 @@ func (app *BaseApp) initLogger() error {
 			// when we can't be sure if the logs write wasn't triggered while
 			// inside another AUX db transaction (ticker or batch threshold reached)
 			// which can block indefinitely and cause deadlock
-			// (https://github.com/pocketbase/pocketbase/issues/7836)
+			// (https://github.com/segz7448/novabase/issues/7836)
 			shouldBlock, _ := ctx.Value(logger.BlockKey).(bool)
 			if shouldBlock {
 				runLogsWrite(logs)

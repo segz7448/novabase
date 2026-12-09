@@ -5,8 +5,8 @@ import (
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/mails"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/mails"
 )
 
 func recordRequestEmailChange(e *core.RequestEvent) error {

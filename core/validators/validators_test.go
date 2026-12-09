@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core/validators"
+	"github.com/segz7448/novabase/core/validators"
 )
 
 func TestJoinValidationErrors(t *testing.T) {

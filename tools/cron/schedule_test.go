@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/cron"
+	"github.com/segz7448/novabase/tools/cron"
 )
 
 func TestNewMoment(t *testing.T) {

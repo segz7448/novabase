@@ -16,14 +16,14 @@ import (
 
 	"github.com/pocketbase/dbx"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/store"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/core/validators"
+	"github.com/segz7448/novabase/tools/dbutils"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/inflector"
+	"github.com/segz7448/novabase/tools/list"
+	"github.com/segz7448/novabase/tools/store"
+	"github.com/segz7448/novabase/tools/types"
 	"github.com/spf13/cast"
 )
 

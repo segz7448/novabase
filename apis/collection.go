@@ -7,11 +7,11 @@ import (
 	"strings"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/auth"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/auth"
+	"github.com/segz7448/novabase/tools/router"
+	"github.com/segz7448/novabase/tools/search"
+	"github.com/segz7448/novabase/tools/security"
 )
 
 // bindCollectionApi registers the collection api endpoints and the corresponding handlers.

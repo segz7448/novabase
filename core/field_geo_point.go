@@ -4,8 +4,8 @@ import (
 	"context"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/core/validators"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 func init() {

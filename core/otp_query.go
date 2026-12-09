@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 // FindAllOTPsByRecord returns all OTP models linked to the provided auth record.

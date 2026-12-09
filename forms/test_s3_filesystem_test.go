@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/forms"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/segz7448/novabase/forms"
+	"github.com/segz7448/novabase/tests"
 )
 
 func TestS3FilesystemValidate(t *testing.T) {

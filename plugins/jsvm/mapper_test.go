@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/plugins/jsvm"
+	"github.com/segz7448/novabase/plugins/jsvm"
 )
 
 func TestFieldMapper(t *testing.T) {

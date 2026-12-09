@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/segz7448/novabase/core"
 )
 
 // automigrateOnCollectionChange handles the automigration snapshot

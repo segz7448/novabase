@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/cron"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/cron"
+	"github.com/segz7448/novabase/tools/router"
+	"github.com/segz7448/novabase/tools/routine"
 )
 
 // bindCronApi registers the crons api endpoint.

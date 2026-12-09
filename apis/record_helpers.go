@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/mails"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/mails"
+	"github.com/segz7448/novabase/tools/router"
+	"github.com/segz7448/novabase/tools/routine"
+	"github.com/segz7448/novabase/tools/search"
+	"github.com/segz7448/novabase/tools/security"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 const (

@@ -10,18 +10,18 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/osutils"
-	"github.com/pocketbase/pocketbase/ui"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/osutils"
+	"github.com/segz7448/novabase/ui"
 )
 
-// DefaultInstallerFunc is the default PocketBase installer function.
+// DefaultInstallerFunc is the default NovaBase installer function.
 //
 // It will attempt to open a link in the browser (with a short-lived auth
 // token for the systemSuperuser) to the installer UI so that users can
 // create their own custom superuser record.
 //
-// See https://github.com/pocketbase/pocketbase/discussions/5814.
+// See https://github.com/segz7448/novabase/discussions/5814.
 func DefaultInstallerFunc(app core.App, systemSuperuser *core.Record, baseURL string) error {
 	if ui.DistDirFS == nil {
 		color.Magenta("You can create your first superuser by running: %s superuser upsert EMAIL PASS", executablePath())

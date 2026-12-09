@@ -7,13 +7,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/auth"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/mailer"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/segz7448/novabase/tools/auth"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/mailer"
+	"github.com/segz7448/novabase/tools/router"
+	"github.com/segz7448/novabase/tools/search"
+	"github.com/segz7448/novabase/tools/subscriptions"
 	"golang.org/x/crypto/acme/autocert"
 )
 
@@ -426,7 +426,7 @@ type FileDownloadRequestEvent struct {
 	// ThumbError indicates the a thumb wasn't able to be generated
 	// (e.g. because it didn't satisfy the support image formats or it timed out).
 	//
-	// Note that PocketBase fallbacks to the original file in case of a thumb error,
+	// Note that NovaBase fallbacks to the original file in case of a thumb error,
 	// but developers can check the field and provide their own custom thumb generation if necessary.
 	ThumbError error
 }

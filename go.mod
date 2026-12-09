@@ -1,4 +1,4 @@
-module github.com/pocketbase/pocketbase
+module github.com/segz7448/novabase
 
 go 1.27
 

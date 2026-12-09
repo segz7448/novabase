@@ -16,7 +16,7 @@ import (
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/pocketbase/pocketbase/tools/auth/internal/jwk"
+	"github.com/segz7448/novabase/tools/auth/internal/jwk"
 )
 
 type publicKey interface {

@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/list"
+	"github.com/segz7448/novabase/core/validators"
+	"github.com/segz7448/novabase/tools/list"
 )
 
 var fieldNameRegex = regexp.MustCompile(`^\w+$`)

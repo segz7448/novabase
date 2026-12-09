@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/store"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/store"
 	"golang.org/x/sync/semaphore"
 )
 

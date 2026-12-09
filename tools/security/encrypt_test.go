@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/segz7448/novabase/tools/security"
 )
 
 func TestEncrypt(t *testing.T) {

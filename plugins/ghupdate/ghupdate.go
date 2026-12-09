@@ -1,5 +1,5 @@
 // Package ghupdate implements a new command to selfupdate the current
-// PocketBase executable with the latest GitHub release.
+// NovaBase executable with the latest GitHub release.
 //
 // This is kept only for backward-compatibility and it is replaced by
 // the equivalent `update` BugStage plugin.
@@ -24,9 +24,9 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/archive"
-	"github.com/pocketbase/pocketbase/tools/osutils"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/archive"
+	"github.com/segz7448/novabase/tools/osutils"
 	"github.com/spf13/cobra"
 )
 
@@ -39,14 +39,14 @@ type HttpClient interface {
 //
 // NB! This plugin is considered experimental and its config options may change in the future.
 type Config struct {
-	// Owner specifies the account owner of the repository (default to "pocketbase").
+	// Owner specifies the account owner of the repository (default to "novabase").
 	Owner string
 
-	// Repo specifies the name of the repository (default to "pocketbase").
+	// Repo specifies the name of the repository (default to "novabase").
 	Repo string
 
 	// ArchiveExecutable specifies the name of the executable file in the release archive
-	// (default to "pocketbase"; an additional ".exe" check is also performed as a fallback).
+	// (default to "novabase"; an additional ".exe" check is also performed as a fallback).
 	ArchiveExecutable string
 
 	// BaseURL is the base URL of the GitHub API (or similar compatible)
@@ -80,15 +80,15 @@ func Register(app core.App, rootCmd *cobra.Command, config Config) error {
 	}
 
 	if p.config.Owner == "" {
-		p.config.Owner = "pocketbase"
+		p.config.Owner = "novabase"
 	}
 
 	if p.config.Repo == "" {
-		p.config.Repo = "pocketbase"
+		p.config.Repo = "novabase"
 	}
 
 	if p.config.ArchiveExecutable == "" {
-		p.config.ArchiveExecutable = "pocketbase"
+		p.config.ArchiveExecutable = "novabase"
 	}
 
 	if p.config.BaseURL == "" {

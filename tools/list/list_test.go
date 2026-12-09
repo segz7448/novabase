@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/segz7448/novabase/tools/list"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 func TestSubtractSliceString(t *testing.T) {

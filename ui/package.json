@@ -1,5 +1,5 @@
 {
-    "name": "PocketBase Superuser UI",
+    "name": "NovaBase Superuser UI",
     "private": true,
     "type": "module",
     "scripts": {
@@ -8,7 +8,7 @@
     },
     "dependencies": {
         "leaflet": "^1.9.4",
-        "pocketbase": "^0.28.1"
+        "novabase": "^0.28.1"
     },
     "devDependencies": {
         "dprint": "^0.52.0",

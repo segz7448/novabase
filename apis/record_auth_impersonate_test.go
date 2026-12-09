@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/segz7448/novabase/tests"
 )
 
 func TestRecordAuthImpersonate(t *testing.T) {

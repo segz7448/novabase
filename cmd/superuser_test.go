@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/cmd"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/segz7448/novabase/cmd"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tests"
 )
 
 func TestSuperuserUpsertCommand(t *testing.T) {

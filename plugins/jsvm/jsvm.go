@@ -1,5 +1,5 @@
 // Package jsvm implements pluggable utilities for binding a JS goja runtime
-// to the PocketBase instance (loading migrations, attaching to app hooks, etc.).
+// to the NovaBase instance (loading migrations, attaching to app hooks, etc.).
 //
 // The package also exports several reusable bindings so that users
 // can utilize them as part of their own custom goja runtime setup.
@@ -31,10 +31,10 @@ import (
 	"github.com/dop251/goja_nodejs/require"
 	"github.com/fatih/color"
 	"github.com/fsnotify/fsnotify"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/plugins/jsvm/internal/types/generated"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/template"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/jsvm/internal/types/generated"
+	"github.com/segz7448/novabase/tools/routine"
+	"github.com/segz7448/novabase/tools/template"
 )
 
 const typesFileName = "types.d.ts"

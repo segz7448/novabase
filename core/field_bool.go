@@ -4,7 +4,7 @@ import (
 	"context"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core/validators"
+	"github.com/segz7448/novabase/core/validators"
 	"github.com/spf13/cast"
 )
 

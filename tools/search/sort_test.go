@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/search"
+	"github.com/segz7448/novabase/tools/search"
 )
 
 func TestSortFieldBuildExpr(t *testing.T) {

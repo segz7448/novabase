@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/forms"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/forms"
+	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/inflector"
+	"github.com/segz7448/novabase/tools/list"
+	"github.com/segz7448/novabase/tools/router"
+	"github.com/segz7448/novabase/tools/search"
+	"github.com/segz7448/novabase/tools/security"
 )
 
 // bindRecordCrudApi registers the record crud api endpoints and
@@ -110,7 +110,7 @@ func recordsList(e *core.RequestEvent) error {
 		// While technically the below doesn't fully guarantee protection against filter timing attacks, in practice combined with the network latency it makes them even less feasible.
 		// A properly configured rate limiter or individual fields Hidden checks are better suited if you are really concerned about eventual information disclosure by side-channel attacks.
 		//
-		// In all cases it doesn't really matter that much because it doesn't affect the builtin PocketBase security sensitive fields (e.g. password and tokenKey) since they
+		// In all cases it doesn't really matter that much because it doesn't affect the builtin NovaBase security sensitive fields (e.g. password and tokenKey) since they
 		// are not client-side filterable and in the few places where they need to be compared against an external value, a constant time check is used.
 		if !e.HasSuperuserAuth() &&
 			(collection.ListRule != nil && *collection.ListRule != "") &&

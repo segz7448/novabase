@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
-	"github.com/pocketbase/pocketbase/tools/logger"
-	"github.com/pocketbase/pocketbase/tools/store"
+	"github.com/segz7448/novabase/tools/logger"
+	"github.com/segz7448/novabase/tools/store"
 	"github.com/spf13/cast"
 )
 

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/filesystem/blob"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob/s3"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob/s3/tests"
+	"github.com/segz7448/novabase/tools/filesystem/blob"
+	"github.com/segz7448/novabase/tools/filesystem/internal/s3blob"
+	"github.com/segz7448/novabase/tools/filesystem/internal/s3blob/s3"
+	"github.com/segz7448/novabase/tools/filesystem/internal/s3blob/s3/tests"
 )
 
 func TestNew(t *testing.T) {
