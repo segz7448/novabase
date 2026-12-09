@@ -312,14 +312,20 @@ func (c *cache) middleware(e *core.RequestEvent) error {
 func walLoop(app core.App) {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
+	// never take the process down: the DB handle is nil while the app shuts down
+	defer func() { _ = recover() }()
 	for range t.C {
+		db := app.DB()
+		if db == nil {
+			return
+		}
 		var busy, logPages, ckPages int
-		if err := app.DB().NewQuery("PRAGMA wal_checkpoint(PASSIVE)").Row(&busy, &logPages, &ckPages); err != nil {
+		if err := db.NewQuery("PRAGMA wal_checkpoint(PASSIVE)").Row(&busy, &logPages, &ckPages); err != nil {
 			continue
 		}
 		// everything checkpointed and the log is big: reset it so the file shrinks
 		if logPages > 20000 && logPages == ckPages {
-			_, _ = app.DB().NewQuery("PRAGMA wal_checkpoint(RESTART)").Execute()
+			_, _ = db.NewQuery("PRAGMA wal_checkpoint(RESTART)").Execute()
 		}
 	}
 }
