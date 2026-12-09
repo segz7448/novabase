@@ -1520,6 +1520,7 @@ func (app *BaseApp) initLogger() error {
 		//
 		// NovaBase: rows are written with multi-row INSERT statements inside
 		// one transaction instead of one full model save per log.
+		var allWritten []*Log
 		app.AuxRunInTransaction(func(txApp App) error {
 			model := &Log{}
 			const chunk = 100
@@ -1561,16 +1562,18 @@ func (app *BaseApp) initLogger() error {
 					log.Println("Failed to write logs", err)
 					continue
 				}
-				// keep the model hooks working: batched rows still announce themselves
-				for _, m := range written {
-					ev := new(ModelEvent)
-					ev.App, ev.Context, ev.Type, ev.Model = txApp, context.Background(), ModelEventTypeCreate, m
-					_ = app.onModelAfterCreateSuccess.Trigger(ev)
-				}
+				allWritten = append(allWritten, written...)
 			}
 
 			return nil
 		})
+		// keep the model hooks working: batched rows still announce themselves,
+		// after the transaction committed (as the regular save path does)
+		for _, m := range allWritten {
+			ev := new(ModelEvent)
+			ev.App, ev.Context, ev.Type, ev.Model = app, context.Background(), ModelEventTypeCreate, m
+			_ = app.onModelAfterCreateSuccess.Trigger(ev)
+		}
 	}
 
 	handler := logger.NewBatchHandler(logger.BatchOptions{
