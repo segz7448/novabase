@@ -9,6 +9,7 @@ import (
 	"github.com/segz7448/novabase"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/agenthooks"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/jsvm"
@@ -97,6 +98,9 @@ func main() {
 
 	// per-client API keys with rate limiting (set Require to force keys on every /api/ call)
 	apikeys.MustRegister(app, apikeys.Config{Require: apiKeysRequired})
+
+	// webhooks and AI agent calls on any record change
+	agenthooks.MustRegister(app, agenthooks.Config{})
 
 	// audit log of every record change
 	audit.MustRegister(app, audit.Config{})
