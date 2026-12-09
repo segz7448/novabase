@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/novabase-banner.jpg" alt="NovaBase - open source backend in 1 file" width="100%">
+</p>
+
 # NovaBase
 
 NovaBase is an open source Go backend in a single executable: embedded SQLite database with realtime subscriptions, built-in auth and file storage, an admin dashboard UI and a REST-ish API.
@@ -29,6 +33,51 @@ flowchart LR
     Core --> DB[(SQLite)]
     Core --> Files[(File storage: local or S3)]
     Hooks[Go hooks and JS VM plugin] --> Core
+```
+
+## How it works
+
+A request goes through one router, the rule engine, then SQLite. Writes fan out to realtime subscribers.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant R as Router (apis/)
+    participant A as Auth + API rules
+    participant K as Core (collections, records)
+    participant D as SQLite
+    participant S as Realtime (SSE)
+    C->>R: POST /api/collections/posts/records
+    R->>A: Resolve token, check collection rule
+    A-->>R: Allowed
+    R->>K: Validate fields, run hooks
+    K->>D: INSERT in a transaction
+    D-->>K: Saved record
+    K-->>C: 200 JSON
+    K->>S: Publish create event
+    S-->>C: Push to subscribed clients
+```
+
+## Request lifecycle at a glance
+
+| Stage | What happens | Code |
+| --- | --- | --- |
+| Route | Match path, apply middlewares (CORS, rate limit, panic recover) | `apis/` |
+| Authenticate | Read the token, load the auth record | `apis/middlewares.go` |
+| Authorize | Evaluate the collection API rule | `core/` |
+| Execute | Validate, run Go and JS hooks, write to SQLite | `core/`, `plugins/jsvm/` |
+| Respond | JSON response, then realtime event | `apis/`, `core/` |
+
+## Build and release flow
+
+```mermaid
+flowchart LR
+    Src[Go + admin UI source] --> Build[go build ./examples/base]
+    Build --> Bin[(single novabase binary)]
+    Bin --> Run[./novabase serve]
+    Run --> Data[(pb_data: SQLite + files)]
+    Run --> UI[/_/ admin dashboard/]
 ```
 
 ## Run it
@@ -79,4 +128,3 @@ func main() {
 | Data directory (`pb_data`), `pb_` names | Unchanged, same as upstream |
 | JS and Dart SDKs | Still the upstream PocketBase SDKs, which work against the same API |
 | Version | Pre-1.0, no backward compatibility guarantee |
-
