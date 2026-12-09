@@ -1,0 +1,311 @@
+// Package fts adds built-in full-text search powered by SQLite FTS5.
+//
+// Every non-system collection gets a ranked search index over its text, editor,
+// email and URL fields. The index builds itself on startup, follows record
+// create/update/delete, and rebuilds when a collection's searchable fields change.
+//
+//	GET /api/novabase/search/{collection}?q=quick+fox&limit=20
+//
+// Results respect the collection's List API rule, hidden fields stay hidden,
+// and each hit carries a relevance score and a highlighted snippet.
+package fts
+
+import (
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/pocketbase/dbx"
+	"github.com/segz7448/novabase/apis"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/hook"
+)
+
+const tablePrefix = "_nb_fts_"
+
+type plugin struct {
+	app core.App
+	mu  sync.Mutex
+	sig map[string]string // collection id -> indexed fields signature
+}
+
+// MustRegister registers the plugin and panics on error.
+func MustRegister(app core.App) {
+	if err := Register(app); err != nil {
+		panic(err)
+	}
+}
+
+// Register registers the full-text search plugin.
+func Register(app core.App) error {
+	p := &plugin{app: app, sig: map[string]string{}}
+
+	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
+		if err := e.Next(); err != nil {
+			return err
+		}
+		cols, err := e.App.FindAllCollections()
+		if err != nil {
+			return err
+		}
+		for _, c := range cols {
+			if err := p.ensure(e.App, c); err != nil {
+				e.App.Logger().Error("fts: failed to build index", "collection", c.Name, "error", err)
+			}
+		}
+		return nil
+	})
+
+	bind := func(h *hook.TaggedHook[*core.RecordEvent], del bool) {
+		h.Bind(&hook.Handler[*core.RecordEvent]{
+			Priority: 9000,
+			Func: func(e *core.RecordEvent) error {
+				p.sync(e.App, e.Record, del)
+				return e.Next()
+			},
+		})
+	}
+	bind(app.OnRecordAfterCreateSuccess(), false)
+	bind(app.OnRecordAfterUpdateSuccess(), false)
+	bind(app.OnRecordAfterDeleteSuccess(), true)
+
+	// keep indexes in step with schema changes
+	app.OnCollectionAfterUpdateSuccess().BindFunc(func(e *core.CollectionEvent) error {
+		if err := e.Next(); err != nil {
+			return err
+		}
+		return p.ensure(e.App, e.Collection)
+	})
+	app.OnCollectionAfterCreateSuccess().BindFunc(func(e *core.CollectionEvent) error {
+		if err := e.Next(); err != nil {
+			return err
+		}
+		return p.ensure(e.App, e.Collection)
+	})
+	app.OnCollectionAfterDeleteSuccess().BindFunc(func(e *core.CollectionEvent) error {
+		p.mu.Lock()
+		delete(p.sig, e.Collection.Id)
+		p.mu.Unlock()
+		_, _ = e.App.DB().NewQuery("DROP TABLE IF EXISTS " + quote(tablePrefix+e.Collection.Id)).Execute()
+		return e.Next()
+	})
+
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		e.Router.GET("/api/novabase/search/{collection}", p.search)
+		return e.Next()
+	})
+	return nil
+}
+
+func quote(s string) string { return "`" + strings.ReplaceAll(s, "`", "") + "`" }
+
+// searchable returns the field names that are indexed for c.
+func searchable(c *core.Collection) []string {
+	if c.IsView() || strings.HasPrefix(c.Name, "_") || c.System {
+		return nil
+	}
+	var out []string
+	for _, f := range c.Fields {
+		if f.GetHidden() {
+			continue
+		}
+		switch f.(type) {
+		case *core.TextField, *core.EditorField, *core.EmailField, *core.URLField:
+			if f.GetName() == "password" || f.GetName() == "tokenKey" {
+				continue
+			}
+			// auth emails can be private (emailVisibility), so they are not indexed
+			if c.IsAuth() && f.GetName() == "email" {
+				continue
+			}
+			out = append(out, f.GetName())
+		}
+	}
+	return out
+}
+
+func tableFor(c *core.Collection) string { return tablePrefix + c.Id }
+
+// ensure (re)builds the index of c when its searchable fields changed.
+func (p *plugin) ensure(app core.App, c *core.Collection) error {
+	fields := searchable(c)
+	if len(fields) == 0 {
+		return nil
+	}
+	sig := strings.Join(fields, ",")
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sig[c.Id] == sig {
+		return nil
+	}
+
+	tbl := quote(tableFor(c))
+	// does it already exist with the same columns?
+	if p.sameColumns(app, tableFor(c), fields) {
+		p.sig[c.Id] = sig
+		return nil
+	}
+
+	cols := make([]string, len(fields))
+	for i, f := range fields {
+		cols[i] = quote(f)
+	}
+	stmts := []string{
+		"DROP TABLE IF EXISTS " + tbl,
+		fmt.Sprintf("CREATE VIRTUAL TABLE %s USING fts5(record_id UNINDEXED, %s, tokenize='unicode61 remove_diacritics 2', prefix='2 3')", tbl, strings.Join(cols, ", ")),
+	}
+	sel := make([]string, len(fields))
+	for i, f := range fields {
+		sel[i] = "COALESCE(" + quote(f) + ", '')"
+	}
+	stmts = append(stmts, fmt.Sprintf("INSERT INTO %s(record_id, %s) SELECT id, %s FROM %s",
+		tbl, strings.Join(cols, ", "), strings.Join(sel, ", "), quote(c.Name)))
+
+	for _, s := range stmts {
+		if _, err := app.DB().NewQuery(s).Execute(); err != nil {
+			return fmt.Errorf("%s: %w", s, err)
+		}
+	}
+	p.sig[c.Id] = sig
+	return nil
+}
+
+func (p *plugin) sameColumns(app core.App, table string, fields []string) bool {
+	var names []string
+	if err := app.DB().NewQuery("SELECT name FROM pragma_table_info({:t})").Bind(dbx.Params{"t": table}).Column(&names); err != nil || len(names) == 0 {
+		return false
+	}
+	want := append([]string{"record_id"}, fields...)
+	if len(names) != len(want) {
+		return false
+	}
+	for i := range want {
+		if names[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *plugin) sync(app core.App, r *core.Record, deleted bool) {
+	c := r.Collection()
+	fields := searchable(c)
+	if len(fields) == 0 {
+		return
+	}
+	if err := p.ensure(app, c); err != nil {
+		app.Logger().Error("fts: ensure failed", "collection", c.Name, "error", err)
+		return
+	}
+	tbl := quote(tableFor(c))
+	if _, err := app.DB().NewQuery("DELETE FROM " + tbl + " WHERE record_id = {:id}").Bind(dbx.Params{"id": r.Id}).Execute(); err != nil {
+		app.Logger().Error("fts: delete failed", "error", err)
+		return
+	}
+	if deleted {
+		return
+	}
+	cols := make([]string, len(fields))
+	ph := make([]string, len(fields))
+	params := dbx.Params{"id": r.Id}
+	for i, f := range fields {
+		cols[i] = quote(f)
+		ph[i] = "{:f" + strconv.Itoa(i) + "}"
+		params["f"+strconv.Itoa(i)] = r.GetString(f)
+	}
+	q := fmt.Sprintf("INSERT INTO %s(record_id, %s) VALUES ({:id}, %s)", tbl, strings.Join(cols, ", "), strings.Join(ph, ", "))
+	if _, err := app.DB().NewQuery(q).Bind(params).Execute(); err != nil {
+		app.Logger().Error("fts: insert failed", "error", err)
+	}
+}
+
+// matchQuery turns free text into a safe FTS5 query: all words must match,
+// and the last word is a prefix match so search works while typing.
+func matchQuery(q string) string {
+	var words []string
+	for _, w := range strings.FieldsFunc(q, func(r rune) bool {
+		return !(r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r > 127)
+	}) {
+		words = append(words, `"`+w+`"`)
+	}
+	if len(words) == 0 {
+		return ""
+	}
+	words[len(words)-1] += "*"
+	return strings.Join(words, " ")
+}
+
+func (p *plugin) search(e *core.RequestEvent) error {
+	c, err := e.App.FindCachedCollectionByNameOrId(e.Request.PathValue("collection"))
+	if err != nil || c.IsView() {
+		return e.NotFoundError("Missing or unsearchable collection.", err)
+	}
+	fields := searchable(c)
+	if len(fields) == 0 {
+		return e.BadRequestError("This collection has no searchable text fields.", nil)
+	}
+	if c.ListRule == nil && !e.HasSuperuserAuth() {
+		return e.ForbiddenError("Only superusers can search this collection.", nil)
+	}
+	if err := p.ensure(e.App, c); err != nil {
+		return e.InternalServerError("", err)
+	}
+
+	match := matchQuery(e.Request.URL.Query().Get("q"))
+	if match == "" {
+		return e.BadRequestError("Missing search query (q).", nil)
+	}
+	limit := 20
+	if v, err := strconv.Atoi(e.Request.URL.Query().Get("limit")); err == nil && v > 0 && v <= 100 {
+		limit = v
+	}
+
+	type hit struct {
+		RecordID string  `db:"record_id"`
+		Rank     float64 `db:"rank"`
+		Snippet  string  `db:"snippet"`
+	}
+	var hits []hit
+	tbl := quote(tableFor(c))
+	// over-fetch so rule filtering can still fill the page
+	q := fmt.Sprintf(`SELECT record_id, bm25(%[1]s) AS rank, snippet(%[1]s, -1, '<mark>', '</mark>', '…', 14) AS snippet
+		FROM %[1]s WHERE %[1]s MATCH {:m} ORDER BY rank LIMIT {:l}`, tbl)
+	if err := e.App.DB().NewQuery(q).Bind(dbx.Params{"m": match, "l": limit * 5}).All(&hits); err != nil {
+		return e.BadRequestError("Invalid search query.", err)
+	}
+
+	info, err := e.RequestInfo()
+	if err != nil {
+		return e.InternalServerError("", err)
+	}
+	superuser := e.HasSuperuserAuth()
+
+	items := make([]map[string]any, 0, limit)
+	var kept []*core.Record
+	for _, h := range hits {
+		if len(items) >= limit {
+			break
+		}
+		rec, err := e.App.FindRecordById(c, h.RecordID)
+		if err != nil {
+			continue
+		}
+		if !superuser {
+			if ok, _ := e.App.CanAccessRecord(rec, info, c.ListRule); !ok {
+				continue
+			}
+		}
+		kept = append(kept, rec)
+		items = append(items, map[string]any{"score": -h.Rank, "snippet": h.Snippet})
+	}
+	if err := apis.EnrichRecords(e, kept); err != nil {
+		return e.InternalServerError("", err)
+	}
+	for i, rec := range kept {
+		items[i]["record"] = rec
+	}
+	return e.JSON(http.StatusOK, map[string]any{"query": e.Request.URL.Query().Get("q"), "total": len(items), "items": items})
+}

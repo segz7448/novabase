@@ -12,6 +12,7 @@ import (
 	"github.com/segz7448/novabase/plugins/agenthooks"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
+	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
@@ -105,6 +106,9 @@ func main() {
 
 	// who is online (realtime presence)
 	presence.MustRegister(app)
+
+	// full-text search (SQLite FTS5)
+	fts.MustRegister(app)
 
 	// audit log of every record change
 	audit.MustRegister(app, audit.Config{})
