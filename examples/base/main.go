@@ -12,6 +12,7 @@ import (
 	"github.com/segz7448/novabase/plugins/agenthooks"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
+	"github.com/segz7448/novabase/plugins/broadcast"
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/jsvm"
@@ -120,6 +121,9 @@ func main() {
 		"the directory with the NovaFunctions .js files (default: pb_functions next to the data dir)",
 	)
 	functions.MustRegister(app, functions.Config{DirVar: &functionsDir})
+
+	// pub/sub channels with per-channel rules
+	broadcast.MustRegister(app)
 
 	// durable job queues (needs functions for "function" queues)
 	queues.MustRegister(app)
