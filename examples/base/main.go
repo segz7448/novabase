@@ -139,7 +139,8 @@ func main() {
 	apikeys.MustRegister(app, apikeys.Config{Require: apiKeysRequired})
 
 	// webhooks and AI agent calls on any record change
-	agenthooks.MustRegister(app, agenthooks.Config{})
+	queues.MustRegister(app)
+	agenthooks.MustRegister(app, agenthooks.Config{Durable: true})
 
 	// who is online (realtime presence)
 	presence.MustRegister(app)
@@ -203,9 +204,6 @@ func main() {
 
 	// pub/sub channels with per-channel rules
 	broadcast.MustRegister(app)
-
-	// durable job queues (needs functions for "function" queues)
-	queues.MustRegister(app)
 
 	// audit log of every record change
 	audit.MustRegister(app, audit.Config{})

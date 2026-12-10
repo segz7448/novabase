@@ -39,6 +39,8 @@ const (
 type Config struct {
 	// Client is used for deliveries (default: 10s timeout).
 	Client *http.Client
+	// Durable uses the registered SQLite queue for record hooks.
+	Durable bool
 	// Retries is the number of retries after the first attempt (default 3).
 	Retries int
 	// RetryDelay is the base delay, doubled per retry (default 1s).
@@ -104,6 +106,10 @@ func Register(app core.App, config Config) error {
 		}).Bind(apis.RequireSuperuserAuth())
 		return e.Next()
 	})
+
+	if config.Durable {
+		return p.bindDurable()
+	}
 
 	for _, ev := range []struct {
 		name string
@@ -192,14 +198,14 @@ func Sign(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(m.Sum(nil))
 }
 
-func (p *plugin) dispatch(e *core.RecordEvent, event string) {
+func (p *plugin) matched(e *core.RecordEvent, event string, consume func(*core.Record, Payload) error) error {
 	col := e.Record.Collection()
 	if strings.HasPrefix(col.Name, "_nb_") {
-		return
+		return nil
 	}
 	hooks, err := e.App.FindRecordsByFilter(HooksCollection, "enabled = true", "", 0, 0)
 	if err != nil {
-		return
+		return err
 	}
 	for _, h := range hooks {
 		target := h.GetString("collection")
@@ -230,13 +236,22 @@ func (p *plugin) dispatch(e *core.RecordEvent, event string) {
 		if pl.Kind == "agent" {
 			pl.Prompt = h.GetString("prompt")
 		}
-		run := func(h *core.Record, pl Payload, recID string) { p.deliver(h, pl, recID) }
-		if p.config.Sync {
-			run(h, pl, e.Record.Id)
-		} else {
-			go run(h, pl, e.Record.Id)
+		if err := consume(h, pl); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (p *plugin) dispatch(e *core.RecordEvent, event string) {
+	_ = p.matched(e, event, func(h *core.Record, pl Payload) error {
+		if p.config.Sync {
+			p.deliver(h, pl, e.Record.Id)
+		} else {
+			go p.deliver(h, pl, e.Record.Id)
+		}
+		return nil
+	})
 }
 
 func contains(s []string, v string) bool {

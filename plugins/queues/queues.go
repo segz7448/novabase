@@ -56,9 +56,10 @@ const (
 var nameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 type plugin struct {
-	app     core.App
-	mu      sync.Mutex
-	running map[string]int // queue -> in-flight jobs
+	app      core.App
+	mu       sync.Mutex
+	running  map[string]int // queue -> in-flight jobs
+	internal map[string]InternalQueue
 }
 
 // Options for Enqueue.
@@ -80,7 +81,7 @@ func MustRegister(app core.App) {
 
 // Register registers the queues plugin.
 func Register(app core.App) error {
-	p := &plugin{app: app, running: map[string]int{}}
+	p := &plugin{app: app, running: map[string]int{}, internal: map[string]InternalQueue{}}
 	instances.Store(app, p)
 
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
@@ -172,6 +173,9 @@ func (p *plugin) queueConf(name string) *core.Record {
 }
 
 func (p *plugin) enqueue(queue string, payload any, o Options) (*core.Record, error) {
+	if strings.HasPrefix(queue, internalPrefix) {
+		return nil, errors.New("reserved internal queue")
+	}
 	return enqueue(p.app, queue, payload, o, nil)
 }
 
@@ -179,7 +183,7 @@ func (p *plugin) enqueue(queue string, payload any, o Options) (*core.Record, er
 // caller's app transaction. Unlike Enqueue, it never falls back to an
 // unconfigured pull queue. The configuration must be read with that app.
 func EnqueueConfigured(app core.App, config *core.Record, payload any, o Options) (*core.Record, error) {
-	if config == nil || config.Collection().Name != QueuesCollection {
+	if config == nil || config.Collection().Name != QueuesCollection || strings.HasPrefix(config.GetString("name"), internalPrefix) {
 		return nil, errors.New("configured queue required")
 	}
 	return enqueue(app, config.GetString("name"), payload, o, config)
@@ -241,6 +245,12 @@ ORDER BY priority DESC, run_at ASC LIMIT 1) RETURNING id`).
 }
 
 func (p *plugin) finish(r *core.Record, result any, jobErr error) {
+	if strings.HasPrefix(r.GetString("queue"), internalPrefix) {
+		if err := p.finishInternal(r, result, jobErr); err != nil {
+			p.app.Logger().Error("queues: save internal job", "id", r.Id, "error", err)
+		}
+		return
+	}
 	if jobErr == nil {
 		r.Set("status", "done")
 		r.Set("result", result)
@@ -257,7 +267,9 @@ func (p *plugin) finish(r *core.Record, result any, jobErr error) {
 			r.Set("status", "dead")
 		} else {
 			backoff := 10
-			if c := p.queueConf(r.GetString("queue")); c != nil && c.GetInt("backoff") > 0 {
+			if strings.HasPrefix(r.GetString("queue"), internalPrefix) {
+				backoff = 1
+			} else if c := p.queueConf(r.GetString("queue")); c != nil && c.GetInt("backoff") > 0 {
 				backoff = c.GetInt("backoff")
 			}
 			d := time.Duration(backoff) * time.Second << uint(r.GetInt("attempts")-1)
@@ -280,6 +292,7 @@ func (p *plugin) loop() {
 		if !p.app.IsBootstrapped() {
 			continue
 		}
+		p.pumpInternal()
 		confs, err := p.app.FindAllRecords(QueuesCollection)
 		if err != nil {
 			continue
@@ -290,6 +303,9 @@ func (p *plugin) loop() {
 				continue
 			}
 			name := c.GetString("name")
+			if strings.HasPrefix(name, internalPrefix) {
+				continue
+			}
 			conc := c.GetInt("concurrency")
 			if conc <= 0 {
 				conc = 1
@@ -400,6 +416,9 @@ func (p *plugin) enqueueHTTP(e *core.RequestEvent) error {
 }
 
 func (p *plugin) dequeueHTTP(e *core.RequestEvent) error {
+	if strings.HasPrefix(e.Request.PathValue("queue"), internalPrefix) {
+		return e.BadRequestError("Reserved internal queue.", nil)
+	}
 	var in struct {
 		N       int `json:"n"`
 		Timeout int `json:"timeout"`
@@ -435,6 +454,9 @@ func (p *plugin) ackHTTP(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(r.GetString("queue"), internalPrefix) {
+		return e.BadRequestError("Reserved internal queue.", nil)
+	}
 	if r.GetString("status") != "running" {
 		return e.BadRequestError("Job is not running (its lock may have expired).", nil)
 	}
@@ -450,6 +472,9 @@ func (p *plugin) nackHTTP(e *core.RequestEvent) error {
 	r, err := p.job(e)
 	if err != nil {
 		return err
+	}
+	if strings.HasPrefix(r.GetString("queue"), internalPrefix) {
+		return e.BadRequestError("Reserved internal queue.", nil)
 	}
 	if r.GetString("status") != "running" {
 		return e.BadRequestError("Job is not running (its lock may have expired).", nil)
