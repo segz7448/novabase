@@ -1572,7 +1572,7 @@ select.studio-input { width: auto; }
 }
 .studio-backup-row {
     display: grid;
-    grid-template-columns: minmax(220px, 1fr) 110px 240px 130px;
+    grid-template-columns: minmax(220px, 1fr) 110px 250px 150px;
     align-items: center;
     border-bottom: 1px solid var(--studioBorder);
 }
