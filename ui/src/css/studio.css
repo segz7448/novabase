@@ -1153,7 +1153,8 @@ body.studio-dark .toasts .toast.success {
 }
 
 /* Auth settings slice */
-.studio-section.studio-auth-settings {
+.studio-section.studio-auth-settings,
+.studio-section.studio-storage-settings {
     overflow-y: auto;
     height: 100%;
 }

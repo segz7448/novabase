@@ -9,6 +9,7 @@ import { logsViewer } from "@/studio/logsViewer";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { sqlEditor } from "@/studio/sqlEditor";
+import { storageSettings } from "@/studio/storageSettings";
 import { tableEditor } from "@/studio/tableEditor";
 
 const SECTIONS = [
@@ -17,6 +18,7 @@ const SECTIONS = [
     { id: "realtime", label: "Realtime", icon: "ri-broadcast-line", hint: "Watch live record events" },
     { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
+    { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
     { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
     { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
@@ -41,6 +43,8 @@ export function pageStudio(route) {
         ? authUsers(route)
         : section.id == "auth-settings"
         ? authSettings(route)
+        : section.id == "storage"
+        ? storageSettings(route)
         : section.id == "policies"
         ? policiesEditor(route)
         : section.id == "logs"
