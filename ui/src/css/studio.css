@@ -1286,3 +1286,156 @@ select.studio-input { width: auto; }
     border: 1px solid var(--studioAccent) !important;
     box-shadow: none !important;
 }
+
+/* API reference slice */
+.studio-section.studio-apidocs {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+}
+.studio-apidocs-body {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+.studio-apidocs-sidebar {
+    width: 195px;
+    flex-shrink: 0;
+    overflow-y: auto;
+    background: var(--studioBgAlt);
+    border-right: 1px solid var(--studioBorder);
+    padding: 10px;
+}
+.studio-apidocs-sidebar .nav-item {
+    outline: 0;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 5px 10px;
+    cursor: pointer;
+    font-size: 12.5px;
+    min-height: 30px;
+    border-radius: 6px;
+    color: var(--studioTextMuted);
+    background: transparent;
+    border: none;
+    text-align: left;
+}
+.studio-apidocs-sidebar .nav-item:hover {
+    background: var(--studioSurfaceHover);
+    color: var(--studioText);
+}
+.studio-apidocs-sidebar .nav-item.active {
+    background: var(--studioSurface);
+    color: var(--studioAccent);
+}
+.studio-apidocs-sidebar .nav-item:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+.studio-apidocs-sidebar hr {
+    border: none;
+    border-top: 1px solid var(--studioBorder);
+    margin: 8px 0;
+}
+.studio-apidocs-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+.studio-apidocs-header {
+    margin: 0;
+    padding: 10px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--studioText);
+    border-bottom: 1px solid var(--studioBorder);
+}
+.studio-apidocs-content {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 16px;
+    color: var(--studioText);
+    font-size: 13px;
+}
+.studio-apidocs-content h1,
+.studio-apidocs-content h2,
+.studio-apidocs-content h3,
+.studio-apidocs-content h4,
+.studio-apidocs-content h5,
+.studio-apidocs-content h6,
+.studio-apidocs-content strong,
+.studio-apidocs-content .txt-primary {
+    color: var(--studioText) !important;
+}
+.studio-apidocs-content p,
+.studio-apidocs-content li,
+.studio-apidocs-content td,
+.studio-apidocs-content th,
+.studio-apidocs-content label,
+.studio-apidocs-content small,
+.studio-apidocs-content .txt-hint,
+.studio-apidocs-content .txt {
+    color: var(--studioTextMuted);
+}
+.studio-apidocs-content code,
+.studio-apidocs-content pre {
+    background: var(--studioBgAlt) !important;
+    color: var(--studioText) !important;
+    border: 1px solid var(--studioBorder) !important;
+    border-radius: 6px;
+    text-shadow: none !important;
+}
+.studio-apidocs-content pre {
+    padding: 12px;
+    overflow-x: auto;
+}
+.studio-apidocs-content code {
+    padding: 1px 5px;
+}
+.studio-apidocs-content pre code {
+    padding: 0;
+    border: none !important;
+}
+.studio-apidocs-content .alert {
+    background: var(--studioSurface) !important;
+    border: 1px solid var(--studioBorder) !important;
+    color: var(--studioText) !important;
+    box-shadow: none !important;
+}
+.studio-apidocs-content .alert .label.method {
+    background: var(--studioAccent) !important;
+    color: #0c0c0d !important;
+}
+.studio-apidocs-content .api-preview-table table,
+.studio-apidocs-content table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.studio-apidocs-content table th,
+.studio-apidocs-content table td {
+    border-bottom: 1px solid var(--studioBorder) !important;
+    background: transparent !important;
+    padding: 6px 8px;
+    text-align: left;
+}
+.studio-apidocs-content .sdk-examples .tabs,
+.studio-apidocs-content .tabs {
+    border-bottom: 1px solid var(--studioBorder) !important;
+}
+.studio-apidocs-content .tabs .tab-item,
+.studio-apidocs-content .tabs button {
+    color: var(--studioTextMuted) !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+.studio-apidocs-content .tabs .tab-item.active,
+.studio-apidocs-content .tabs button.active {
+    color: var(--studioAccent) !important;
+    box-shadow: inset 0 -2px 0 var(--studioAccent) !important;
+}
+.studio-apidocs-content a {
+    color: var(--studioAccent);
+}

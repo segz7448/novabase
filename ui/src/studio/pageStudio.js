@@ -2,6 +2,7 @@
 // Slice 1 ships the Table editor; later slices add SQL editor, Realtime,
 // Auth, Functions and Policies sections.
 
+import { apiDocs } from "@/studio/apiDocs";
 import { authSettings } from "@/studio/authSettings";
 import { authUsers } from "@/studio/authUsers";
 import { functionsEditor } from "@/studio/functionsEditor";
@@ -19,6 +20,7 @@ const SECTIONS = [
     { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
+    { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
     { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
     { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
@@ -45,6 +47,8 @@ export function pageStudio(route) {
         ? authSettings(route)
         : section.id == "storage"
         ? storageSettings(route)
+        : section.id == "api"
+        ? apiDocs(route)
         : section.id == "policies"
         ? policiesEditor(route)
         : section.id == "logs"
