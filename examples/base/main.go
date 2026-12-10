@@ -21,6 +21,7 @@ import (
 	"github.com/segz7448/novabase/plugins/broadcast"
 	"github.com/segz7448/novabase/plugins/featureflags"
 	"github.com/segz7448/novabase/plugins/feeds"
+	"github.com/segz7448/novabase/plugins/fileversions"
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/hub"
@@ -203,6 +204,9 @@ func main() {
 	sqlitereplica.Register(app, app.RootCmd)
 	recovery.Register(app, app.RootCmd)
 	openapispec.Register(app.RootCmd)
+	if err := fileversions.Register(app, os.Getenv("NOVABASE_FILE_VERSION_FIELD")); err != nil {
+		log.Fatal(err)
+	}
 
 	// pub/sub channels with per-channel rules
 	broadcast.MustRegister(app)
