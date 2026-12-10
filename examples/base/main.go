@@ -29,6 +29,7 @@ import (
 	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
+	"github.com/segz7448/novabase/plugins/policies"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/queues"
@@ -138,6 +139,7 @@ func main() {
 
 	// who is online (realtime presence)
 	presence.MustRegister(app)
+	policies.MustRegister(app)
 
 	// full-text search (SQLite FTS5)
 	fts.MustRegister(app)
