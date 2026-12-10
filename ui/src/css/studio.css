@@ -1,6 +1,6 @@
 /* NovaBase Studio - Supabase-class dark workbench.
    The studio paints its own opaque dark surface over the app backdrop and
-   re-themes the global header while a studio route is mounted (body.studio-dark). */
+   re-themes the global header while a studio route is mounted (body:has(.studio-page)). */
 
 :root {
     --studioBg: #0c0c0d;
@@ -19,23 +19,23 @@
 }
 
 /* global chrome while studio is open */
-body.studio-dark,
-body.studio-dark .page-wrapper.studio-page {
+body:has(.studio-page),
+body:has(.studio-page) .page-wrapper.studio-page {
     background: var(--studioBg) !important;
     background-image: none !important;
 }
-body.studio-dark .app-header {
+body:has(.studio-page) .app-header {
     background: var(--studioBgAlt) !important;
     background-image: none !important;
     border-bottom: 1px solid var(--studioBorder) !important;
     box-shadow: none !important;
     backdrop-filter: none !important;
 }
-body.studio-dark .app-header .header-link {
+body:has(.studio-page) .app-header .header-link {
     color: var(--studioTextMuted);
 }
-body.studio-dark .app-header .header-link.active,
-body.studio-dark .app-header .header-link:hover {
+body:has(.studio-page) .app-header .header-link.active,
+body:has(.studio-page) .app-header .header-link:hover {
     color: var(--studioText);
 }
 
@@ -588,15 +588,15 @@ select.studio-cell-input {
 }
 
 /* dark modal backdrop consistency while studio is open */
-body.studio-dark .modal-backdrop,
-body.studio-dark .overlay {
+body:has(.studio-page) .modal-backdrop,
+body:has(.studio-page) .overlay {
     backdrop-filter: blur(6px);
 }
 
 /* ---------- full-surface dark consistency ---------- */
 /* PocketBase's base table.css paints every td/th with the light surface
    colors; override the vars and the grid cells while Studio is open. */
-body.studio-dark {
+body:has(.studio-page) {
     --surfaceColor: var(--studioSurface);
     --surfaceAlt1Color: #1a1a1e;
     --surfaceAlt2Color: var(--studioBorder);
@@ -661,42 +661,42 @@ body.studio-dark {
 }
 
 /* dark modals (record preview etc.) */
-body.studio-dark .modal {
+body:has(.studio-page) .modal {
     background: var(--studioSurface);
     color: var(--studioText);
     box-shadow: -12px 0 40px rgba(0, 0, 0, 0.5);
 }
-body.studio-dark .modal .modal-header,
-body.studio-dark .modal .modal-footer {
+body:has(.studio-page) .modal .modal-header,
+body:has(.studio-page) .modal .modal-footer {
     border-color: var(--studioBorder);
 }
-body.studio-dark .modal table th,
-body.studio-dark .modal table td {
+body:has(.studio-page) .modal table th,
+body:has(.studio-page) .modal table td {
     background: transparent;
     border-color: var(--studioBorder);
     color: var(--studioText);
 }
-body.studio-dark .modal table th {
+body:has(.studio-page) .modal table th {
     color: var(--studioTextMuted);
 }
-body.studio-dark .modal .dropdown {
+body:has(.studio-page) .modal .dropdown {
     background: var(--studioSurfaceHover);
     border-color: var(--studioBorder);
 }
-body.studio-dark .modal .dropdown-item {
+body:has(.studio-page) .modal .dropdown-item {
     color: var(--studioText);
 }
-body.studio-dark .modal .dropdown-item:hover {
+body:has(.studio-page) .modal .dropdown-item:hover {
     background: var(--studioSurface);
 }
 
 /* dark toasts (vars must land on .toast itself: toast.css re-sets them per-variant) */
-body.studio-dark .toasts .toast {
+body:has(.studio-page) .toasts .toast {
     --toastSurfaceColor: #1d1d21;
     --toastSurfaceTxtColor: var(--studioText);
     border: 1px solid var(--studioBorder);
 }
-body.studio-dark .toasts .toast.success {
+body:has(.studio-page) .toasts .toast.success {
     --toastSurfaceColor: #12261d;
     --toastAccentColor: var(--studioAccent);
 }
@@ -1679,3 +1679,144 @@ select.studio-input { width: auto; }
 .studio-log-bars { display: flex; align-items: end; gap: clamp(1px, .25vw, 3px); height: 64px; border-bottom: 1px solid var(--studioBorderStrong); background: linear-gradient(transparent 49%, var(--studioBorder) 50%, transparent 52%); }
 .studio-log-bar { flex: 1; min-width: 0; border-radius: 2px 2px 0 0; background: linear-gradient(var(--studioAccent), var(--studioAccentDim)); }
 .studio-log-chart-labels { display: flex; justify-content: space-between; margin-top: 4px; }
+
+/* NovaBase Studio: dark glass workspace. Layout is scoped to Studio. */
+body:has(.studio-page) {
+    color-scheme: dark;
+    --studioBgAlt: #101419;
+    --studioSurface: #151b21;
+    --studioSurfaceHover: #1b252b;
+    --studioBorder: #262f36;
+    --studioBorderStrong: #33434b;
+    --studioText: #edf5f2;
+    --studioTextMuted: #a6b5ba;
+    --studioTextFaint: #87989f;
+    --studioAccent: #67edba;
+    --studioAccentDim: rgba(103, 237, 186, .13);
+}
+body:has(.studio-page) .page-wrapper.studio-page {
+    background-image: radial-gradient(ellipse at 12% 0%, #172c28 0%, transparent 43%), radial-gradient(ellipse at 88% 0%, #14212f 0%, transparent 51%) !important;
+}
+body:has(.studio-page) .app-header {
+    background: rgba(11, 17, 21, .92) !important;
+    border-bottom-color: rgba(129, 177, 164, .2) !important;
+    backdrop-filter: blur(18px) saturate(135%) !important;
+    box-shadow: 0 6px 24px #05090d66 !important;
+}
+body:has(.studio-page) .app-header .header-link { border-radius: 8px; }
+body:has(.studio-page) .app-header .header-link.active { color: var(--studioAccent); background: #17342d; box-shadow: inset 0 0 0 1px #376052; }
+.studio-page { padding: 14px; gap: 14px; }
+.studio-sidebar {
+    flex-basis: 220px; padding-bottom: 10px; gap: 0;
+    border: 1px solid #2c413e; border-radius: 16px;
+    background: linear-gradient(150deg, #20363383, #131d246b 44%, #11161cbd 100%);
+    backdrop-filter: blur(16px) saturate(125%);
+    box-shadow: inset 0 1px #c3f5e719, 0 12px 32px #0004;
+}
+.studio-brand { padding: 16px 13px; gap: 11px; margin-bottom: 7px; border-color: #a9ead61f; }
+.studio-brand strong { display: block; font-size: 17px; letter-spacing: -.025em; }
+.studio-brand-kicker, .studio-brand-footer, .studio-context-eyebrow, .studio-nav-caption {
+    font: 600 10px/1.35 var(--studioMono); letter-spacing: .095em; text-transform: uppercase;
+}
+.studio-brand-kicker { display: block; margin-top: 3px; color: var(--studioTextMuted); }
+.studio-brand-mark { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 11px; background: #20473a; border: 1px solid #4b8b74; box-shadow: 0 0 18px #67edba22, inset 0 1px #ffffff22; }
+.studio-brand-mark i { font-size: 21px; }
+.studio-nav { gap: 10px; padding: 0 8px 10px; }
+.studio-nav-caption { margin: 2px 10px 4px; color: var(--studioTextFaint); }
+.studio-nav-group { display: flex; flex-direction: column; gap: 2px; }
+.studio-nav-link { gap: 9px; padding: 6px 9px; border: 1px solid transparent; border-radius: 8px; transition: color .18s ease, background .18s ease, border-color .18s ease; }
+.studio-nav-link:hover { background: #c2f0ec0e; border-color: #c2f0ec1c; }
+.studio-nav-link.active { background: linear-gradient(115deg, #4ed9a82f, #3e887620); border-color: #62daa544; color: var(--studioText); box-shadow: inset 2px 0 #67edba; }
+.studio-nav-link.active i { color: var(--studioAccent); }
+.studio-brand-footer { margin: auto 8px 0; padding: 12px 8px 2px; border-top: 1px solid #a9ead61f; color: var(--studioTextFaint); }
+.studio-brand-footer i { color: var(--studioAccent); margin-right: 7px; }
+.studio-content { min-height: 0; gap: 10px; }
+.studio-context {
+    display: grid; grid-template-columns: 44px minmax(0, 1fr); grid-template-rows: auto auto;
+    align-items: center; justify-items: start; gap: 5px 13px; flex: 0 0 auto;
+    padding: 12px 17px; border: 1px solid #334743; border-radius: 16px;
+    background: linear-gradient(105deg, #374f455c, #17263185 62%, #1e30385c);
+    backdrop-filter: blur(15px); box-shadow: inset 0 1px #defcf31c, 0 10px 23px #0003;
+}
+.studio-context-eyebrow { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; color: var(--studioAccent); }
+.studio-context-eyebrow i { color: var(--studioTextFaint); }
+.studio-context-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 11px; color: var(--studioAccent); background: #67edba14; border: 1px solid #67edba30; font-size: 20px; }
+.studio-context-copy { min-width: 0; }
+.studio-context-copy h1 { font-size: clamp(21px, 2vw, 29px); line-height: 1.1; letter-spacing: -.045em; margin: 0; }
+.studio-context-copy p { color: var(--studioTextMuted); font-size: 12px; margin: 3px 0 0; }
+.studio-menu-toggle { display: none; }
+.studio-workbench { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; border-radius: 16px; border: 1px solid #303e43; background: linear-gradient(170deg, #1c292c9e, #101319dd 55%); box-shadow: 0 12px 32px #0006; }
+.studio-workbench > .studio-section { max-height: 100%; }
+.studio-workbench > .studio-observability, .studio-workbench > .studio-backups-page { overflow: auto; }
+.studio-workbench .studio-toolbar { background: #141d24d9; border-bottom-color: #314048; }
+.studio-workbench .studio-toolbar .studio-toolbar-title { color: var(--studioText); font-weight: 650; }
+.studio-workbench .studio-toolbar .btn:hover { border-color: #79d4b075; }
+.studio-toolbar .btn:focus-visible, .studio-nav-link:focus-visible, .studio-menu-toggle:focus-visible { outline: 2px solid var(--studioAccent); outline-offset: -3px; }
+.studio-workbench .studio-grid th { background: #182329; color: #c6d6dc; }
+.studio-workbench .studio-grid td { background: #12181d; }
+.studio-workbench .studio-grid tr:nth-child(even) td { background: #151c21; }
+.studio-workbench .studio-grid tr:hover td { background: #1b282c; }
+.studio-workbench .studio-settings-body, .studio-workbench .studio-obs-body { padding: clamp(12px, 2vw, 24px); }
+.studio-workbench .studio-settings-card, .studio-workbench .studio-obs-card {
+    background: linear-gradient(150deg, #213039a3, #181f26e0 70%); border-radius: 12px; border-color: #35454e;
+    box-shadow: inset 0 1px #ffffff0d, 0 8px 15px #0002;
+}
+.studio-workbench .studio-obs-card.warn { border-color: #bf995f;
+}
+.studio-workbench .studio-obs-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 134px), 1fr)); }
+.studio-workbench .studio-obs-svc-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.studio-workbench .studio-obs-xaxis, .studio-workbench .studio-obs-yaxis { color: var(--studioTextMuted); }
+.studio-workbench .studio-erd-stage { background-image: radial-gradient(#52697250 1px, transparent 1px); background-size: 20px 20px; }
+.studio-workbench .studio-log-summary { background: linear-gradient(115deg, #202f36b3, #141c23); }
+@media (prefers-reduced-motion: no-preference) {
+    .studio-context, .studio-workbench { animation: studio-enter .25s ease-out both; }
+    .studio-workbench { animation-delay: 35ms; }
+    @keyframes studio-enter { from { opacity: .55; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+}
+@media (prefers-reduced-motion: reduce) { .studio-page *, .studio-page *::before, .studio-page *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; } }
+@media (max-width: 760px) {
+    .studio-page { padding: 7px; gap: 0; position: relative; }
+    .studio-sidebar { display: none; position: absolute; left: 7px; top: 62px; bottom: 7px; width: min(280px, calc(100% - 14px)); z-index: 9; background: #162226f5; }
+    .studio-menu-open .studio-sidebar { display: flex; }
+    .studio-context { grid-template-columns: 33px minmax(0, 1fr); gap: 4px 9px; padding: 8px 10px; }
+    .studio-context-eyebrow { grid-area: 1 / 2; }
+    .studio-context-copy { grid-area: 2 / 2; }
+    .studio-context-icon { display: none; }
+    .studio-menu-toggle { grid-area: 1 / 1 / 3 / 2; display: grid; place-items: center; width: 33px; height: 33px; border-radius: 8px; background: #20372f; border: 1px solid #446c62; color: var(--studioText); cursor: pointer; }
+    .studio-workbench, .studio-context { border-radius: 12px; }
+}
+.studio-obs-plot { min-width: 0; }
+.studio-obs-xaxis { gap: 6px; }
+@media (max-width: 760px) {
+    .studio-workbench .studio-toolbar { padding: 7px 9px; gap: 6px; }
+    .studio-table-editor .studio-toolbar .flex-fill { display: none; }
+    .studio-table-editor .studio-toolbar .studio-filter-input { min-width: 110px; }
+    .studio-workbench .studio-toolbar .studio-log-filter { width: min(225px, 100%); }
+    .studio-workbench .studio-log-views .studio-log-view-name { min-width: 90px; }
+    .studio-workbench .studio-obs-xaxis span:nth-child(2):not(:last-child) { display: none; }
+    .studio-workbench .studio-obs-yaxis { min-width: 54px; }
+    .studio-workbench .studio-apidocs-sidebar, .studio-workbench .studio-fn-files { width: clamp(108px, 31vw, 170px); flex-basis: clamp(108px, 31vw, 170px); }
+    .studio-workbench .studio-apidocs-content { min-width: 0; overflow: auto; }
+    .studio-workbench .studio-footer { gap: 4px; padding-inline: 5px; }
+}
+body:has(.studio-page) {
+    --prismFunctionColor: #d7adf3;
+    --prismStringColor: #8ad9a2;
+    --prismNumberColor: #95dbea;
+    --prismPropertyColor: #95dbea;
+    --prismKeywordColor: #f6be88;
+    --prismCommentColor: #a6b5ba;
+    --prismPunctuationColor: #c9dadf;
+}
+.studio-workbench .txt-hint { color: var(--studioTextMuted); }
+.studio-workbench .studio-backup-row .btn, .studio-workbench .studio-auth .studio-grid .btn { color: var(--studioTextMuted); }
+.studio-workbench .studio-backup-row .btn:hover, .studio-workbench .studio-auth .studio-grid .btn:hover { color: var(--studioAccent); }
+.studio-workbench .studio-apidocs-content .tabs button { color: var(--studioTextMuted) !important; }
+.studio-workbench .studio-apidocs-content .tabs button.active, .studio-workbench .studio-apidocs-content .tabs button[aria-selected="true"] { color: var(--studioAccent) !important; }
+@media (max-width: 760px) {
+    .studio-workbench .studio-obs-svc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .studio-workbench .studio-tpl-layout { grid-template-columns: minmax(0, 1fr); }
+    .studio-workbench .studio-backups-body { overflow-x: auto; }
+    .studio-workbench .studio-footer { flex-wrap: wrap; }
+    .studio-workbench .studio-footer > *, .studio-workbench .studio-page-label { white-space: nowrap; }
+}
