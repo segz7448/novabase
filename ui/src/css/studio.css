@@ -1012,3 +1012,51 @@ body.studio-dark .toasts .toast.success {
     display: flex;
     gap: 8px;
 }
+
+/* ---------- logs viewer ---------- */
+.studio-logs {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+.studio-log-filter {
+    max-width: 320px;
+    height: 32px !important;
+    outline: none !important;
+    box-shadow: none !important;
+    border: 1px solid var(--studioBorder) !important;
+    border-radius: 4px !important;
+}
+.studio-log-filter:focus {
+    border-color: var(--studioAccent) !important;
+}
+.studio-log-row {
+    cursor: pointer;
+}
+.studio-log-level {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    font-family: var(--studioMono);
+    border: 1px solid;
+    border-radius: 4px;
+    padding: 1px 6px;
+    margin: 0 10px;
+}
+.studio-log-level.lvl-success { color: var(--studioAccent); border-color: var(--studioAccent); }
+.studio-log-level.lvl-warning { color: #e5b567; border-color: #e5b567; }
+.studio-log-level.lvl-danger, .studio-log-level.lvl-error { color: var(--studioDanger); border-color: var(--studioDanger); }
+.studio-log-level.lvl-debug { color: var(--studioTextMuted); border-color: var(--studioBorderStrong); }
+.studio-log-status {
+    font-family: var(--studioMono);
+    font-size: 12px;
+    padding: 0 10px;
+}
+.studio-log-status.ok { color: var(--studioAccent); }
+.studio-log-status.warn { color: #e5b567; }
+.studio-log-status.err { color: var(--studioDanger); }
+.studio-log-status.redirect { color: #6ea8fe; }
+.studio-log-msg .studio-cell-text {
+    font-family: var(--studioMono);
+}
