@@ -1,0 +1,52 @@
+// NovaBase Studio: Supabase-class database workbench.
+// Slice 1 ships the Table editor; later slices add SQL editor, Realtime,
+// Auth, Functions and Policies sections.
+
+import { tableEditor } from "@/studio/tableEditor";
+
+const SECTIONS = [
+    { id: "table", label: "Table editor", icon: "ri-table-2", hint: "Spreadsheet-style row editing" },
+];
+
+export function pageStudio(route) {
+    app.store.title = "Studio";
+
+    const section = SECTIONS.find((s) => s.id == route.params?.section) || SECTIONS[0];
+
+    const data = store({
+        section: section.id,
+    });
+
+    // build the section content ONCE, outside any reactive watcher, so the
+    // editor's own store mutations don't rebuild the whole page
+    const content = section.id == "table" ? tableEditor(route) : null;
+
+    function navLink(s) {
+        return t.a(
+            {
+                href: `#/studio/${s.id}`,
+                className: () => `studio-nav-link ${data.section == s.id ? "active" : ""}`,
+                title: s.hint,
+            },
+            t.i({ className: s.icon, ariaHidden: true }),
+            t.span({ className: "txt" }, s.label),
+        );
+    }
+
+    return t.div(
+        { className: "page-wrapper full-height studio-page" },
+        t.aside(
+            { className: "studio-sidebar" },
+            t.div(
+                { className: "studio-brand" },
+                t.i({ className: "ri-flashlight-fill", ariaHidden: true }),
+                t.span({}, "Studio"),
+            ),
+            t.nav({ className: "studio-nav" }, ...SECTIONS.map(navLink)),
+        ),
+        t.div(
+            { className: "studio-content" },
+            content,
+        ),
+    );
+}

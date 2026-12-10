@@ -68,6 +68,12 @@ window.app.store = store({
             label: "Dashboard",
         },
         {
+            href: "#/studio/table",
+            icon: "ri-flashlight-fill",
+            label: "Studio",
+            isActive: () => window.location.hash.startsWith("#/studio"),
+        },
+        {
             href: "#/logs",
             icon: "ri-bar-chart-box-line",
             label: "Logs",
