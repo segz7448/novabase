@@ -39,7 +39,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Function egress allowlist | `// @egress host,*.suffix` header limits which hosts a function can reach with `$http.send`; `none` blocks all | `plugins/functions` | Blocked calls fail with a clear error |
 | Encrypted secrets | AES-256-GCM secrets store, master key from `NB_SECRETS_KEY` (never in the database), names only in the API, exposed to a function only if it lists it in `// @secrets A,B` | `plugins/functions` | `PUT/GET/DELETE /api/novabase/secrets` |
 | Queues | Durable jobs with retries, backoff, dead-letter, delay, priority and dedupe | `plugins/queues` | `_nb_queues`, `_nb_jobs`, `POST /api/novabase/queues/{name}/enqueue` |
-| Broadcast | Pub/sub channels over realtime with per-channel rules and replay | `plugins/broadcast` | `_nb_channels`, subscribe to `broadcast/{channel}`, `POST /api/novabase/broadcast/{channel}` |
+| Broadcast | Pub/sub over SSE with per-channel rules and [cursor-based reconnect recovery](docs/broadcast-recovery.md) | `plugins/broadcast` | `_nb_channels`, subscribe to `broadcast/{channel}`, `POST /api/novabase/broadcast/{channel}` |
 | Vector search | Exact cosine, dot or L2 search on a vector field, optional auto-embedding | `plugins/vector` | `_nb_vector_fields`, `POST /api/novabase/vector/{collection}/search` |
 | Hybrid search | Full-text (BM25) and vector rankings fused with Reciprocal Rank Fusion, weights, per-ranker rank in the response, listRule enforced | `plugins/hybrid` | `POST /api/novabase/hybrid/{collection}` |
 | MCP server | Lets AI agents use your data through the Model Context Protocol, scoped by API key | `plugins/mcp` | `novabase mcp --key KEY` (stdio) or `POST /api/novabase/mcp` |

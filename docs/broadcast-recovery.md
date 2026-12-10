@@ -1,0 +1,41 @@
+# Recover broadcast messages after a disconnect
+
+NOVABASE broadcasts over the existing SSE connection. Each broadcast includes a stable `id` in the message body, and `POST /api/novabase/broadcast/{channel}` returns `{"ok":true,"id":"…"}`. On a channel with history enabled, that same ID appears in history and can be used as a cursor.
+
+## Enable history
+
+Set `history` on the `_nb_channels` record to the number of messages to keep. Set the channel's publish and subscribe rules independently. The history endpoint uses the same subscribe rule and credentials as the live subscription. A channel with `history: 0` only delivers live messages. Turning history off, renaming the channel, or deleting it discards its retained messages.
+
+## Read and resume
+
+| Request | Result |
+| --- | --- |
+| `GET /api/novabase/broadcast/{channel}/history?limit=50` | Most recent retained messages, oldest first within that window. `hasMore` is false because this is a starting window, not backward pagination. |
+| `GET /api/novabase/broadcast/{channel}/history?after=ID&limit=50` | Retained messages strictly after `ID`, oldest first, plus `nextCursor` and `hasMore`. |
+| Resume with an unavailable cursor | HTTP 409 with `data.code: "history_gap"`. This includes IDs that aged out, history that was disabled or cleared, and IDs that weren't from this channel. |
+
+`limit` accepts 1 through 500 and defaults to 50. An empty resume page echoes the supplied cursor. A 409 is a signal to rebuild from your app's authoritative data or show that the stream has a gap. Don't silently assume no messages were missed.
+
+1. Subscribe to `broadcast/{channel}`. After reattaching, buffer incoming notifications and fetch from the last checkpoint. Fetch again while `hasMore` is true. If you don't have a checkpoint, load a starting window without `after`.
+2. For order-sensitive consumers, use live events as a prompt to fetch, not as ordering authority. Apply and checkpoint history in the order returned. Run one catch-up at a time and fetch again when a live event arrived during it. For live-first UIs, deduplicate by message `id` when replay overlaps with notifications already shown.
+3. Advance the checkpoint only after processing succeeds. Store it per channel. Do not use the SSE connection's `Last-Event-ID` value as a broadcast cursor: use `id` in the broadcast JSON body.
+
+The Python client exposes `broadcast_history` on both `NovaBase` and `AsyncNovaBase`. For example:
+
+```python
+from novabase import NovaBase, NovaBaseError
+
+with NovaBase(server_url, token=user_token) as client:
+    try:
+        page = client.broadcast_history("updates", after=checkpoint, limit=100)
+        for message in page.messages:
+            apply_once(message.id, message.event, message.payload)
+            save_checkpoint(message.id)
+        # If page.hasMore is true, repeat with after=page.nextCursor.
+    except NovaBaseError as error:
+        if error.status != 409 or error.data.get("code") != "history_gap":
+            raise
+        rebuild_from_authoritative_data()
+```
+
+Recovery is bounded by the configured retention. It is not automatic replay, distributed WebSocket state sync, exactly-once delivery, or publisher deduplication. Retrying a publish can create a new message. Use a separate application idempotency key if your workflow needs retry-safe side effects.
