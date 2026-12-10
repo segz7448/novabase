@@ -592,3 +592,111 @@ body.studio-dark .modal-backdrop,
 body.studio-dark .overlay {
     backdrop-filter: blur(6px);
 }
+
+/* ---------- full-surface dark consistency ---------- */
+/* PocketBase's base table.css paints every td/th with the light surface
+   colors; override the vars and the grid cells while Studio is open. */
+body.studio-dark {
+    --surfaceColor: var(--studioSurface);
+    --surfaceAlt1Color: #1a1a1e;
+    --surfaceAlt2Color: var(--studioBorder);
+    --surfaceAlt3Color: var(--studioBorderStrong);
+    --surfaceAlt4Color: #3a3a41;
+    --surfaceAlt5Color: #44444c;
+    --surfaceTxtColor: var(--studioText);
+    --surfaceTxtHintColor: var(--studioTextMuted);
+    --surfaceTxtDisabledColor: var(--studioTextFaint);
+    --inputColor: var(--studioSurface);
+    --inputFocusColor: var(--studioSurfaceHover);
+    --inputBorderColor: var(--studioBorderStrong);
+    --modalOverlayColor: rgba(0, 0, 0, 0.6);
+    --surfaceAccentColor: color-mix(in srgb, var(--accentColor), black 78%);
+    --surfaceInfoColor: color-mix(in srgb, var(--infoColor), black 78%);
+    --surfaceSuccessColor: color-mix(in srgb, var(--successColor), black 78%);
+    --surfaceWarningColor: color-mix(in srgb, var(--warningColor), black 78%);
+    --surfaceDangerColor: color-mix(in srgb, var(--dangerColor), black 78%);
+    scrollbar-color: var(--studioBorderStrong) transparent;
+}
+
+.studio-grid th,
+.studio-grid td {
+    background: var(--studioBg);
+    border-top: 0;
+    border-left: 0;
+    color: var(--studioText);
+}
+.studio-grid th {
+    background: var(--studioBgAlt);
+}
+.studio-row:hover td {
+    background: #101013;
+}
+.studio-row.selected td {
+    background: var(--studioAccentDim) !important;
+}
+.studio-draft-row td {
+    background: var(--studioSurface) !important;
+}
+
+/* dark checkboxes inside the grid */
+.studio-grid input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    background: var(--studioSurface);
+    border: 1px solid var(--studioBorderStrong);
+    border-radius: 3px;
+    cursor: pointer;
+    vertical-align: middle;
+}
+.studio-grid input[type="checkbox"]:checked {
+    background: var(--studioAccent);
+    border-color: var(--studioAccent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230c0c0d' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E");
+    background-size: 10px;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+/* dark modals (record preview etc.) */
+body.studio-dark .modal {
+    background: var(--studioSurface);
+    color: var(--studioText);
+    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.5);
+}
+body.studio-dark .modal .modal-header,
+body.studio-dark .modal .modal-footer {
+    border-color: var(--studioBorder);
+}
+body.studio-dark .modal table th,
+body.studio-dark .modal table td {
+    background: transparent;
+    border-color: var(--studioBorder);
+    color: var(--studioText);
+}
+body.studio-dark .modal table th {
+    color: var(--studioTextMuted);
+}
+body.studio-dark .modal .dropdown {
+    background: var(--studioSurfaceHover);
+    border-color: var(--studioBorder);
+}
+body.studio-dark .modal .dropdown-item {
+    color: var(--studioText);
+}
+body.studio-dark .modal .dropdown-item:hover {
+    background: var(--studioSurface);
+}
+
+/* dark toasts (vars must land on .toast itself: toast.css re-sets them per-variant) */
+body.studio-dark .toasts .toast {
+    --toastSurfaceColor: #1d1d21;
+    --toastSurfaceTxtColor: var(--studioText);
+    border: 1px solid var(--studioBorder);
+}
+body.studio-dark .toasts .toast.success {
+    --toastSurfaceColor: #12261d;
+    --toastAccentColor: var(--studioAccent);
+}
