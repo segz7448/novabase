@@ -25,6 +25,7 @@ const TABS = [
     { key: "mfa", label: "Multi-Factor" },
     { key: "url-configuration", label: "URL Configuration" },
     { key: "protection", label: "Attack Protection" },
+    { key: "templates", label: "Email templates" },
     { key: "smtp", label: "SMTP" },
 ];
 
@@ -42,6 +43,7 @@ export function authSettings() {
         providersCatalog: [],
         settings: null, // global app settings
         tab: "providers",
+        tpl: "verificationTemplate",
     };
 
     let container = null; // tab panel
@@ -527,6 +529,132 @@ export function authSettings() {
         );
     }
 
+    // --- tab: Email templates (per auth collection) --------------------------
+
+    const EMAIL_TEMPLATES = [
+        { key: "verificationTemplate", label: "Confirm sign up", desc: "Sent to verify a new user's email.", get: (c) => c.verificationTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"] },
+        { key: "resetPasswordTemplate", label: "Reset password", desc: "Sent when a user asks to reset their password.", get: (c) => c.resetPasswordTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"] },
+        { key: "confirmEmailChangeTemplate", label: "Change email", desc: "Sent to confirm a new email address.", get: (c) => c.confirmEmailChangeTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"] },
+        { key: "otp", label: "One-time password", desc: "Sent with the OTP login code.", get: (c) => c.otp?.emailTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{OTP}", "{OTP_ID}"] },
+        { key: "authAlert", label: "Login alert", desc: "Sent when a login from a new device is detected.", get: (c) => c.authAlert?.emailTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{ALERT_INFO}"] },
+    ];
+    const SAMPLE = {
+        "{APP_NAME}": "NovaBase",
+        "{APP_URL}": "https://example.com",
+        "{RECORD:email}": "user@example.com",
+        "{TOKEN}": "eyJhbGciOi...sample",
+        "{OTP}": "123456",
+        "{OTP_ID}": "otp_sample_id",
+        "{ALERT_INFO}": "Chrome on Linux, 203.0.113.7",
+    };
+
+    function renderPreview(body) {
+        let html = body || "";
+        for (const k in SAMPLE) html = html.split(k).join(SAMPLE[k]);
+        return html;
+    }
+
+    function renderTemplates() {
+        const c = state.current;
+        const def = EMAIL_TEMPLATES.find((x) => x.key == state.tpl) || EMAIL_TEMPLATES[0];
+        const cur = def.get(c) || { subject: "", body: "" };
+
+        const list = t.div(
+            { className: "studio-tpl-list" },
+            ...EMAIL_TEMPLATES.map((x) => {
+                const b = t.button(
+                    {
+                        type: "button",
+                        className: "studio-tpl-item" + (x.key == def.key ? " active" : ""),
+                        onclick: () => {
+                            state.tpl = x.key;
+                            renderTab();
+                        },
+                    },
+                    t.div({ className: "studio-tpl-name" }, x.label),
+                    t.div({ className: "studio-tpl-desc" }, x.desc),
+                );
+                b.setAttribute("data-tpl", x.key);
+                return b;
+            }),
+        );
+
+        const bodyEl = t.textarea({
+            name: "tpl_body",
+            className: "studio-input studio-tpl-body",
+            rows: 14,
+            spellcheck: false,
+        });
+        bodyEl.value = cur.body || "";
+        const frame = t.iframe({ className: "studio-tpl-preview", title: "Email preview" });
+        frame.setAttribute("sandbox", "");
+        const updatePreview = () => frame.setAttribute("srcdoc", renderPreview(bodyEl.value));
+        bodyEl.addEventListener("input", updatePreview);
+        updatePreview();
+
+        const chips = t.div(
+            { className: "studio-tpl-chips" },
+            ...def.ph.map((ph) =>
+                t.button(
+                    {
+                        type: "button",
+                        className: "studio-tpl-chip",
+                        title: "Insert placeholder",
+                        onclick: () => {
+                            const a = bodyEl.selectionStart ?? bodyEl.value.length;
+                            const b = bodyEl.selectionEnd ?? a;
+                            bodyEl.value = bodyEl.value.slice(0, a) + ph + bodyEl.value.slice(b);
+                            bodyEl.focus();
+                            bodyEl.selectionStart = bodyEl.selectionEnd = a + ph.length;
+                            updatePreview();
+                        },
+                    },
+                    ph,
+                )
+            ),
+        );
+
+        container.replaceChildren(
+            t.div(
+                { className: "studio-tpl-layout" },
+                list,
+                t.div(
+                    { className: "studio-tpl-editor" },
+                    card(
+                        def.label,
+                        def.desc + " Applies to the selected auth collection.",
+                        fieldRow("Subject", textInput("tpl_subject", cur.subject)),
+                        fieldRow("Body (HTML)", bodyEl, "Click a placeholder to insert it at the cursor."),
+                        chips,
+                        t.div({ className: "studio-settings-label studio-tpl-prev-label" }, "Preview (sample values)"),
+                        frame,
+                    ),
+                    saveBtn("Save template", saveTemplate),
+                ),
+            ),
+        );
+    }
+
+    async function saveTemplate() {
+        const c = state.current;
+        if (!c) return;
+        const def = EMAIL_TEMPLATES.find((x) => x.key == state.tpl);
+        const tplVal = { subject: val(container, "tpl_subject"), body: val(container, "tpl_body") };
+        const patch = {};
+        if (def.key == "otp") patch.otp = { ...(c.otp || {}), emailTemplate: tplVal };
+        else if (def.key == "authAlert") patch.authAlert = { ...(c.authAlert || {}), emailTemplate: tplVal };
+        else patch[def.key] = tplVal;
+        setStatus("Saving...");
+        try {
+            await app.pb.collections.update(c.id, patch);
+            state.current = await app.pb.collections.getOne(c.id);
+            setStatus("Template saved.", "ok");
+            renderTab();
+        } catch (err) {
+            setStatus("Save failed: " + (err?.response?.message || err?.message || err), "err");
+        }
+    }
+
     // --- tab: SMTP (global settings) ----------------------------------------
 
     function renderSmtp() {
@@ -748,6 +876,7 @@ export function authSettings() {
         else if (state.tab == "mfa") renderMfa();
         else if (state.tab == "url-configuration") renderUrlConfig();
         else if (state.tab == "protection") renderProtection();
+        else if (state.tab == "templates") renderTemplates();
         else if (state.tab == "smtp") renderSmtp();
     }
 
