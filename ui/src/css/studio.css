@@ -700,3 +700,104 @@ body.studio-dark .toasts .toast.success {
     --toastSurfaceColor: #12261d;
     --toastAccentColor: var(--studioAccent);
 }
+
+/* ---------- SQL editor ---------- */
+.studio-sql {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+.studio-toolbar-title {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--studioText);
+    margin-right: 10px;
+}
+.studio-sql-meta {
+    font-family: var(--studioMono);
+    font-size: 12px;
+    margin-right: 10px;
+}
+.studio-run-btn {
+    background: var(--studioAccent) !important;
+    color: #0c0c0d !important;
+    font-weight: 600;
+}
+.studio-run-btn:hover {
+    filter: brightness(1.1);
+}
+.studio-sql-editor-wrap {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--studioBorder);
+    background: var(--studioBgAlt);
+}
+.studio-sql-editor {
+    width: 100%;
+    min-height: 140px;
+    resize: vertical;
+    background: var(--studioBg) !important;
+    color: var(--studioText) !important;
+    border: 1px solid var(--studioBorder) !important;
+    border-radius: 6px;
+    padding: 12px 14px !important;
+    font-family: var(--studioMono) !important;
+    font-size: 13px !important;
+    line-height: 1.6;
+}
+.studio-sql-editor:focus {
+    border-color: var(--studioAccent) !important;
+    outline: none !important;
+    box-shadow: 0 0 0 3px var(--studioAccentDim) !important;
+}
+.studio-sql-history {
+    max-height: 220px;
+    overflow: auto;
+    border-bottom: 1px solid var(--studioBorder);
+    background: var(--studioBgAlt);
+}
+.studio-sql-history-item {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+    padding: 8px 16px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--studioBorder);
+}
+.studio-sql-history-item:hover {
+    background: var(--studioSurfaceHover);
+}
+.studio-sql-history-query {
+    font-family: var(--studioMono);
+    font-size: 12.5px;
+    color: var(--studioText);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.studio-sql-history-at {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--studioTextFaint);
+    white-space: nowrap;
+}
+.studio-sql-error {
+    padding: 10px 16px;
+    background: rgba(229, 72, 77, 0.12);
+    border-bottom: 1px solid rgba(229, 72, 77, 0.35);
+    color: #ff8589;
+    font-family: var(--studioMono);
+    font-size: 12.5px;
+    white-space: pre-wrap;
+}
+.studio-sql-results {
+    flex: 1 1 auto;
+}
+.studio-sql-notice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 16px;
+    color: var(--studioAccent);
+    font-size: 13px;
+}
