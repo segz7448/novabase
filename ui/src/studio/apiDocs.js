@@ -1,4 +1,4 @@
-// NovaBase Studio: API reference slice. Supabase-style per-collection API
+// NovaBase Studio: per-collection API
 // docs inside Studio: live endpoint reference, example requests and
 // filter/sort/expand syntax, reusing the same docs components as the
 // classic collection API preview (docsList, docsView, docsCreate, ...).

@@ -58,9 +58,9 @@ export function docsListAuthMethods(collection) {
                     title: "JS SDK",
                     language: "js",
                     value: `
-                        import PocketBase from 'novabase';
+                        import NOVABASE from 'novabase';
 
-                        const pb = new PocketBase('${baseURL}');
+                        const pb = new NOVABASE('${baseURL}');
 
                         ...
 

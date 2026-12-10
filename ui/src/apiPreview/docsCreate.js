@@ -92,9 +92,9 @@ export function docsCreate(collection) {
                     language: "js",
                     // dprint-ignore
                     value: `
-import PocketBase from 'novabase';
+import NOVABASE from 'novabase';
 
-const pb = new PocketBase('${baseURL}');
+const pb = new NOVABASE('${baseURL}');
 
 ...
 

@@ -1,4 +1,4 @@
-// NovaBase Studio: SQL editor slice. Supabase-class dark query workbench:
+// NovaBase Studio: SQL query workbench:
 // mono editor, run via button or Cmd/Ctrl+Enter, dark results grid,
 // error banner, local query history. Backed by the superuser /api/sql
 // endpoint (same as Settings > SQL console).

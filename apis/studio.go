@@ -150,7 +150,7 @@ func createHookFile(e *core.RequestEvent) error {
 	}
 
 	if form.Content == "" {
-		form.Content = "// NovaBase edge function\n// See https://pocketbase.io/jsvm/index.html for the available APIs.\n"
+		form.Content = "// NovaBase edge function\n// See the generated types.d.ts in this app data directory for the available APIs.\n"
 	}
 
 	if err := os.WriteFile(path, []byte(form.Content), 0o644); err != nil {

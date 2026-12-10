@@ -1,16 +1,14 @@
-// NovaBase Studio: auth settings, rebuilt to mirror Supabase's own
-// Authentication configuration structure (supabase/supabase apps/studio):
+// NovaBase Studio: auth settings:
 // tabbed Sign In / Providers, Sessions, Rate Limits, Multi-Factor,
 // URL Configuration, Attack Protection and SMTP pages with toggle rows
 // (label + description left, switch right) and titled cards.
-// Adapted where the PocketBase backend genuinely differs:
+// Configuration scope and backend limits:
 //  - sign-in, session and MFA options are per auth collection (a collection
 //    picker scopes them); rate limits, URL, protection and SMTP are global
 //    /api/settings.
 //  - no refresh tokens / session enforcement -> Sessions covers token
 //    lifetimes only.
-//  - rate limiting is rule-based (label/audience/duration/maxRequests),
-//    not per-category like Supabase.
+//  - rate limiting is rule-based (label/audience/duration/maxRequests).
 //  - no captcha or leaked-password protection -> Attack Protection covers
 //    trusted proxies, with the gap noted on the page.
 //  - no redirect-URL allow-list -> URL Configuration covers Site URL and
@@ -69,7 +67,7 @@ export function authSettings() {
         );
     }
 
-    // Supabase FormItemLayout flex-row-reverse pattern: label and
+    // Settings row layout: label and
     // description on the left, switch on the right.
     function toggleRow(labelText, name, checked, desc) {
         return t.div(
@@ -137,7 +135,7 @@ export function authSettings() {
         return parseInt(val(root, name), 10) || 0;
     }
 
-    // --- provider rows (collapsible, Supabase ResourceList style) ----------
+    // --- provider rows (collapsible) ----------
 
     function providerRow(provider, index, catalog) {
         const info = catalog.find((p) => p.name == provider.name) || {};
@@ -303,7 +301,7 @@ export function authSettings() {
                     "How long access tokens are valid for before they must be re-issued. Recommendation: 3600 seconds.",
                 ),
                 adaptationNote(
-                    "Adapted from Supabase: this backend issues stateless auth tokens and has no "
+                    "NOVABASE issues stateless auth tokens and has no "
                         + "refresh token rotation, reuse intervals or single-session enforcement, so "
                         + "those rows are intentionally absent.",
                 ),
@@ -438,7 +436,7 @@ export function authSettings() {
                     "Reject requests that exceed the rules below.",
                 ),
                 adaptationNote(
-                    "Adapted from Supabase: this backend uses rule-based limits "
+                    "NOVABASE uses rule-based limits "
                         + "(path or tag, audience, window, max requests) instead of per-category limits.",
                 ),
                 t.div(
@@ -491,7 +489,7 @@ export function authSettings() {
                     "Shown in the dashboard header and in auth emails.",
                 ),
                 adaptationNote(
-                    "Adapted from Supabase: this backend does not maintain an allow-list of redirect "
+                    "NOVABASE does not maintain an allow-list of redirect "
                         + "URLs; OAuth2 redirect URLs are supplied per request by the client SDK.",
                 ),
             ),
@@ -509,7 +507,7 @@ export function authSettings() {
                 "Attack Protection",
                 "Configure security settings to protect your project from attacks.",
                 adaptationNote(
-                    "Adapted from Supabase: this backend has no captcha or leaked-password "
+                    "NOVABASE has no captcha or leaked-password "
                         + "protection. The supported controls below manage which reverse-proxy headers "
                         + "are trusted when resolving the client IP (used by rate limiting and logs).",
                 ),

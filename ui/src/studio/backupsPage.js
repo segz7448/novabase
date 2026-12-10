@@ -1,5 +1,4 @@
-// NovaBase Studio: backups slice. Modeled on the live Supabase Backups
-// section (tabs + in-place banners + dense table), backed by the real
+// NovaBase Studio: backups tabs, banners and table, backed by the
 // backups API: GET/POST /api/backups, /upload, /{key}/restore, DELETE
 // /{key}, file-token download, and settings.backups (cron schedule +
 // S3 offloading). Inputs are uncontrolled - values are read from the DOM

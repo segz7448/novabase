@@ -1,5 +1,4 @@
-// NovaBase Studio: auth users slice. Supabase Authentication > Users
-// style: list users of an auth collection, create, verify/unverify,
+// NovaBase Studio: auth users. List users of an auth collection, create, verify/unverify,
 // delete. Lightweight - full account detail stays in Collections.
 
 export function authUsers(route) {

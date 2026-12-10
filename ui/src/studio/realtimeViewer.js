@@ -1,6 +1,6 @@
 // NovaBase Studio: realtime viewer slice. Subscribe to a collection over
 // the realtime (SSE) API and watch live create/update/delete events roll
-// in, Supabase Realtime-inspector style.
+// in.
 
 const MAX_EVENTS = 200;
 
