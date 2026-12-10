@@ -1647,3 +1647,23 @@ select.studio-input { width: auto; }
 .studio-obs-svc-err { font-size: 11.5px; margin-top: 2px; }
 .studio-obs-svc-err.good { color: var(--studioAccent); }
 .studio-obs-svc-err.bad { color: #f47067; }
+
+/* ---------- schema visualizer ---------- */
+.studio-erd-stage { padding: 20px; overflow: auto; height: calc(100% - 52px); }
+.studio-erd-canvas { position: relative; }
+.studio-erd-lines { position: absolute; inset: 0; pointer-events: none; }
+.studio-erd-card { position: absolute; background: var(--studioBgAlt); border: 1px solid var(--studioBorderStrong); border-radius: 10px; overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+.studio-erd-card.system { opacity: .75; }
+.studio-erd-head { display: flex; justify-content: space-between; align-items: center; height: 34px; padding: 0 12px; background: rgba(62, 207, 142, 0.08); border-bottom: 1px solid var(--studioBorder); }
+.studio-erd-name { font-weight: 600; font-size: 12.5px; color: var(--studioText); }
+.studio-erd-type { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--studioTextFaint); }
+.studio-erd-row { display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 12px; font-size: 11.5px; color: var(--studioTextMuted); }
+.studio-erd-row.rel { color: var(--studioAccent); }
+.studio-erd-field { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-erd-ftype { font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; color: var(--studioTextFaint); }
+.studio-erd-more { height: 22px; padding: 0 12px; font-size: 11px; color: var(--studioTextFaint); }
+.studio-obs-chart-wrap { display: flex; gap: 8px; }
+.studio-obs-yaxis { display: flex; flex-direction: column; justify-content: space-between; font-size: 10.5px; color: var(--studioTextFaint); font-family: ui-monospace, Menlo, monospace; min-width: 64px; text-align: right; padding: 0 0 20px; }
+.studio-obs-plot { flex: 1; }
+.studio-obs-xaxis { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--studioTextFaint); font-family: ui-monospace, Menlo, monospace; margin-top: 4px; }
+.studio-obs-svc-err.idle { color: var(--studioTextFaint); }

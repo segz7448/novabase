@@ -124,6 +124,21 @@ export function observability() {
         chart.innerHTML = state.stats.length
             ? chartSvg(state.stats, "#3ecf8e")
             : "<div class=\"studio-empty\">No requests in this range</div>";
+        const maxReq = Math.max(0, ...state.stats.map((x) => x.total || 0));
+        const fmt = (d) => String(d).replace("T", " ").replace(/\.\d+Z?$/, "").slice(5, 16);
+        const st = state.stats;
+        const xl = st.length
+            ? [fmt(st[0].date), fmt(st[Math.floor((st.length - 1) / 2)].date), fmt(st[st.length - 1].date)]
+            : [];
+        const chartWrap = t.div(
+            { className: "studio-obs-chart-wrap" },
+            t.div({ className: "studio-obs-yaxis" }, t.span({}, String(maxReq) + " req/h"), t.span({}, "0")),
+            t.div(
+                { className: "studio-obs-plot" },
+                chart,
+                t.div({ className: "studio-obs-xaxis" }, ...xl.map((x) => t.span({}, x + " UTC"))),
+            ),
+        );
 
         const grid = t.div(
             { className: "studio-obs-svc-grid" },
@@ -133,10 +148,12 @@ export function observability() {
                     { className: "studio-obs-svc" },
                     t.div({ className: "studio-obs-svc-name" }, s.label),
                     t.div({ className: "studio-obs-svc-count" }, String(v.total) + " requests"),
-                    t.div(
-                        { className: "studio-obs-svc-err " + (v.err ? "bad" : "good") },
-                        pct(v.err, v.total) + " errors",
-                    ),
+                    v.total
+                        ? t.div(
+                            { className: "studio-obs-svc-err " + (v.err ? "bad" : "good") },
+                            pct(v.err, v.total) + " errors",
+                        )
+                        : t.div({ className: "studio-obs-svc-err idle" }, "No traffic in sample, health not verified"),
                 );
                 el.setAttribute("data-service", s.key);
                 return el;
@@ -156,7 +173,7 @@ export function observability() {
                 { className: "studio-settings-card studio-obs-panel" },
                 t.h3({ className: "studio-settings-title" }, "Requests over time"),
                 t.p({ className: "studio-settings-desc" }, "Hourly request counts from the logs stats endpoint."),
-                chart,
+                chartWrap,
             ),
             t.div(
                 { className: "studio-settings-card studio-obs-panel" },
