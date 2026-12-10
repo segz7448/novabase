@@ -34,6 +34,7 @@ import (
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/plugins/recovery"
 	"github.com/segz7448/novabase/plugins/sandbox"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
 	"github.com/segz7448/novabase/plugins/stats"
@@ -198,6 +199,7 @@ func main() {
 	vector.MustRegister(app)
 	vectorbuckets.Register(app)
 	sqlitereplica.Register(app, app.RootCmd)
+	recovery.Register(app, app.RootCmd)
 
 	// pub/sub channels with per-channel rules
 	broadcast.MustRegister(app)
