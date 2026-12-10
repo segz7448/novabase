@@ -1,0 +1,5 @@
+# SQLite read-only snapshot replica
+
+Use `novabase replica snapshot ./reporting.sqlite --dir /path/to/pb_data` from the server's filesystem; the server may remain running. NOVABASE uses SQLite's `VACUUM INTO` to copy a consistent, committed view of `data.db`, checks integrity, then makes the private read-only file available without overwriting an existing path. `novabase replica verify ./reporting.sqlite` repeats the read-only integrity check. Store and read the copy on a trusted machine. A direct SQL reader can see raw data (including account data) without NOVABASE API rules.
+
+The snapshot stops changing at creation. To refresh, generate a new filename and switch your reporting reader to it. No WAL shipping, automatic read routing, failover, adjacent storage or auxiliary database replication is provided. This supports local or periodically transferred reporting reads and is not a live Postgres-style replica or a complete backup. Running a snapshot requires temporary disk space, may create load and can pin a WAL read transaction while the copy is in progress. The destination filesystem must support hard links for the no-overwrite publish step.

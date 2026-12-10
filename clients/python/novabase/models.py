@@ -99,3 +99,37 @@ class RenderedPrompt(BaseModel):
 
 class SearchHit(BaseModel):
     model_config = ConfigDict(extra="allow")
+
+
+class PresenceUser(BaseModel):
+    collection: str
+    id: str
+    name: str = ""
+    connections: int
+    since: str
+
+
+class PresenceRoster(BaseModel):
+    online: int
+    users: List[PresenceUser]
+
+
+class FlagEvaluation(BaseModel):
+    key: str
+    enabled: bool
+    version: int
+
+
+class VectorBucket(BaseModel):
+    name: str
+    dimensions: int
+    metric: str
+
+
+class VectorBucketHit(BaseModel):
+    key: str
+    score: float
+
+
+class PasswordlessChallenge(BaseModel):
+    challengeId: str

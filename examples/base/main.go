@@ -35,11 +35,13 @@ import (
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/sandbox"
+	"github.com/segz7448/novabase/plugins/sqlitereplica"
 	"github.com/segz7448/novabase/plugins/stats"
 	"github.com/segz7448/novabase/plugins/turbo"
 	"github.com/segz7448/novabase/plugins/update"
 	"github.com/segz7448/novabase/plugins/uploads"
 	"github.com/segz7448/novabase/plugins/vector"
+	"github.com/segz7448/novabase/plugins/vectorbuckets"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/osutils"
 )
@@ -194,6 +196,8 @@ func main() {
 
 	// vector similarity search
 	vector.MustRegister(app)
+	vectorbuckets.Register(app)
+	sqlitereplica.Register(app, app.RootCmd)
 
 	// pub/sub channels with per-channel rules
 	broadcast.MustRegister(app)

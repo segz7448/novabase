@@ -304,6 +304,29 @@ def verify_policy_templates(server, admin, accounts):
     print("PASS policy templates and roles: preview only, ownership protected, roles assigned by admin and revoked without re-login")
 
 
+def verify_vector_buckets(server, accounts):
+    (_, owner_token), (_, peer_token) = accounts
+    endpoint = "/api/novabase/vector-buckets"
+    server.request("GET", endpoint, status=401)
+    path = endpoint + "/texts"
+    fields = {"dimensions": 2, "metric": "cosine"}
+    server.request("POST", path, fields, token=owner_token, status=201)
+    server.request("POST", path, fields, token=peer_token, status=201)
+    server.request("PUT", path + "/items/near", {"vector": [1, 0]}, token=owner_token, status=204)
+    server.request("PUT", path + "/items/far", {"vector": [0, 1]}, token=owner_token, status=204)
+    server.request("PUT", path + "/items/bad", {"vector": [1, 0, 0]}, token=owner_token, status=400)
+    server.request("PUT", path + "/items/zero", {"vector": [0, 0]}, token=owner_token, status=400)
+    server.request("GET", path + "/items/near", token=peer_token, status=404)
+    result = server.request("POST", path + "/search", {"vector": [1, 0]}, token=owner_token)
+    expect([r["key"] for r in result["items"]] == ["near", "far"], "wrong exact vector order")
+    expect(not server.request("POST", path + "/search", {"vector": [1, 0]}, token=peer_token)["items"], "cross-owner vector search leak")
+    server.request("DELETE", path + "/items/far", token=owner_token, status=204)
+    server.request("DELETE", path, token=owner_token, status=204)
+    server.request("POST", path, fields, token=owner_token, status=201)
+    expect(not server.request("POST", path + "/search", {"vector": [1, 0]}, token=owner_token)["items"], "recreated bucket inherited deleted items")
+    print("PASS vector buckets: exact ranking, fixed dimensions, owner isolation, and cascading delete")
+
+
 def verify_retry_publish(server, admin):
     name = "retry_fixture"
     topic = "broadcast/" + name
@@ -468,6 +491,7 @@ def main():
                 verify_reconnect(server, admin)
                 verify_database_broadcast(server, admin, accounts)
                 verify_policy_templates(server, admin, accounts)
+                verify_vector_buckets(server, accounts)
                 verify_retry_publish(server, admin)
                 verify_flags(server, admin, accounts)
                 verify_notifications(server, admin)

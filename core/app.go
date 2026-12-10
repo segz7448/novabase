@@ -17,6 +17,9 @@ import (
 	"github.com/segz7448/novabase/tools/subscriptions"
 )
 
+// SkipBootstrapAnnotation opts a CLI subcommand out of database initialization.
+const SkipBootstrapAnnotation = "novabase.skip-bootstrap"
+
 // App defines the main NovaBase app interface.
 //
 // Note that the interface is not intended to be implemented manually by users

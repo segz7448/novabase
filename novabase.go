@@ -273,6 +273,10 @@ func (pb *NovaBase) skipBootstrap() bool {
 		return true // unknown command
 	}
 
+	if cmd.Annotations[core.SkipBootstrapAnnotation] == "true" {
+		return true
+	}
+
 	for _, arg := range os.Args {
 		if !list.ExistInSlice(arg, flags) {
 			continue
