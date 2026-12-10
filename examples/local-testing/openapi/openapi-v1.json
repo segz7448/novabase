@@ -1,0 +1,188 @@
+{
+  "components": {
+    "schemas": {
+      "orders": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "item": {
+            "maxLength": 60,
+            "type": "string"
+          },
+          "units": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "orders.Create": {
+        "properties": {
+          "item": {
+            "maxLength": 60,
+            "type": "string"
+          },
+          "units": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "type": "object"
+      },
+      "orders.Update": {
+        "properties": {
+          "item": {
+            "maxLength": 60,
+            "type": "string"
+          },
+          "units": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "NOVABASE collection records",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/collections/orders/records": {
+      "get": {
+        "operationId": "orders_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/orders"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "type": "integer"
+                    },
+                    "perPage": {
+                      "type": "integer"
+                    },
+                    "totalItems": {
+                      "type": "integer"
+                    },
+                    "totalPages": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "description": "Request failed or record not accessible"
+          }
+        },
+        "x-novabase-policy-filtered": true
+      },
+      "post": {
+        "operationId": "orders_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/orders.Create"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/orders"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "description": "Request failed or record not accessible"
+          }
+        },
+        "x-novabase-policy-filtered": true
+      }
+    },
+    "/api/collections/orders/records/{id}": {
+      "get": {
+        "operationId": "orders_view",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/orders"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "description": "Request failed or record not accessible"
+          }
+        },
+        "x-novabase-policy-filtered": true
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "orders_update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/orders.Update"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/orders"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "description": "Request failed or record not accessible"
+          }
+        },
+        "x-novabase-policy-filtered": true
+      }
+    }
+  }
+}

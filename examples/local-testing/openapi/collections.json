@@ -1,0 +1,16 @@
+[
+  {
+    "name": "orders",
+    "type": "base",
+    "listRule": "@request.auth.id != ''",
+    "viewRule": "@request.auth.id != ''",
+    "createRule": "@request.auth.id != ''",
+    "updateRule": "@request.auth.id != ''",
+    "deleteRule": null,
+    "fields": [
+      {"name":"item","type":"text","required":true,"max":60},
+      {"name":"units","type":"number","onlyInt":true,"min":0},
+      {"name":"internalNote","type":"text","hidden":true}
+    ]
+  }
+]
