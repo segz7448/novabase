@@ -52,3 +52,9 @@ from uuid import uuid4
 key = uuid4().hex  # Save and reuse this exact key if the call is retried.
 result = client.publish("updates", {"event": "ready", "payload": {"item": 42}}, idempotency_key=key)
 ```
+
+## Broadcast an application record change
+
+Superusers can create a `_nb_broadcast_routes` record with `source_collection` (stable ID of a non-system base collection), `channel` (the channel record ID), `events` (`create`, `update`, and/or `delete`), and `enabled`. SQLite record writes through NOVABASE publish after success. This does not capture raw SQL or writes to the database outside the app. Failed or rolled-back writes do not publish. It uses the same channel live delivery and retained history as ordinary publishes; it is not a durable change data capture outbox.
+
+The target must have `subscribe_authenticated_only` or `subscribe_superuser_only` enabled. Authentication alone lets any signed-in account subscribe, so add a `subscribe_rule` restricting application membership if the event is private. The message contains only collection name, collection ID and record ID, with event types such as `record.create`. Channel access does not inherit the source collection rules; event timing and identifiers are visible to channel members. Fetch current content through the normal data API, where the collection's own access rules apply. Do not route collections containing sensitive metadata into a broad channel. Auth and system collections are excluded. Disable routes before making a channel public again; doing so clears retained history when authentication is removed.

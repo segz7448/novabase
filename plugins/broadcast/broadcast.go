@@ -81,7 +81,10 @@ func Register(app core.App) error {
 		if err := ensure(e.App); err != nil {
 			return err
 		}
-		return ensureRetries(e.App)
+		if err := ensureRetries(e.App); err != nil {
+			return err
+		}
+		return ensureDatabaseRoutes(e.App)
 	})
 
 	app.Cron().MustAdd("__nbBroadcastRetryCleanup__", "23 * * * *", func() {
@@ -112,10 +115,15 @@ func Register(app core.App) error {
 		},
 	})
 
+	bindDatabaseRoutes(app)
+
 	// A channel name is part of the routing address. Invalidate stale history
 	// when its name changes, it is deleted, or replay is turned off.
 	app.OnRecordUpdate(ChannelsCollection).BindFunc(func(e *core.RecordEvent) error {
 		return withChannelChange(e, func(tx core.App, old *core.Record) error {
+			if err := guardDatabaseRoutePolicy(tx, old, e.Record); err != nil {
+				return err
+			}
 			oldName, newName := old.GetString("name"), e.Record.GetString("name")
 			if oldName != newName {
 				return clearHistory(tx, oldName, newName)
@@ -141,7 +149,7 @@ func Register(app core.App) error {
 }
 
 func ensure(app core.App) error {
-	if _, err := app.FindCollectionByNameOrId(ChannelsCollection); err != nil {
+	if c, err := app.FindCollectionByNameOrId(ChannelsCollection); err != nil {
 		c := core.NewBaseCollection(ChannelsCollection)
 		c.System = true
 		c.Fields.Add(
@@ -149,11 +157,17 @@ func ensure(app core.App) error {
 			&core.TextField{Name: "subscribe_rule"},
 			&core.TextField{Name: "publish_rule"},
 			&core.BoolField{Name: "subscribe_superuser_only"},
+			&core.BoolField{Name: "subscribe_authenticated_only"},
 			&core.BoolField{Name: "publish_superuser_only"},
 			&core.NumberField{Name: "history"},
 			&core.AutodateField{Name: "created", OnCreate: true},
 		)
 		c.AddIndex("idx_nb_channels_name", true, "name", "")
+		if err := app.Save(c); err != nil {
+			return err
+		}
+	} else if c.Fields.GetByName("subscribe_authenticated_only") == nil {
+		c.Fields.Add(&core.BoolField{Name: "subscribe_authenticated_only"})
 		if err := app.Save(c); err != nil {
 			return err
 		}
@@ -225,7 +239,7 @@ func allowed(app core.App, ch *core.Record, which string, auth *core.Record, bod
 	if auth != nil && auth.IsSuperuser() {
 		return true, nil
 	}
-	if ch.GetBool(strings.TrimSuffix(which, "_rule") + "_superuser_only") {
+	if (which == "subscribe_rule" && auth == nil && ch.GetBool("subscribe_authenticated_only")) || ch.GetBool(strings.TrimSuffix(which, "_rule")+"_superuser_only") {
 		return false, nil
 	}
 	rule := ch.GetString(which)
@@ -249,6 +263,7 @@ func Publish(app core.App, name, event string, payload any, sender string) error
 
 func publish(app core.App, ch *core.Record, event string, payload any, sender, scope, key string) (string, error) {
 	name := ch.GetString("name")
+	_, databaseChange := payload.(DatabaseChange)
 	msg := Message{
 		ID:      security.RandomStringWithAlphabet(15, "abcdefghijklmnopqrstuvwxyz0123456789"),
 		Channel: name, Event: event, Payload: payload, Sender: sender,
@@ -265,6 +280,9 @@ func publish(app core.App, ch *core.Record, event string, payload any, sender, s
 		current, err := tx.FindRecordById(ChannelsCollection, ch.Id)
 		if err != nil {
 			return err
+		}
+		if databaseChange && !hasRestrictedSubscribers(current) {
+			return errors.New("database broadcast channel no longer requires authentication")
 		}
 		if current.GetString("name") != name {
 			return errors.New("channel name changed during publish")
@@ -313,19 +331,19 @@ func publish(app core.App, ch *core.Record, event string, payload any, sender, s
 	if tx := app.TxInfo(); tx != nil {
 		tx.OnComplete(func(err error) error {
 			if err == nil {
-				dispatch(app, name, data)
+				dispatch(app, ch.Id, name, data, databaseChange)
 			}
 			return nil
 		})
 	} else {
-		dispatch(app, name, data)
+		dispatch(app, ch.Id, name, data, databaseChange)
 	}
 	return msg.ID, nil
 }
 
-func dispatch(app core.App, name string, data []byte) {
+func dispatch(app core.App, channelID, name string, data []byte, databaseChange bool) {
 	topic := TopicPrefix + name
-	sm := subscriptions.Message{Name: topic, Data: data}
+	sm := subscriptions.Message{Name: topic, Data: data, Guard: broadcastGuard{channelID, databaseChange}}
 	for _, c := range app.SubscriptionsBroker().Clients() {
 		if c.IsDiscarded() {
 			continue
@@ -390,11 +408,17 @@ func publishHTTP(e *core.RequestEvent) error {
 }
 
 func historyHTTP(e *core.RequestEvent) error {
-	ch := channel(e.App, e.Request.PathValue("channel"))
+	return e.App.RunInTransaction(func(tx core.App) error {
+		return channelHistoryHTTP(tx, e)
+	})
+}
+
+func channelHistoryHTTP(app core.App, e *core.RequestEvent) error {
+	ch := channel(app, e.Request.PathValue("channel"))
 	if ch == nil {
 		return e.NotFoundError("Unknown broadcast channel.", nil)
 	}
-	ok, err := allowed(e.App, ch, "subscribe_rule", e.Auth, nil)
+	ok, err := allowed(app, ch, "subscribe_rule", e.Auth, nil)
 	if err != nil || !ok {
 		return e.ForbiddenError("You are not allowed to read this channel.", nil)
 	}
@@ -408,7 +432,7 @@ func historyHTTP(e *core.RequestEvent) error {
 	}
 	page := historyPage{Messages: []Message{}}
 	if ch.GetInt("history") > 0 {
-		page, err = readHistory(e.App, ch.GetString("name"), after, limit)
+		page, err = readHistory(app, ch.GetString("name"), after, limit)
 	} else if after != "" {
 		err = errHistoryGap
 	}

@@ -6,8 +6,9 @@ import (
 
 // Message defines a client's channel data.
 type Message struct {
-	Name string `json:"name"`
-	Data []byte `json:"data"`
+	Name  string `json:"name"`
+	Data  []byte `json:"data"`
+	Guard any    `json:"-"` // internal metadata for delivery-time checks; never sent to clients
 }
 
 // WriteSSE writes the current message in a SSE format into the provided writer.

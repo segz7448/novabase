@@ -220,6 +220,49 @@ def verify_reconnect(server, admin):
     print("PASS realtime: real SSE disconnect and reconnect, ordered replay, duplicate ID and explicit history gap")
 
 
+def verify_database_broadcast(server, admin, accounts):
+    (owner, token), (_, peer_token) = accounts
+    channels = "/api/collections/_nb_channels/records"
+    options = {"name": "database-fixture", "history": 6, "subscribe_authenticated_only": True,
+               "subscribe_rule": f'@request.auth.id = "{owner}"', "publish_superuser_only": True}
+    channel = server.request("POST", channels, options, token=admin)
+    public = server.request("POST", channels, {"name": "database-public"}, token=admin)
+    source = server.request("GET", "/api/collections/local_notes", token=admin)
+    routes = "/api/collections/_nb_broadcast_routes/records"
+    rule = {"source_collection": source["id"], "channel": channel["id"],
+            "events": ["create", "update", "delete"], "enabled": True}
+    server.request("POST", routes, {**rule, "channel": public["id"]}, token=admin, status=400)
+    route = server.request("POST", routes, rule, token=admin)
+    server.request("PATCH", channels + "/" + channel["id"], {"subscribe_authenticated_only": False}, token=admin, status=400)
+    realtime, stream, cid = server.open_realtime()
+    topic = "broadcast/database-fixture"
+    replay = "/api/novabase/broadcast/database-fixture/history"
+    sub = {"clientId": cid, "subscriptions": [topic]}
+    try:
+        server.request("GET", replay, status=403)
+        server.request("GET", replay, token=peer_token, status=403)
+        server.request("POST", "/api/realtime", sub, status=403)
+        server.request("POST", "/api/realtime", sub, token=peer_token, status=403)
+        server.request("POST", "/api/realtime", sub, token=token, status=204)
+        endpoint = "/api/collections/local_notes/records"
+        rec = server.request("POST", endpoint, {"owner": owner, "text": "Never broadcast the row body"}, token=token)
+        server.request("PATCH", endpoint + "/" + rec["id"], {"text": "Still private"}, token=token)
+        server.request("DELETE", endpoint + "/" + rec["id"], token=token, status=204)
+        live = [read_event(stream) for _ in range(3)]
+        expect(all(t == topic for t, _ in live), "database message used the wrong topic")
+        for t, msg in live:
+            expect(msg["payload"] == {"collection": "local_notes", "collectionId": source["id"], "recordId": rec["id"]}, "database event exposed raw row or lost metadata")
+        page = server.request("GET", replay, token=token)
+        expect([m["event"] for m in page["messages"]] == ["record.create", "record.update", "record.delete"], "database replay did not preserve committed changes")
+        server.request("PATCH", routes + "/" + route["id"], {"enabled": False}, token=admin)
+        server.request("PATCH", channels + "/" + channel["id"], {"subscribe_authenticated_only": False, "subscribe_rule": ""}, token=admin)
+        expect(not server.request("GET", replay)["messages"], "old database events leaked on reopened channel")
+    finally:
+        stream.close()
+        realtime.close()
+    print("PASS database broadcasts: opted-in SQLite record events, restricted SSE and replay, metadata only, replay cleared before opening channel")
+
+
 def verify_retry_publish(server, admin):
     name = "retry_fixture"
     topic = "broadcast/" + name
@@ -382,6 +425,7 @@ def main():
                 accounts = verify_rules(server, admin)
                 verify_presence(server, admin, accounts)
                 verify_reconnect(server, admin)
+                verify_database_broadcast(server, admin, accounts)
                 verify_retry_publish(server, admin)
                 verify_flags(server, admin, accounts)
                 verify_notifications(server, admin)
