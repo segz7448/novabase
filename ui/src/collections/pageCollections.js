@@ -216,6 +216,14 @@ export function pageCollections(route) {
                         pbEvent: "pageHeaderSecondaryBtns",
                         className: "page-header-secondary-btns",
                     },
+                    t.a(
+                        {
+                            href: () => "#/studio/table?collection=" + (app.store.activeCollection?.name || ""),
+                            className: "btn circle transparent secondary tooltip-bottom btn-open-in-studio",
+                            ariaLabel: app.attrs.tooltip("Open in Studio table editor"),
+                        },
+                        t.i({ className: "ri-flashlight-line", ariaHidden: true }),
+                    ),
                     t.button(
                         {
                             type: "button",

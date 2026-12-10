@@ -685,6 +685,24 @@ export function tableEditor(route) {
                 t.i({ className: "ri-download-2-line", ariaHidden: true }),
                 t.span({ className: "txt" }, "Export CSV"),
             ),
+            t.a(
+                {
+                    href: () => "#/studio/sql?collection=" + (data.collection?.name || ""),
+                    className: "btn btn-sm transparent secondary studio-xlink",
+                    title: "Query this collection in the SQL editor",
+                },
+                t.i({ className: "ri-code-s-slash-line", ariaHidden: true }),
+                t.span({ className: "txt" }, "SQL"),
+            ),
+            t.a(
+                {
+                    href: () => "#/collections?collection=" + (data.collection?.name || ""),
+                    className: "btn btn-sm transparent secondary studio-xlink",
+                    title: "Open this collection's schema in the Collections dashboard",
+                },
+                t.i({ className: "ri-database-2-line", ariaHidden: true }),
+                t.span({ className: "txt" }, "Schema"),
+            ),
             t.div({ className: "flex-fill" }),
             t.button(
                 {

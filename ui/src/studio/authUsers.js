@@ -167,6 +167,15 @@ export function authUsers(route) {
                     t.option({ value: c.name, selected: () => data.collection == c.name }, c.name)
                 ),
             ),
+            t.a(
+                {
+                    href: () => "#/collections?collection=" + data.collection,
+                    className: "btn btn-sm transparent secondary studio-xlink",
+                    title: "Open this auth collection in the Collections dashboard",
+                },
+                t.i({ className: "ri-database-2-line", ariaHidden: true }),
+                t.span({ className: "txt" }, "Collection"),
+            ),
             t.div({ className: "flex-fill" }),
             t.button(
                 {

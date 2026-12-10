@@ -107,6 +107,14 @@ export function policiesEditor(route) {
                     }, RULE_LABELS[f][0]);
                 }),
                 t.div({ className: "flex-fill" }),
+                t.a(
+                    {
+                        href: "#/collections?collection=" + c.name,
+                        className: "btn btn-xs transparent secondary studio-xlink",
+                        title: "Open this collection in the Collections dashboard",
+                    },
+                    t.i({ className: "ri-database-2-line", ariaHidden: true }),
+                ),
                 t.button(
                     {
                         type: "button",
