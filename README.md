@@ -53,7 +53,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Hybrid search | Full-text (BM25) and vector rankings fused with Reciprocal Rank Fusion, weights, per-ranker rank in the response, listRule enforced | `plugins/hybrid` | `POST /api/novabase/hybrid/{collection}` |
 | MCP server | Lets AI agents use your data through the Model Context Protocol, scoped by API key | `plugins/mcp` | `novabase mcp --key KEY` (stdio) or `POST /api/novabase/mcp` |
 | AI proxy | OpenAI-compatible chat proxy with server-side provider keys, per-key rate limits, daily token budgets, streaming and usage logged to the audit log | `plugins/aiproxy` | `POST /api/novabase/ai/chat`, `_nb_ai_providers`, `_nb_ai_usage` |
-| AI guardrails | Per-provider rules checked before the call: PII detection with block or redact (emails, phones, SSNs, Luhn-checked cards, API keys), size cap, blocklist, regex tripwires (block or flag) on prompts and answers, plus a trace log that stores rule names and counts, never prompt text | `plugins/aiproxy`, `guardrails` field of `_nb_ai_providers` | `GET /api/novabase/ai/traces` |
+| AI guardrails | Per-provider rules checked before the call: PII detection with block or redact (emails, phones, SSNs, Luhn-checked cards, API keys), size cap, blocklist, regex tripwires (block or flag) on prompts and complete answers (`stream=false` when output rules are configured), plus a trace log that stores rule names and counts, never prompt text | `plugins/aiproxy`, `guardrails` field of `_nb_ai_providers` | `GET /api/novabase/ai/traces` |
 | Prompt library | Versioned prompt templates with {{variables}}, defaults, pinned versions, fetched or rendered by name | `plugins/prompts` | `POST /api/novabase/prompts/{name}`, `POST /api/novabase/prompts/{name}/render` |
 | Feed pipeline | Ranked per-user feeds: candidate sources, filters (seen, age, own, muted authors and words), scorers (recency, engagement, field), diversity cap, engagement events | `plugins/feeds` | `GET /api/novabase/feeds/{name}/items`, `POST .../events`, `/api/novabase/feed/mutes` |
 | Plugin Hub | JSON catalog of NovaFunctions with install, update, sha256 check and a superuser confirmation that echoes the hash | `plugins/hub` | `GET /api/novabase/hub/catalog`, `POST /api/novabase/hub/install` (set `NB_HUB_CATALOG`) |
@@ -168,7 +168,7 @@ flowchart LR
 
 ## Run it
 
-Needs Go 1.27+.
+Needs Go 1.27.4+.
 
 ```sh
 go build -o novabase ./examples/base

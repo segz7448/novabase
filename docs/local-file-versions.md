@@ -14,7 +14,8 @@ files already overwritten before you turned it on.
 
 Both routes require authentication and the current record view rule. Restore
 also requires the update rule and runs the record update form and hooks. There
-are no historical public file URLs. Deleting the record deletes its history.
+are no historical public file URLs. Listing and restoring share the same
+configured collection view and update budgets as ordinary record requests. Deleting the record deletes its history.
 
 History keeps up to ten older files per record field, at most 20 MiB per file,
 and 256 MiB total of referenced history. Replacing a file fails rather than

@@ -35,7 +35,7 @@ def main():
                 else:
                     raise RuntimeError('server not ready')
                 admin = api.auth('_superusers', email, pw)
-                api.request('POST', '/api/collections', {'name':'notes','type':'base','fields':[{'type':'text','name':'content'},{'type':'text','name':'notSynced'}]}, token=admin)
+                api.request('POST', '/api/collections', {'name':'notes','type':'base','viewRule':'@request.auth.id != ""','updateRule':'@request.auth.id != ""','fields':[{'type':'text','name':'content'},{'type':'text','name':'notSynced'}]}, token=admin)
                 rec = api.request('POST', '/api/collections/notes/records', {'content':'one','notSynced':'private'}, token=admin)
                 endpoint = '/api/novabase/offline-sync/' + rec['id']
                 api.request('GET',endpoint,status=401)
@@ -47,7 +47,17 @@ def main():
                 success=api.request('PATCH',endpoint,edit,token=admin)
                 expect(success['revision']!=snap['revision'] and success['values']=={'content':'two'},'mutation result invalid')
                 expect(api.request('PATCH',endpoint,edit,token=admin,status=409)==success,'conflict state invalid')
-                print('PASS offline sync wire contract: authorization, field allowlist, applied edit, fresh revision and explicit stale conflict')
+                user_email, user_pw = 'sync-policy@example.test', secrets.token_hex(20)
+                api.request('POST', '/api/collections/users/records', {'email': user_email, 'password': user_pw, 'passwordConfirm': user_pw}, token=admin)
+                user = api.auth('users', user_email, user_pw)
+                api.request('PATCH', '/api/settings', {'rateLimits': {'enabled': True, 'rules': [
+                    {'label':'notes:update','audience':'@auth','duration':60,'maxRequests':1}]}}, token=admin)
+                regular = '/api/collections/notes/records/' + rec['id']
+                current = api.request('GET', endpoint, token=user)
+                api.request('PATCH', endpoint, {'revision':current['revision'],'changes':{'content':'policy budget'}}, token=user)
+                api.request('PATCH', regular, {'content':'not applied'}, token=user, status=429)
+                expect(api.request('GET', regular, token=user)['content'] == 'policy budget', 'shared collection update limit failed')
+                print('PASS offline sync wire contract: authorization, field allowlist, applied edit, fresh revision and explicit stale conflict, shared update rate limit')
             finally:
                 if p.poll() is None:
                     p.terminate(); p.wait(timeout=10)

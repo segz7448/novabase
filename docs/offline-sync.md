@@ -4,7 +4,9 @@ Set `NOVABASE_OFFLINE_SYNC=notes:content,title` when starting the server to
 allow one base collection and an explicit set of simple, non-hidden fields.
 Choose fields that registered users can edit through your usual record rules.
 This does not grant access, sync ownership fields automatically, or bypass your
-view/update policy. File, relation, JSON and auth fields are excluded.
+view/update policy. File, relation, JSON and auth fields are excluded. The
+collection's configured view and update rate limits are shared with the
+standard record endpoints.
 
 Use ordinary list endpoints to discover records online. The sync endpoints work
 with known record IDs, not an entire offline database:

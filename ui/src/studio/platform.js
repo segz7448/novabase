@@ -21,7 +21,12 @@ function table(cols, rows, empty) {
         t.table(
             { className: "nb-table" },
             t.thead({}, t.tr({}, ...cols.map((c) => t.th({}, c.label)))),
-            t.tbody({}, ...rows.map((r) => t.tr({}, ...cols.map((c) => t.td({}, c.render ? c.render(r) : String(r[c.key] ?? "")))))),
+            t.tbody(
+                {},
+                ...rows.map((r) =>
+                    t.tr({}, ...cols.map((c) => t.td({}, c.render ? c.render(r) : String(r[c.key] ?? ""))))
+                ),
+            ),
         ),
     );
 }
@@ -43,30 +48,128 @@ async function records(collection, query = "perPage=100") {
 // status(f) -> [state, note]; state is ready | setup | idle | cli.
 function featureRows(f) {
     const c = f.config, n = f.counts;
+    const status = versioningStatus(c);
     const has = (k) => n[k] !== null && n[k] !== undefined;
     const cnt = (k) => (has(k) ? n[k] : 0);
     const rows = [
-        ["AI proxy + guardrails", "ai", has("ai_providers") ? (cnt("ai_providers") ? ["ready", `${cnt("ai_providers")} provider(s), ${cnt("ai_traces")} traced call(s)`] : ["idle", "No provider yet. Add one in the AI tab."]) : ["setup", "AI plugin not registered"]],
-        ["API keys", "access", has("api_keys") ? ["ready", `${cnt("api_keys")} key(s)`] : ["setup", "API key plugin not registered"]],
-        ["Webhooks and agent hooks", "access", has("hooks") ? ["ready", `${cnt("hooks")} hook(s), ${cnt("hook_deliveries")} delivery record(s)`] : ["setup", "Hooks plugin not registered"]],
-        ["Queues and jobs", "access", has("queues") ? ["ready", `${cnt("queues")} queue(s), ${cnt("jobs")} job(s)`] : ["setup", "Queue plugin not registered"]],
+        [
+            "AI proxy + guardrails",
+            "ai",
+            has("ai_providers")
+                ? (cnt("ai_providers")
+                    ? ["ready", `${cnt("ai_providers")} provider(s), ${cnt("ai_traces")} traced call(s)`]
+                    : ["idle", "No provider yet. Add one in the AI tab."])
+                : ["setup", "AI plugin not registered"],
+        ],
+        [
+            "API keys",
+            "access",
+            has("api_keys") ? ["ready", `${cnt("api_keys")} key(s)`] : ["setup", "API key plugin not registered"],
+        ],
+        [
+            "Webhooks and agent hooks",
+            "access",
+            has("hooks")
+                ? ["ready", `${cnt("hooks")} hook(s), ${cnt("hook_deliveries")} delivery record(s)`]
+                : ["setup", "Hooks plugin not registered"],
+        ],
+        [
+            "Queues and jobs",
+            "access",
+            has("queues")
+                ? ["ready", `${cnt("queues")} queue(s), ${cnt("jobs")} job(s)`]
+                : ["setup", "Queue plugin not registered"],
+        ],
         ["Login lockouts (auth guard)", "access", ["ready", "Per-IP throttling on login"]],
-        ["Roles and policies", "access", has("roles") ? ["ready", `${cnt("roles")} role(s), ${cnt("role_assignments")} assignment(s). Rules editor: RLS Policies.`] : ["setup", "Policies plugin not registered"]],
-        ["Approvals (agent actions)", "novabase", has("approvals") ? ["ready", `${cnt("approvals")} approval record(s). Review in the NovaBase section.`] : ["setup", "Approvals not registered"]],
-        ["Encrypted secrets", "novabase", c.secrets_key ? ["ready", `${cnt("secrets")} secret(s)`] : ["setup", "Set NB_SECRETS_KEY on the server to enable writes"]],
-        ["Audit chain", "novabase", c.audit_key ? ["ready", "Chain is keyed (tamper evident with a secret)"] : ["setup", "Chain works unkeyed. Set NB_AUDIT_KEY to key it."]],
-        ["OS sandbox", "novabase", c.sandbox_disabled ? ["setup", "Disabled by NB_SANDBOX_DISABLE"] : ["ready", "Needs bwrap and prlimit on the host"]],
-        ["Prompts registry", "data", has("prompts") ? ["ready", `${cnt("prompts")} prompt(s)`] : ["setup", "Prompts plugin not registered"]],
-        ["Feeds", "data", has("feeds") ? ["ready", `${cnt("feeds")} feed(s)`] : ["setup", "Feeds plugin not registered"]],
-        ["Vector fields and buckets", "data", has("vector_fields") ? ["ready", `${cnt("vector_fields")} vector field(s)`] : ["setup", "Vector plugin not registered"]],
-        ["Broadcast and presence", "data", has("broadcast_channels") ? ["ready", `${cnt("broadcast_channels")} channel(s), ${cnt("broadcast_routes")} database route(s), ${cnt("presence_rooms")} presence room(s)`] : ["setup", "Broadcast plugin not registered"]],
-        ["Log monitors", "observability", has("log_monitors") ? ["ready", `${cnt("log_monitors")} monitor(s)`] : ["setup", "Monitor plugin not registered"]],
-        ["Marketplace hub", "data", c.hub_catalog ? ["ready", `${cnt("hub_installed")} installed`] : ["setup", "Set NB_HUB_CATALOG to a catalog URL"]],
-        ["File history and restore", "versioning", c.file_versions ? (c.s3_storage ? ["setup", `Field ${c.file_versions} is set, but history only covers local storage and S3 is on`] : ["ready", `Tracking ${c.file_versions}`]) : ["setup", "Opt-in. Set NOVABASE_FILE_VERSION_FIELD=collection.field"]],
-        ["Offline sync", "versioning", c.offline_sync ? ["ready", `Enabled: ${c.offline_sync}`] : ["setup", "Opt-in. Set NOVABASE_OFFLINE_SYNC=collection:field1,field2"]],
-        ["OpenAPI export and drift check", "versioning", ["cli", "Command line: nbbase openapi export / check"]],
-        ["Migration rehearsal", "versioning", ["cli", "Command line: nbbase rehearse-migrations"]],
-        ["Backup verification", "versioning", ["cli", "Command line: nbbase verify-backup (backups themselves: Backups section)"]],
+        [
+            "Roles and policies",
+            "access",
+            has("roles")
+                ? [
+                    "ready",
+                    `${cnt("roles")} role(s), ${cnt("role_assignments")} assignment(s). Rules editor: RLS Policies.`,
+                ]
+                : ["setup", "Policies plugin not registered"],
+        ],
+        [
+            "Approvals (agent actions)",
+            "novabase",
+            has("approvals")
+                ? ["ready", `${cnt("approvals")} approval record(s). Review in the NovaBase section.`]
+                : ["setup", "Approvals not registered"],
+        ],
+        [
+            "Encrypted secrets",
+            "novabase",
+            c.secrets_key
+                ? ["ready", `${cnt("secrets")} secret(s)`]
+                : ["setup", "Set NB_SECRETS_KEY on the server to enable writes"],
+        ],
+        [
+            "Audit chain",
+            "novabase",
+            c.audit_key
+                ? ["ready", "Chain is keyed (tamper evident with a secret)"]
+                : ["setup", "Chain works unkeyed. Set NB_AUDIT_KEY to key it."],
+        ],
+        [
+            "OS sandbox",
+            "novabase",
+            c.sandbox_disabled
+                ? ["setup", "Disabled by NB_SANDBOX_DISABLE"]
+                : ["ready", "Needs bwrap and prlimit on the host"],
+        ],
+        [
+            "Prompts registry",
+            "data",
+            has("prompts") ? ["ready", `${cnt("prompts")} prompt(s)`] : ["setup", "Prompts plugin not registered"],
+        ],
+        [
+            "Feeds",
+            "data",
+            has("feeds") ? ["ready", `${cnt("feeds")} feed(s)`] : ["setup", "Feeds plugin not registered"],
+        ],
+        [
+            "Vector fields and buckets",
+            "data",
+            has("vector_fields")
+                ? ["ready", `${cnt("vector_fields")} vector field(s)`]
+                : ["setup", "Vector plugin not registered"],
+        ],
+        [
+            "Broadcast and presence",
+            "data",
+            has("broadcast_channels")
+                ? [
+                    "ready",
+                    `${cnt("broadcast_channels")} channel(s), ${cnt("broadcast_routes")} database route(s), ${
+                        cnt("presence_rooms")
+                    } presence room(s)`,
+                ]
+                : ["setup", "Broadcast plugin not registered"],
+        ],
+        [
+            "Log monitors",
+            "observability",
+            has("log_monitors")
+                ? ["ready", `${cnt("log_monitors")} monitor(s)`]
+                : ["setup", "Monitor plugin not registered"],
+        ],
+        [
+            "Marketplace hub",
+            "data",
+            c.hub_catalog
+                ? ["ready", `${cnt("hub_installed")} installed`]
+                : ["setup", "Set NB_HUB_CATALOG to a catalog URL"],
+        ],
+        ["File history and restore", "versioning", status.files],
+        ["Offline sync", "versioning", status.sync],
+        ["OpenAPI export and drift check", "versioning", ["cli", "Command line: novabase openapi export / check"]],
+        ["Migration rehearsal", "versioning", ["cli", "Command line: novabase rehearse-migrations"]],
+        ["Backup verification", "versioning", [
+            "cli",
+            "Command line: novabase verify-backup (backups themselves: Backups section)",
+        ]],
     ];
     return rows;
 }
@@ -79,13 +182,25 @@ async function mapTab(box, setStatus, open) {
     const f = await api("/api/novabase/features");
     const rows = featureRows(f);
     box.replaceChildren(
-        t.p({ className: "txt-hint" }, "Live status of every NovaBase feature on this server. Nothing here shows a secret value, only whether it is set."),
+        t.p(
+            { className: "txt-hint" },
+            "Live status of every NovaBase feature on this server. Nothing here shows a secret value, only whether it is set.",
+        ),
         table(
             [
                 { label: "Feature", render: (r) => r[0] },
-                { label: "Status", render: (r) => t.span({ className: "studio-monitor-state", "data-state": r[2][0] }, stateLabel[r[2][0]]) },
+                {
+                    label: "Status",
+                    render: (r) =>
+                        t.span({ className: "studio-monitor-state", "data-state": r[2][0] }, stateLabel[r[2][0]]),
+                },
                 { label: "Detail", render: (r) => r[2][1] },
-                { label: "Where", render: (r) => (TAB_FOR[r[1]] ? btn("Open", () => open(TAB_FOR[r[1]])) : t.a({ href: hashFor[r[1]] }, "Open")) },
+                {
+                    label: "Where",
+                    render: (r) => (TAB_FOR[r[1]]
+                        ? btn("Open", () => open(TAB_FOR[r[1]]))
+                        : t.a({ href: hashFor[r[1]] }, "Open")),
+                },
             ],
             rows,
             "No data",
@@ -127,10 +242,23 @@ async function aiTab(box, setStatus) {
         allow_users: t.input({ type: "checkbox" }),
         enabled: t.input({ type: "checkbox" }),
         max_chars: inp({ type: "number", min: 0, placeholder: "0 = no cap" }),
-        pii: t.select({ className: "studio-input" }, t.option({ value: "" }, "Off"), t.option({ value: "block" }, "Block"), t.option({ value: "redact" }, "Redact")),
+        pii: t.select(
+            { className: "studio-input" },
+            t.option({ value: "" }, "Off"),
+            t.option({ value: "block" }, "Block"),
+            t.option({ value: "redact" }, "Redact"),
+        ),
         blocklist: t.textarea({ className: "studio-input", rows: 3, placeholder: "One blocked phrase per line" }),
-        tripwires: t.textarea({ className: "studio-input", rows: 3, placeholder: "[{\"name\":\"jailbreak\",\"pattern\":\"(?i)ignore previous\",\"action\":\"block\"}]" }),
-        output_tripwires: t.textarea({ className: "studio-input", rows: 3, placeholder: "[{\"name\":\"leak\",\"pattern\":\"BEGIN PRIVATE KEY\",\"action\":\"block\"}]" }),
+        tripwires: t.textarea({
+            className: "studio-input",
+            rows: 3,
+            placeholder: "[{\"name\":\"jailbreak\",\"pattern\":\"(?i)ignore previous\",\"action\":\"block\"}]",
+        }),
+        output_tripwires: t.textarea({
+            className: "studio-input",
+            rows: 3,
+            placeholder: "[{\"name\":\"leak\",\"pattern\":\"BEGIN PRIVATE KEY\",\"action\":\"block\"}]",
+        }),
     };
     const title = t.h3({}, "New provider");
     const list = t.div({});
@@ -138,7 +266,17 @@ async function aiTab(box, setStatus) {
         editing = r;
         title.textContent = r ? `Edit ${r.name}` : "New provider";
         const g = (r && r.guardrails && typeof r.guardrails == "object") ? r.guardrails : {};
-        for (const k of ["name", "base_url", "key_env", "default_model", "allowed_models", "daily_token_limit", "cache_ttl"]) f[k].value = r?.[k] ?? "";
+        for (
+            const k of [
+                "name",
+                "base_url",
+                "key_env",
+                "default_model",
+                "allowed_models",
+                "daily_token_limit",
+                "cache_ttl",
+            ]
+        ) f[k].value = r?.[k] ?? "";
         f.allow_users.checked = !!r?.allow_users;
         f.enabled.checked = r ? !!r.enabled : true;
         f.max_chars.value = g.max_chars || "";
@@ -159,12 +297,10 @@ async function aiTab(box, setStatus) {
         for (const [label, arr] of [["Prompt tripwire", tw], ["Output tripwire", otw]]) {
             for (const w of arr) {
                 if (!w || typeof w.pattern != "string" || !w.pattern) throw new Error(`${label} needs a pattern.`);
-                try {
-                    new RegExp(w.pattern.replace(/^\(\?i\)/, ""));
-                } catch (e) {
-                    throw new Error(`${label} "${w.name || ""}" has an invalid pattern: ${e.message}`);
+                if (typeof w.name != "string" || !w.name.trim()) throw new Error(`${label} needs a name.`);
+                if (w.action && !["block", "flag"].includes(w.action)) {
+                    throw new Error(`${label} action must be block or flag.`);
                 }
-                if (w.action && !["block", "flag"].includes(w.action)) throw new Error(`${label} action must be block or flag.`);
             }
         }
         if (tw.length) guardrails.tripwires = tw;
@@ -186,8 +322,9 @@ async function aiTab(box, setStatus) {
         ev.preventDefault();
         try {
             const body = collect();
-            if (editing) await api(`/api/collections/_nb_ai_providers/records/${editing.id}`, { method: "PATCH", body });
-            else await api("/api/collections/_nb_ai_providers/records", { method: "POST", body });
+            if (editing) {
+                await api(`/api/collections/_nb_ai_providers/records/${editing.id}`, { method: "PATCH", body });
+            } else await api("/api/collections/_nb_ai_providers/records", { method: "POST", body });
             setStatus(`Saved provider ${body.name}.`);
             await aiTab(box, setStatus);
         } catch (e) {
@@ -231,19 +368,35 @@ async function aiTab(box, setStatus) {
     );
     const form = t.form(
         { className: "studio-monitor-form", onsubmit: save },
-        field("Name", f.name), field("Base URL", f.base_url), field("API key env variable", f.key_env),
-        field("Default model", f.default_model), field("Allowed models", f.allowed_models),
-        field("Daily token limit (0 = none)", f.daily_token_limit), field("Cache seconds (0 = off)", f.cache_ttl),
-        field("Signed-in users may call it", f.allow_users), field("Enabled", f.enabled),
+        field("Name", f.name),
+        field("Base URL", f.base_url),
+        field("API key env variable", f.key_env),
+        field("Default model", f.default_model),
+        field("Allowed models", f.allowed_models),
+        field("Daily token limit (0 = none)", f.daily_token_limit),
+        field("Cache seconds (0 = off)", f.cache_ttl),
+        field("Signed-in users may call it", f.allow_users),
+        field("Enabled", f.enabled),
         t.h3({}, "Guardrails"),
-        field("Max prompt characters", f.max_chars), field("PII handling", f.pii),
-        field("Blocklist", f.blocklist), field("Prompt tripwires (JSON array)", f.tripwires),
+        field("Max prompt characters", f.max_chars),
+        field("PII handling", f.pii),
+        field("Blocklist", f.blocklist),
+        field("Prompt tripwires (JSON array)", f.tripwires),
         field("Output tripwires (JSON array)", f.output_tripwires),
-        t.div({ className: "studio-monitor-actions" }, t.button({ type: "submit", className: "btn btn-primary" }, "Save provider"), btn("New provider", () => fill(null))),
+        t.div(
+            { className: "studio-monitor-actions" },
+            t.button({ type: "submit", className: "btn btn-primary" }, "Save provider"),
+            btn("New provider", () => fill(null)),
+        ),
     );
     box.replaceChildren(
-        t.p({ className: "txt-hint" }, "Providers sit behind POST /api/novabase/ai/chat. Guardrails run before the call and on the answer. Traces store rule names and counts, never prompt text. API keys are read from the named server env variable and are never stored here."),
-        list, title, form,
+        t.p(
+            { className: "txt-hint" },
+            "Providers sit behind POST /api/novabase/ai/chat. Guardrails run before the call and on complete answers. If output tripwires are set, callers must use stream=false. Traces store rule names and counts, never prompt text. API keys are read from the named server env variable and are never stored here.",
+        ),
+        list,
+        title,
+        form,
     );
 }
 
@@ -260,13 +413,30 @@ async function accessTab(box, setStatus) {
     ]);
     const secretBox = t.div({});
     const name = t.input({ className: "studio-input", placeholder: "Key name, e.g. mobile-app" });
-    const rate = t.input({ className: "studio-input", type: "number", min: 1, value: 600, title: "Requests per minute" });
+    const rate = t.input({
+        className: "studio-input",
+        type: "number",
+        min: 1,
+        value: 600,
+        title: "Requests per minute",
+    });
     const scopes = t.input({ className: "studio-input", placeholder: "Scopes (optional), e.g. mcp:read" });
     async function create() {
         if (!name.value.trim()) return setStatus("Give the key a name.", true);
         try {
-            const res = await api("/api/novabase/keys", { method: "POST", body: { name: name.value.trim(), rate_limit: Number(rate.value) || 600, window_seconds: 60, scopes: scopes.value } });
-            secretBox.replaceChildren(t.p({}, "Copy this key now. It is shown once."), t.code({}, res.key || res.token || ""));
+            const res = await api("/api/novabase/keys", {
+                method: "POST",
+                body: {
+                    name: name.value.trim(),
+                    rate_limit: Number(rate.value) || 600,
+                    window_seconds: 60,
+                    scopes: scopes.value,
+                },
+            });
+            secretBox.replaceChildren(
+                t.p({}, "Copy this key now. It is shown once."),
+                t.code({}, res.key || res.token || ""),
+            );
             setStatus("Key created.");
             await accessTab(box, setStatus).then(() => box.prepend(secretBox));
         } catch (e) {
@@ -298,39 +468,74 @@ async function accessTab(box, setStatus) {
         t.div({ className: "studio-monitor-form" }, name, rate, scopes, btn("Create key", create, "btn btn-primary")),
         keys === null ? t.p({ className: "txt-hint" }, "API key plugin not available.") : table(
             [
-                { label: "Name", key: "name" }, { label: "Prefix", key: "prefix" },
+                { label: "Name", key: "name" },
+                { label: "Prefix", key: "prefix" },
                 { label: "Limit / min", render: (k) => String(k.rate_limit) },
                 { label: "Scopes", render: (k) => k.scopes || "all data" },
                 { label: "Last used", render: (k) => when(k.last_used) || "never" },
                 { label: "", render: (k) => btn("Revoke", () => revoke(k)) },
             ],
-            keys, "No keys yet.",
+            keys,
+            "No keys yet.",
         ),
         t.h3({}, "Login lockouts"),
         guard === null ? t.p({ className: "txt-hint" }, "Auth guard not available.") : table(
-            [{ label: "IP", key: "ip" }, { label: "Retry in (s)", key: "retryAfter" }, { label: "Strikes", key: "strikes" }, { label: "", render: (e) => btn("Clear", () => unlock(e)) }],
-            guard.entries || [], `No lockouts. Limit: ${guard.maxFailures ?? "?"} failures per ${Math.round((guard.windowSec || 0) / 60)} min.`,
+            [{ label: "IP", key: "ip" }, { label: "Retry in (s)", key: "retryAfter" }, {
+                label: "Strikes",
+                key: "strikes",
+            }, { label: "", render: (e) => btn("Clear", () => unlock(e)) }],
+            guard.entries || [],
+            `No lockouts. Limit: ${guard.maxFailures ?? "?"} failures per ${
+                Math.round((guard.windowSec || 0) / 60)
+            } min.`,
         ),
         t.h3({}, "Queues"),
         queues === null ? t.p({ className: "txt-hint" }, "Queue plugin not available.") : table(
-            [{ label: "Queue", key: "name" }, { label: "Pending", render: (r) => String(r.pending ?? 0) }, { label: "Running", render: (r) => String(r.running ?? 0) }, { label: "Done", render: (r) => String(r.done ?? 0) }, { label: "Dead", render: (r) => String(r.dead ?? 0) }],
-            q, "No queues yet.",
+            [
+                { label: "Queue", key: "name" },
+                { label: "Pending", render: (r) => String(r.pending ?? 0) },
+                { label: "Running", render: (r) => String(r.running ?? 0) },
+                { label: "Done", render: (r) => String(r.done ?? 0) },
+                { label: "Dead", render: (r) => String(r.dead ?? 0) },
+            ],
+            q,
+            "No queues yet.",
         ),
         t.h3({}, "Webhooks and agent hooks"),
         hooks === null ? t.p({ className: "txt-hint" }, "Hooks plugin not available.") : table(
-            [{ label: "Name", key: "name" }, { label: "Kind", key: "kind" }, { label: "Collection", key: "collection" }, { label: "Events", render: (h) => [].concat(h.events || []).join(", ") }, { label: "On", render: (h) => (h.enabled ? "yes" : "no") }],
-            hooks, "No hooks. Add one in the _nb_hooks collection.",
+            [
+                { label: "Name", key: "name" },
+                { label: "Kind", key: "kind" },
+                { label: "Collection", key: "collection" },
+                { label: "Events", render: (h) => [].concat(h.events || []).join(", ") },
+                { label: "On", render: (h) => (h.enabled ? "yes" : "no") },
+            ],
+            hooks,
+            "No hooks. Add one in the _nb_hooks collection.",
         ),
         t.a({ href: "#/collections?collection=_nb_hooks", className: "btn sm secondary" }, "Edit hooks"),
         t.h4({}, "Recent deliveries"),
         deliveries === null ? "" : table(
-            [{ label: "When", render: (d) => when(d.created) }, { label: "Hook", key: "hook" }, { label: "Event", key: "event" }, { label: "Result", render: (d) => (d.success ? "ok " + (d.status || "") : "failed " + (d.status || "") + " " + (d.error || "")) }, { label: "Tries", key: "attempts" }],
-            deliveries, "No deliveries yet.",
+            [{ label: "When", render: (d) => when(d.created) }, { label: "Hook", key: "hook" }, {
+                label: "Event",
+                key: "event",
+            }, {
+                label: "Result",
+                render: (
+                    d,
+                ) => (d.success ? "ok " + (d.status || "") : "failed " + (d.status || "") + " " + (d.error || "")),
+            }, { label: "Tries", key: "attempts" }],
+            deliveries,
+            "No deliveries yet.",
         ),
         t.h3({}, "Roles"),
         roles === null ? t.p({ className: "txt-hint" }, "Roles are not available.") : table(
-            [{ label: "Role", key: "name" }, { label: "Description", key: "description" }, { label: "Assignments", render: (r) => String((assigns || []).filter((a) => a.role == r.id).length) }],
-            roles, "No roles yet. Create them in the _nb_roles collection or from a policy template.",
+            [{ label: "Role", key: "name" }, { label: "Description", key: "description" }, {
+                label: "Assignments",
+                render: (r) => String((assigns || []).filter((a) => a.role == r.id).length),
+            }],
+            roles,
+            "No roles yet. Create them in the _nb_roles collection or from a policy template.",
         ),
     );
 }
@@ -346,75 +551,236 @@ async function dataTab(box) {
     ]);
     box.replaceChildren(
         t.h3({}, "Prompts"),
-        prompts === null ? t.p({ className: "txt-hint" }, "Prompts plugin not available.") : table([{ label: "Name", key: "name" }, { label: "Version", key: "version" }, { label: "Updated", render: (p) => when(p.updated || p.created) }], prompts, "No prompts yet."),
+        prompts === null
+            ? t.p({ className: "txt-hint" }, "Prompts plugin not available.")
+            : table(
+                [{ label: "Name", key: "name" }, { label: "Version", key: "version" }, {
+                    label: "Updated",
+                    render: (p) => when(p.updated || p.created),
+                }],
+                prompts,
+                "No prompts yet.",
+            ),
         t.h3({}, "Feeds"),
-        feeds === null ? t.p({ className: "txt-hint" }, "Feeds plugin not available.") : table([{ label: "Name", key: "name" }, { label: "Created", render: (r) => when(r.created) }], feeds, "No feeds yet."),
+        feeds === null
+            ? t.p({ className: "txt-hint" }, "Feeds plugin not available.")
+            : table(
+                [{ label: "Name", key: "name" }, { label: "Created", render: (r) => when(r.created) }],
+                feeds,
+                "No feeds yet.",
+            ),
         t.h4({}, "Feed mutes"),
-        mutes === null ? "" : table([{ label: "Feed", key: "feed" }, { label: "User", key: "user" }, { label: "Muted", render: (m) => when(m.created) }], mutes, "No mutes."),
+        mutes === null
+            ? ""
+            : table(
+                [{ label: "Feed", key: "feed" }, { label: "User", key: "user" }, {
+                    label: "Muted",
+                    render: (m) => when(m.created),
+                }],
+                mutes,
+                "No mutes.",
+            ),
         t.h3({}, "Broadcast channels"),
-        channels === null ? t.p({ className: "txt-hint" }, "Broadcast plugin not available.") : table([{ label: "Channel", key: "name" }, { label: "Subscribe", render: (c) => (c.subscribe_superuser_only ? "superusers" : c.subscribe_authenticated_only ? "signed-in users" : c.subscribe_rule ? "rule" : "locked") }, { label: "Publish", render: (c) => (c.publish_superuser_only ? "superusers" : c.publish_rule ? "rule" : "locked") }], channels, "No channels yet."),
+        channels === null
+            ? t.p({ className: "txt-hint" }, "Broadcast plugin not available.")
+            : table(
+                [{ label: "Channel", key: "name" }, {
+                    label: "Subscribe",
+                    render: (c) => (c.subscribe_superuser_only
+                        ? "superusers"
+                        : c.subscribe_authenticated_only
+                        ? "signed-in users"
+                        : c.subscribe_rule
+                        ? "rule"
+                        : "locked"),
+                }, {
+                    label: "Publish",
+                    render: (c) => (c.publish_superuser_only ? "superusers" : c.publish_rule ? "rule" : "locked"),
+                }],
+                channels,
+                "No channels yet.",
+            ),
         t.h3({}, "Who is online"),
-        presence === null ? t.p({ className: "txt-hint" }, "Presence not available.") : table([{ label: "User", render: (u) => u.name || `${u.collection}:${u.id}` }, { label: "Connections", render: (u) => String(u.connections ?? 1) }, { label: "Since", render: (u) => when(u.since) }], presence.users || [], `${presence.online ?? 0} online.`),
+        presence === null
+            ? t.p({ className: "txt-hint" }, "Presence not available.")
+            : table(
+                [{ label: "User", render: (u) => u.name || `${u.collection}:${u.id}` }, {
+                    label: "Connections",
+                    render: (u) => String(u.connections ?? 1),
+                }, { label: "Since", render: (u) => when(u.since) }],
+                presence.users || [],
+                `${presence.online ?? 0} online.`,
+            ),
     );
 }
 
 // ---- versioning and sync ----------------------------------------------------------
+function versioningStatus(c) {
+    const files = !c.file_versions
+        ? ["setup", "Set NOVABASE_FILE_VERSION_FIELD=collection.field and restart."]
+        : c.s3_storage
+        ? ["setup", "File history requires local storage. S3 is enabled."]
+        : c.file_versions_ready
+        ? ["ready", `Tracking ${c.file_versions}. Keeps up to ten previous files per record.`]
+        : [
+            "setup",
+            `${c.file_versions} must point to an existing, visible, single-file field in a non-system collection.`,
+        ];
+    const sync = !c.offline_sync
+        ? ["setup", "Set NOVABASE_OFFLINE_SYNC=collection:field1,field2 and restart."]
+        : c.offline_sync_ready
+        ? [
+            "ready",
+            `Enabled for ${c.offline_sync}. Clients can pull revisions, submit offline edits and detect conflicts.`,
+        ]
+        : [
+            "setup",
+            `${c.offline_sync} must name an existing base collection and visible text, boolean, number, select or date fields.`,
+        ];
+    return { files, sync };
+}
+
 async function versioningTab(box, setStatus) {
-    const f = await api("/api/novabase/features");
-    const c = f.config;
-    const recId = t.input({ className: "studio-input", placeholder: "Record id" });
-    const out = t.div({});
-    async function history() {
-        const id = recId.value.trim();
-        if (!id) return setStatus("Enter a record id.", true);
+    const { config: c } = await api("/api/novabase/features");
+    const { files, sync } = versioningStatus(c);
+    const recordInput = (label) =>
+        t.input({ className: "studio-input", ariaLabel: label, placeholder: "Record ID", required: true });
+    const recId = recordInput("File history record ID");
+    const syncId = recordInput("Offline sync record ID");
+    const out = t.div({ ariaLive: "polite" });
+    const syncOut = t.pre({ className: "studio-nova-out", ariaLive: "polite", textContent: "No revision loaded." });
+    const historyButton = t.button({ type: "submit", className: "btn btn-primary" }, "Show history");
+    const syncButton = t.button({ type: "submit", className: "btn btn-primary" }, "Pull revision");
+    const hint = (msg) => t.p({ className: "txt-hint" }, msg);
+    let historySeq = 0, syncSeq = 0, restoring = false;
+    recId.addEventListener("input", () => {
+        historySeq++;
+        historyButton.disabled = false;
+        out.replaceChildren();
+    });
+    syncId.addEventListener("input", () => {
+        syncSeq++;
+        syncButton.disabled = false;
+        syncOut.textContent = "No revision loaded.";
+    });
+    async function history(id = recId.value.trim()) {
+        if (!id) return setStatus("Enter a file history record ID.", true);
+        const seq = ++historySeq;
+        const path = `/api/novabase/file-versions/${encodeURIComponent(id)}`;
+        historyButton.disabled = true;
+        out.replaceChildren(hint("Loading file history..."));
         try {
-            const res = await api(`/api/novabase/file-versions/${encodeURIComponent(id)}`);
-            const items = res.versions || [];
+            const { versions } = await api(path);
+            if (seq != historySeq) return;
             out.replaceChildren(table(
-                [{ label: "Version", key: "id" }, { label: "File", key: "name" }, { label: "Size", render: (v) => `${v.size} B` }, { label: "Saved", render: (v) => when(v.created) },
-                    { label: "", render: (v) => btn("Restore", async () => {
-                        if (!confirm(`Restore ${v.name}? The current file is kept in history.`)) return;
-                        try {
-                            await api(`/api/novabase/file-versions/${encodeURIComponent(id)}/${encodeURIComponent(v.id)}/restore`, { method: "POST" });
-                            setStatus("Restored.");
-                            await history();
-                        } catch (e) {
-                            setStatus(errText(e), true);
-                        }
-                    }) }],
-                items, "No earlier versions for this record.",
+                [
+                    { label: "Version", key: "id" },
+                    { label: "File", key: "name" },
+                    { label: "Size", render: (v) => `${v.size} B` },
+                    { label: "Saved", render: (v) => when(v.created) },
+                    {
+                        label: "Action",
+                        render: (v) =>
+                            btn("Restore", async (ev) => {
+                                if (
+                                    restoring || seq != historySeq
+                                    || !confirm(
+                                        `Restore ${v.name} to record ${id}? The current file will be kept in history.`,
+                                    )
+                                ) return;
+                                restoring = true;
+                                ev.currentTarget.disabled = true;
+                                historyButton.disabled = true;
+                                recId.disabled = true;
+                                try {
+                                    await api(`${path}/${encodeURIComponent(v.id)}/restore`, { method: "POST" });
+                                    setStatus(`Restored the file for record ${id}.`);
+                                    await history(id);
+                                } catch (e) {
+                                    setStatus(errText(e), true);
+                                    const current = out.querySelectorAll("button");
+                                    for (const button of current) button.disabled = false;
+                                } finally {
+                                    restoring = false;
+                                    historyButton.disabled = false;
+                                    recId.disabled = false;
+                                }
+                            }),
+                    },
+                ],
+                versions || [],
+                "No earlier versions for this record.",
             ));
         } catch (e) {
-            out.replaceChildren(t.p({ className: "txt-hint" }, errText(e)));
+            if (seq == historySeq) {
+                out.replaceChildren(hint(e.status == 404 ? "No accessible record found for that ID." : errText(e)));
+            }
+        } finally {
+            if (seq == historySeq && !restoring) historyButton.disabled = false;
         }
     }
-    const syncId = t.input({ className: "studio-input", placeholder: "Record id" });
-    const syncOut = t.pre({ className: "studio-nova-out", textContent: "..." });
     async function pull() {
         const id = syncId.value.trim();
-        if (!id) return setStatus("Enter a record id.", true);
+        if (!id) return setStatus("Enter an offline sync record ID.", true);
+        const seq = ++syncSeq;
+        syncButton.disabled = true;
+        syncOut.textContent = "Loading revision...";
         try {
-            syncOut.textContent = JSON.stringify(await api(`/api/novabase/offline-sync/${encodeURIComponent(id)}`), null, 2);
+            const res = await api(`/api/novabase/offline-sync/${encodeURIComponent(id)}`);
+            if (seq == syncSeq) syncOut.textContent = JSON.stringify(res, null, 2);
         } catch (e) {
-            syncOut.textContent = errText(e);
+            if (seq == syncSeq) {
+                syncOut.textContent = e.status == 404
+                    ? "No accessible record found for that ID."
+                    : errText(e);
+            }
+        } finally {
+            if (seq == syncSeq) syncButton.disabled = false;
         }
     }
     box.replaceChildren(
         t.h3({}, "File history and restore"),
-        c.file_versions ? t.p({ className: "txt-hint" }, `Tracking ${c.file_versions}${c.s3_storage ? ". Not active: S3 storage is on." : "."} The last ten versions are kept.`) : t.p({ className: "txt-hint" }, "Off. Set NOVABASE_FILE_VERSION_FIELD=collection.field and restart."),
-        c.file_versions ? t.div({ className: "studio-monitor-form" }, recId, btn("Show history", history, "btn btn-primary")) : "",
+        hint(files[1]),
+        files[0] == "ready"
+            ? t.form(
+                {
+                    className: "studio-monitor-form",
+                    onsubmit: (e) => {
+                        e.preventDefault();
+                        if (!restoring) history();
+                    },
+                },
+                recId,
+                historyButton,
+            )
+            : "",
         out,
         t.h3({}, "Offline sync"),
-        c.offline_sync ? t.p({ className: "txt-hint" }, `Enabled for ${c.offline_sync}. Clients pull a revision, edit offline and send it back. Stale edits return an explicit conflict.`) : t.p({ className: "txt-hint" }, "Off. Set NOVABASE_OFFLINE_SYNC=collection:field1,field2 and restart."),
-        c.offline_sync ? t.div({ className: "studio-monitor-form" }, syncId, btn("Pull revision", pull, "btn btn-primary")) : "",
-        c.offline_sync ? syncOut : "",
+        hint(sync[1]),
+        sync[0] == "ready"
+            ? t.form(
+                {
+                    className: "studio-monitor-form",
+                    onsubmit: (e) => {
+                        e.preventDefault();
+                        pull();
+                    },
+                },
+                syncId,
+                syncButton,
+            )
+            : "",
+        sync[0] == "ready" ? syncOut : "",
         t.h3({}, "Command line tools"),
-        t.pre({ className: "studio-nova-out", textContent: [
-            "nbbase openapi export --collections collections.json --version-label v1 > openapi.json",
-            "nbbase openapi check   (fails when a route is removed or changed from the baseline)",
-            "nbbase rehearse-migrations   (applies migrations to an isolated copy)",
-            "nbbase verify-backup <backup.zip>   (extracts and checks both SQLite databases)",
-        ].join("\n") }),
+        t.pre({
+            className: "studio-nova-out",
+            textContent: [
+                "novabase openapi export --collections collections.json --version-label v1 > openapi.json",
+                "novabase openapi check current.json --baseline baseline.json",
+                "novabase rehearse-migrations   (applies migrations to an isolated copy)",
+                "novabase verify-backup <backup.zip>   (extracts and checks both SQLite databases)",
+            ].join("\n"),
+        }),
     );
 }
 
@@ -426,7 +792,9 @@ const TABS = [
     { id: "versioning", label: "History and sync", run: versioningTab },
 ];
 
-TABS.forEach((x) => { TAB_FOR[x.id] = x; });
+TABS.forEach((x) => {
+    TAB_FOR[x.id] = x;
+});
 
 export function platform(route) {
     const wanted = route?.query?.tab?.[0];
@@ -443,7 +811,15 @@ export function platform(route) {
         tab = next;
         const my = ++seq;
         setStatus("");
-        nav.replaceChildren(...TABS.map((x) => t.button({ type: "button", className: "btn " + (x.id == tab.id ? "btn-primary" : "transparent"), onclick: () => open(x) }, x.label)));
+        nav.replaceChildren(
+            ...TABS.map((x) =>
+                t.button({
+                    type: "button",
+                    className: "btn " + (x.id == tab.id ? "btn-primary" : "transparent"),
+                    onclick: () => open(x),
+                }, x.label)
+            ),
+        );
         body.replaceChildren(t.p({ className: "txt-hint" }, "Loading..."));
         try {
             const box = t.div({});
@@ -453,5 +829,8 @@ export function platform(route) {
             if (my == seq) body.replaceChildren(t.p({ className: "txt-hint" }, errText(e)));
         }
     }
-    return t.div({ className: "studio-section studio-observability", onmount: () => open(tab) }, t.div({ className: "studio-obs-body" }, t.section({ className: "panel studio-obs-panel" }, nav, status, body)));
+    return t.div(
+        { className: "studio-section studio-observability", onmount: () => open(tab) },
+        t.div({ className: "studio-obs-body" }, t.section({ className: "panel studio-obs-panel" }, nav, status, body)),
+    );
 }

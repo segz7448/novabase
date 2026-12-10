@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/fileversions"
+	"github.com/segz7448/novabase/plugins/offlinesync"
 )
 
 // featureCollections are the collections whose row counts the Studio platform
@@ -37,14 +39,18 @@ func featureStatus(app core.App) map[string]any {
 		counts[key] = n
 	}
 	set := func(k string) bool { return strings.TrimSpace(os.Getenv(k)) != "" }
+	syncSelection := os.Getenv("NOVABASE_OFFLINE_SYNC")
+	versionSelection := os.Getenv("NOVABASE_FILE_VERSION_FIELD")
 	return map[string]any{
 		"config": map[string]any{
 			"secrets_key":            set("NB_SECRETS_KEY"),
 			"audit_key":              set("NB_AUDIT_KEY"),
 			"hub_catalog":            set("NB_HUB_CATALOG"),
 			"api_key_env":            set("NOVABASE_API_KEY"),
-			"offline_sync":           strings.TrimSpace(os.Getenv("NOVABASE_OFFLINE_SYNC")),
-			"file_versions":          strings.TrimSpace(os.Getenv("NOVABASE_FILE_VERSION_FIELD")),
+			"offline_sync":           syncSelection,
+			"file_versions":          versionSelection,
+			"offline_sync_ready":     offlinesync.ConfigurationReady(app, syncSelection),
+			"file_versions_ready":    fileversions.ConfigurationReady(app, versionSelection),
 			"sandbox_disabled":       set("NB_SANDBOX_DISABLE"),
 			"s3_storage":             app.Settings().S3.Enabled,
 			"response_cache_ttl_env": strings.TrimSpace(os.Getenv("NB_CACHE_TTL")),
@@ -54,5 +60,6 @@ func featureStatus(app core.App) map[string]any {
 }
 
 func handleFeatures(app core.App, e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
 	return e.JSON(http.StatusOK, featureStatus(app))
 }

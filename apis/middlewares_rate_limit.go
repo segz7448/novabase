@@ -74,18 +74,35 @@ func collectionPathRateLimit(collectionPathParam string, baseTags ...string) *ho
 	}
 }
 
+// CheckRecordActionRateLimit applies the same collection action bucket used by
+// the standard record endpoints, including for equivalent plugin routes.
+func CheckRecordActionRateLimit(e *core.RequestEvent, collection *core.Collection, action string) error {
+	if action != "view" && action != "update" {
+		return errors.New("unsupported record action for plugin rate limiting")
+	}
+	return collectionRateLimit(e, collection, "record:"+action, false, action)
+}
+
 // checkCollectionRateLimit checks whether the current request satisfy the
 // rate limit configuration for the specific collection.
 //
 // Each baseTags entry will be prefixed with the collection name and its wildcard variant.
 func checkCollectionRateLimit(e *core.RequestEvent, collection *core.Collection, baseTags ...string) error {
+	id := e.Request.Pattern
+	if len(baseTags) == 1 && (baseTags[0] == "view" || baseTags[0] == "update") {
+		id = "record:" + baseTags[0]
+	}
+	return collectionRateLimit(e, collection, id, true, baseTags...)
+}
+
+func collectionRateLimit(e *core.RequestEvent, collection *core.Collection, bucket string, includePath bool, baseTags ...string) error {
 	if skipRateLimit(e) {
 		return nil
 	}
 
 	labels := make([]string, 0, 2+len(baseTags)*2)
 
-	rtId := collection.Id + e.Request.Pattern
+	rtId := collection.Id + bucket
 
 	// add first the primary labels (aka. ["collectionName:action1", "collectionName:action2"])
 	for _, baseTag := range baseTags {
@@ -97,11 +114,13 @@ func checkCollectionRateLimit(e *core.RequestEvent, collection *core.Collection,
 	for _, baseTag := range baseTags {
 		labels = append(labels, "*:"+baseTag)
 	}
-	labels = append(labels, defaultRateLimitLabels(e)...)
+	if includePath {
+		labels = append(labels, defaultRateLimitLabels(e)...)
+	}
 
 	rule, ok := e.App.Settings().RateLimits.FindRateLimitRule(labels, defaultRateLimitAudience(e)...)
 	if ok {
-		return checkRateLimit(e, rtId+rule.Audience, rule)
+		return checkRateLimit(e, rtId+"|"+rule.Label+"|"+rule.Audience, rule)
 	}
 
 	return nil
