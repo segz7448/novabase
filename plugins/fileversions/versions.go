@@ -210,7 +210,10 @@ func (p *plugin) resolve(app core.App, e *core.RequestEvent) (*core.Record, *cor
 	if err != nil {
 		return nil, nil, err
 	}
-	if ok, _ := app.CanAccessRecord(r, info, c.ViewRule); !ok {
+	view := *info
+	view.Method = "GET"
+	view.Body = nil
+	if ok, _ := app.CanAccessRecord(r, &view, c.ViewRule); !ok {
 		return nil, nil, e.NotFoundError("", nil)
 	}
 	return r, f, nil
@@ -271,6 +274,7 @@ func (p *plugin) restore(e *core.RequestEvent) error {
 			return e.NotFoundError("", nil)
 		}
 		form := forms.NewRecordUpsert(tx, r)
+		form.SetContext(e.Request.Context())
 		if e.HasSuperuserAuth() {
 			form.GrantSuperuserAccess()
 		}
