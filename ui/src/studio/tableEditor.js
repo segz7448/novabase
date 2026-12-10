@@ -490,41 +490,17 @@ export function tableEditor(route) {
             },
         };
         if (f.type == "relation") {
-            const ids = Array.isArray(rec[f.name]) ? rec[f.name] : (rec[f.name] ? [rec[f.name]] : []);
-            const open = data.panel?.type == "relation" && data.panel.recId == rec.id && data.panel.field == f.name;
-            return t.td(
-                {
-                    className: "studio-cell editable studio-cell-rel",
-                    title: `${f.name} (relation) - click to edit`,
-                    onclick: () => !open && openRelationPanel(rec, f),
-                },
-                () =>
-                    open
-                        ? relationPanel(rec, f)
-                        : t.span(
-                            { className: "studio-cell-text " + (ids.length ? "" : "nullish") },
-                            ids.length ? ids.map((i) => relLabel(f, i)).join(", ") : "NULL",
-                        ),
-            );
+            return t.td({ className: "studio-cell" }, t.input({
+                ...common, type: "text", placeholder: f.maxSelect > 1 ? "Record IDs" : "Record ID",
+                ariaLabel: f.name, title: f.maxSelect > 1 ? "Enter comma-separated record IDs" : "Enter a record ID",
+                oninput: (e) => data.draft[f.name] = e.target.value.trim(),
+            }));
         }
-
         if (f.type == "file") {
-            const files = fileList(rec, f);
-            const open = data.panel?.type == "file" && data.panel.recId == rec.id && data.panel.field == f.name;
-            return t.td(
-                {
-                    className: "studio-cell editable studio-cell-file",
-                    title: `${f.name} (file) - click to manage`,
-                    onclick: () => !open && openFilePanel(rec, f),
-                },
-                () =>
-                    open
-                        ? filePanel(rec, f)
-                        : t.span(
-                            { className: "studio-cell-text " + (files.length ? "" : "nullish") },
-                            files.length ? `${files.length} file${files.length > 1 ? "s" : ""}` : "NULL",
-                        ),
-            );
+            return t.td({ className: "studio-cell" }, t.input({
+                ...common, type: "file", multiple: f.maxSelect > 1, ariaLabel: f.name,
+                onchange: (e) => data.draft[f.name] = Array.from(e.target.files),
+            }));
         }
 
         if (f.type == "bool") {
@@ -550,6 +526,7 @@ export function tableEditor(route) {
                 type: f.type == "number" ? "number" : "text",
                 step: f.type == "number" ? "any" : undefined,
                 placeholder: f.type,
+                ariaLabel: f.name,
                 oninput: (e) => data.draft[f.name] = e.target.value,
             }),
         );
@@ -559,7 +536,10 @@ export function tableEditor(route) {
         const payload = {};
         for (const f of fields()) {
             let v = data.draft[f.name];
-            if (v === undefined || v === "") continue;
+            if (v === undefined || v === "" || (Array.isArray(v) && !v.length)) continue;
+            if (f.type == "relation" && f.maxSelect > 1) {
+                v = v.split(",").map((id) => id.trim()).filter(Boolean);
+            }
             if (f.type == "number") {
                 v = Number(v);
                 if (Number.isNaN(v)) return app.toasts.error(`${f.name}: not a number`);

@@ -44,6 +44,7 @@ export function observability() {
     const state = { range: "24h", logs: [], stats: [], loaded: false, error: "" };
     let container = null;
     let statusEl = null;
+    let request = 0;
 
     function setStatus(msg, kind) {
         if (statusEl) {
@@ -54,19 +55,31 @@ export function observability() {
 
     async function load() {
         const r = RANGES.find((x) => x.key == state.range) || RANGES[1];
-        const since = dateStr(Date.now() - r.ms);
+        const id = ++request;
+        const now = Date.now();
+        const since = dateStr(now - r.ms);
         setStatus("Loading...");
         try {
             const [stats, list] = await Promise.all([
                 app.pb.logs.getStats({ filter: `created >= "${since}"`, requestKey: null }),
                 app.pb.logs.getList(1, 500, { filter: `created >= "${since}"`, sort: "-@rowid", requestKey: null }),
             ]);
-            state.stats = stats || [];
+            if (id !== request) return;
+            const hour = 3600000;
+            const last = Math.floor(now / hour) * hour;
+            const totals = new Map((stats || []).map(({ date, total }) => [Date.parse(String(date).replace(" ", "T")), total]));
+            state.stats = Array.from({ length: r.ms / hour + 1 }, (_, i) => {
+                const time = last - r.ms + i * hour;
+                return { date: new Date(time).toISOString(), total: totals.get(time) || 0 };
+            });
             state.logs = list.items || [];
             state.total = list.totalItems ?? state.logs.length;
             state.loaded = true;
             setStatus("");
         } catch (err) {
+            if (id !== request) return;
+            state.loaded = false;
+            state.error = "Unable to load this range.";
             setStatus("Load failed: " + (err?.response?.message || err?.message || err), "err");
         }
         render();
@@ -115,20 +128,20 @@ export function observability() {
     function render() {
         if (!container) return;
         if (!state.loaded) {
-            container.replaceChildren(t.p({ className: "txt-hint" }, "Loading..."));
+            container.replaceChildren(t.p({ className: "txt-hint" }, state.error || "Loading..."));
             return;
         }
         const m = compute();
         const errTotal = m.e4 + m.e5;
         const chart = t.div({ className: "studio-obs-chart" });
-        chart.innerHTML = state.stats.length
-            ? chartSvg(state.stats, "#3ecf8e")
+        chart.innerHTML = m.reqTotal
+            ? chartSvg(state.stats, "#67edba")
             : "<div class=\"studio-empty\">No requests in this range</div>";
         const maxReq = Math.max(0, ...state.stats.map((x) => x.total || 0));
         const fmt = (d) => String(d).replace("T", " ").replace(/\.\d+Z?$/, "").slice(5, 16);
         const st = state.stats;
-        const xl = st.length
-            ? [fmt(st[0].date), fmt(st[Math.floor((st.length - 1) / 2)].date), fmt(st[st.length - 1].date)]
+        const xl = m.reqTotal
+            ? [...new Set([fmt(st[0].date), fmt(st[Math.floor((st.length - 1) / 2)].date), fmt(st[st.length - 1].date)])]
             : [];
         const chartWrap = t.div(
             { className: "studio-obs-chart-wrap" },
@@ -173,7 +186,7 @@ export function observability() {
                 { className: "studio-settings-card studio-obs-panel" },
                 t.h3({ className: "studio-settings-title" }, "Requests over time"),
                 t.p({ className: "studio-settings-desc" }, "Hourly request counts from the logs stats endpoint."),
-                chartWrap,
+                m.reqTotal ? chartWrap : chart,
             ),
             t.div(
                 { className: "studio-settings-card studio-obs-panel" },

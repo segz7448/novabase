@@ -1,6 +1,4 @@
-// NovaBase Studio: Supabase-class database workbench.
-// Slice 1 ships the Table editor; later slices add SQL editor, Realtime,
-// Auth, Functions and Policies sections.
+// NovaBase Studio workbench shell.
 
 import { apiDocs } from "@/studio/apiDocs";
 import { authSettings } from "@/studio/authSettings";
@@ -34,14 +32,31 @@ const SECTIONS = [
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
 ];
 
+const GROUPS = [
+    { name: "Build", ids: ["table", "sql", "schema", "api"] },
+    { name: "Access", ids: ["auth", "auth-settings", "policies", "storage"] },
+    { name: "Operate", ids: ["observability", "logs", "realtime", "backups"] },
+    { name: "Extend", ids: ["functions", "novabase"] },
+];
+
 export function pageStudio(route) {
     app.store.title = "Studio";
 
     const section = SECTIONS.find((s) => s.id == route.params?.section) || SECTIONS[0];
 
-    const data = store({
-        section: section.id,
-    });
+    const group = GROUPS.find((g) => g.ids.includes(section.id));
+    let sidebar;
+    const compact = window.matchMedia("(max-width: 760px)");
+    function closeMenu() {
+        sidebar?.closest(".studio-page")?.classList.remove("studio-menu-open");
+        menu.setAttribute("aria-expanded", "false");
+    }
+    const menu = t.button({ type: "button", className: "studio-menu-toggle", ariaLabel: "Studio navigation", onclick: () => {
+        const open = sidebar.closest(".studio-page").classList.toggle("studio-menu-open");
+        menu.setAttribute("aria-expanded", String(open));
+    } }, t.i({ className: "ri-menu-line", ariaHidden: true }));
+    menu.setAttribute("aria-expanded", "false");
+    menu.setAttribute("aria-controls", "studio-sidebar");
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
@@ -74,35 +89,52 @@ export function pageStudio(route) {
         : tableEditor(route);
 
     function navLink(s) {
-        return t.a(
+        const link = t.a(
             {
                 href: `#/studio/${s.id}`,
-                className: () => `studio-nav-link ${data.section == s.id ? "active" : ""}`,
+                className: `studio-nav-link ${section.id == s.id ? "active" : ""}`,
+                onclick: () => { if (compact.matches) closeMenu(); },
                 title: s.hint,
             },
             t.i({ className: s.icon, ariaHidden: true }),
             t.span({ className: "txt" }, s.label),
         );
+        if (section.id === s.id) link.setAttribute("aria-current", "page");
+        return link;
     }
 
+    sidebar = t.aside(
+        { className: "studio-sidebar", id: "studio-sidebar" },
+        t.div({ className: "studio-brand" },
+            t.span({ className: "studio-brand-mark" }, t.i({ className: "ri-flashlight-fill", ariaHidden: true })),
+            t.div({}, t.strong({}, "NovaBase"), t.span({ className: "studio-brand-kicker" }, "STUDIO / WORKSPACE")),
+        ),
+        t.nav({ className: "studio-nav", ariaLabel: "Studio sections" }, ...GROUPS.map((g) =>
+            t.div({ className: "studio-nav-group" }, t.div({ className: "studio-nav-caption" }, g.name),
+                ...g.ids.map((id) => navLink(SECTIONS.find((s) => s.id === id))),
+            )
+        )),
+        t.div({ className: "studio-brand-footer" }, t.i({ className: "ri-cpu-line", ariaHidden: true }), "Turbo Engine X100"),
+    );
     return t.div(
         {
             className: "page-wrapper full-height studio-page",
-            onmount: () => document.body.classList.add("studio-dark"),
-            onunmount: () => document.body.classList.remove("studio-dark"),
+            onkeydown: (e) => {
+                if (e.key === "Escape" && sidebar.closest(".studio-page").classList.contains("studio-menu-open")) {
+                    closeMenu();
+                    menu.focus();
+                }
+            },
         },
-        t.aside(
-            { className: "studio-sidebar" },
-            t.div(
-                { className: "studio-brand" },
-                t.i({ className: "ri-flashlight-fill", ariaHidden: true }),
-                t.span({}, "Studio"),
+        sidebar,
+        t.div({ className: "studio-content" },
+            t.header({ className: "studio-context" },
+                menu,
+                t.div({ className: "studio-context-eyebrow" }, group.name, t.i({ className: "ri-arrow-right-s-line", ariaHidden: true }), "WORKSPACE"),
+                t.div({ className: "studio-context-icon" }, t.i({ className: section.icon, ariaHidden: true })),
+                t.div({ className: "studio-context-copy" }, t.h1({}, section.label), t.p({}, section.hint)),
             ),
-            t.nav({ className: "studio-nav" }, ...SECTIONS.map(navLink)),
-        ),
-        t.div(
-            { className: "studio-content" },
-            content,
+            t.div({ className: "studio-workbench", role: "region", ariaLabel: section.label }, content),
         ),
     );
 }
