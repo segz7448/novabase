@@ -1,0 +1,46 @@
+name: NovaBase soak test
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 'Sustained load duration (minutes)'
+        required: true
+        type: choice
+        default: '30'
+        options: ['15', '30', '60']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: novabase-soak
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    if: ${{ github.ref == 'refs/heads/novabase' && !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build NovaBase
+        run: go build -o "$RUNNER_TEMP/novabase-soak" ./examples/base
+      - name: Run isolated soak test
+        env:
+          SOAK_MINUTES: ${{ inputs.duration_minutes }}
+        run: |
+          case "$SOAK_MINUTES" in
+            15|30|60) ;;
+            *) echo 'Invalid soak test duration' >&2; exit 2 ;;
+          esac
+          python3 -u examples/local-testing/soak.py "$RUNNER_TEMP/novabase-soak" \
+            --seconds "$((SOAK_MINUTES * 60))" --summary "$GITHUB_STEP_SUMMARY"
