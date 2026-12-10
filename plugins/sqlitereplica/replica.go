@@ -41,6 +41,11 @@ func Snapshot(ctx context.Context, app core.App, path string) (string, error) {
 	if app.TxInfo() != nil {
 		return "", errors.New("SQLite snapshot must run outside a transaction")
 	}
+	return SnapshotFile(ctx, filepath.Join(app.DataDir(), "data.db"), path)
+}
+
+// SnapshotFile copies a SQLite database without starting NOVABASE.
+func SnapshotFile(ctx context.Context, source, path string) (string, error) {
 	target, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -63,7 +68,7 @@ func Snapshot(ctx context.Context, app core.App, path string) (string, error) {
 	}
 	defer os.RemoveAll(work)
 	copy := filepath.Join(work, "snapshot.sqlite")
-	db, err := openReadOnly(filepath.Join(app.DataDir(), "data.db"))
+	db, err := OpenReadOnly(source)
 	if err != nil {
 		return "", err
 	}
@@ -94,7 +99,7 @@ func Snapshot(ctx context.Context, app core.App, path string) (string, error) {
 
 // Verify opens a regular file with SQLite read-only mode and checks integrity.
 func Verify(ctx context.Context, path string) error {
-	db, err := openReadOnly(path)
+	db, err := OpenReadOnly(path)
 	if err != nil {
 		return err
 	}
@@ -121,7 +126,8 @@ func Verify(ctx context.Context, path string) error {
 	return rows.Err()
 }
 
-func openReadOnly(path string) (*sql.DB, error) {
+// OpenReadOnly opens an existing SQLite database without write access.
+func OpenReadOnly(path string) (*sql.DB, error) {
 	a, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err

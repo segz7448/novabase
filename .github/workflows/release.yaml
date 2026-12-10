@@ -50,6 +50,7 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/novabase-integration" ./examples/base
           python3 examples/local-testing/smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/recovery_smoke.py "$RUNNER_TEMP/novabase-integration"
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6

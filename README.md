@@ -35,6 +35,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Tamper-evident audit | Every audit entry carries a sequence number and a hash over its content and the previous hash (HMAC with `NB_AUDIT_KEY`), verified on demand | `plugins/audit` | `GET /api/novabase/audit/verify` |
 | Passwordless sign-in | Opt-in [email magic links and SMS login](docs/passwordless-sign-in.md), plus built-in Slack OAuth | `plugins/passwordless`, `tools/auth` | `/api/novabase/passwordless/{collection}` |
 | SQLite replica and extensions | [Read-only snapshot CLI](docs/sqlite-replica.md) and [embedded SQLite functions](docs/sqlite-extensions.md) | `plugins/sqlitereplica`, `core` | `novabase replica`, `nb_sha256`, `nb_lower` |
+| SQLite recovery checks | [Migration rehearsal and backup verification](docs/sqlite-recovery.md) | `plugins/recovery` | `novabase rehearse-migrations`, `novabase verify-backup` |
 | Vector buckets | Separate, owner-scoped [vector storage and search](docs/vector-buckets.md) | `plugins/vectorbuckets` | `/api/novabase/vector-buckets` |
 | Policy templates and roles | [Reviewable collection rules and managed role assignments](docs/policy-templates.md) | `plugins/policies` | `/api/novabase/policy-templates`, `_nb_roles` |
 | Presence | Authenticated who-is-online with [room access rules](docs/presence.md) | `plugins/presence` | `GET /api/novabase/presence/{room}`, subscribe to `novabase/presence/{room}` |
