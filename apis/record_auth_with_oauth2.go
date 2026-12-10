@@ -24,6 +24,7 @@ import (
 	"github.com/segz7448/novabase/tools/dbutils"
 	"github.com/segz7448/novabase/tools/filesystem"
 	"github.com/segz7448/novabase/tools/inflector"
+	"github.com/segz7448/novabase/tools/security"
 	"golang.org/x/oauth2"
 )
 
@@ -78,6 +79,13 @@ func recordAuthWithOAuth2(e *core.RequestEvent) error {
 
 	provider.SetContext(ctx)
 	provider.SetRedirectURL(form.RedirectURL)
+
+	if slack, ok := provider.(*auth.Slack); ok {
+		if len(form.CodeVerifier) < 43 || len(form.CodeVerifier) > 128 || !provider.PKCE() {
+			return e.BadRequestError("Slack sign-in requires the code verifier from auth-methods.", nil)
+		}
+		slack.SetNonce(security.S256Challenge(form.CodeVerifier))
+	}
 
 	var opts []oauth2.AuthCodeOption
 

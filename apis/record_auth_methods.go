@@ -155,6 +155,10 @@ func recordAuthMethods(e *core.RequestEvent) error {
 
 		if provider.PKCE() {
 			info.CodeVerifier = security.RandomString(43)
+			if config.Name == auth.NameSlack {
+				// Bind the ID token nonce to the same proof the SDK submits at exchange.
+				info.State = security.S256Challenge(info.CodeVerifier)
+			}
 			info.CodeChallenge = security.S256Challenge(info.CodeVerifier)
 			info.CodeChallengeMethod = "S256"
 			urlOpts = append(urlOpts,
