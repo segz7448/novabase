@@ -25,6 +25,7 @@ import (
 	"github.com/segz7448/novabase/plugins/hub"
 	"github.com/segz7448/novabase/plugins/hybrid"
 	"github.com/segz7448/novabase/plugins/jsvm"
+	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/presence"
@@ -169,6 +170,7 @@ func main() {
 	feeds.MustRegister(app)
 	uploads.MustRegister(app)
 	stats.MustRegister(app)
+	logmonitors.MustRegister(app)
 
 	// per-IP login throttling (no captcha)
 	authguard.MustRegister(app, authguard.Config{Late: func(c *authguard.Config) {
