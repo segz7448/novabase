@@ -2,12 +2,14 @@
 // Slice 1 ships the Table editor; later slices add SQL editor, Realtime,
 // Auth, Functions and Policies sections.
 
+import { realtimeViewer } from "@/studio/realtimeViewer";
 import { sqlEditor } from "@/studio/sqlEditor";
 import { tableEditor } from "@/studio/tableEditor";
 
 const SECTIONS = [
     { id: "table", label: "Table editor", icon: "ri-table-2", hint: "Spreadsheet-style row editing" },
     { id: "sql", label: "SQL editor", icon: "ri-code-s-slash-line", hint: "Run raw SQL against the database" },
+    { id: "realtime", label: "Realtime", icon: "ri-broadcast-line", hint: "Watch live record events" },
 ];
 
 export function pageStudio(route) {
@@ -21,7 +23,11 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "sql" ? sqlEditor(route) : tableEditor(route);
+    const content = section.id == "sql"
+        ? sqlEditor(route)
+        : section.id == "realtime"
+        ? realtimeViewer(route)
+        : tableEditor(route);
 
     function navLink(s) {
         return t.a(
