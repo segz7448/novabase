@@ -22,7 +22,8 @@ export function sqlEditor(route) {
     // gets wiped by rebuilds; the textarea keeps the truth and we read it
     // back on run
     let editorEl;
-    let draft = route.query?.q?.[0] || "SELECT * FROM " + (route.query?.collection?.[0] || "_collections") + " LIMIT 20;";
+    let draft = route.query?.q?.[0]
+        || "SELECT * FROM " + (route.query?.collection?.[0] || "_collections") + " LIMIT 20;";
 
     function currentQuery() {
         const live = editorEl?.value;
