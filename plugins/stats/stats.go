@@ -32,6 +32,7 @@ type bucket struct {
 func MustRegister(app core.App) {
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		e.Router.GET("/api/novabase/stats", func(re *core.RequestEvent) error { return handle(app, re) }).Bind(apis.RequireSuperuserAuth())
+		e.Router.GET("/api/novabase/features", func(re *core.RequestEvent) error { return handleFeatures(app, re) }).Bind(apis.RequireSuperuserAuth())
 		return e.Next()
 	})
 }

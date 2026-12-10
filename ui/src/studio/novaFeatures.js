@@ -45,8 +45,15 @@ export function novaFeatures() {
     async function turboTest() {
         show(turboOut, "Running two identical record list requests...");
         try {
+            const cols = await send("/api/collections?perPage=200&sort=name");
+            const target = (cols.items || []).find((c) => !c.system && !c.name.startsWith("_") && c.type != "view")
+                || (cols.items || []).find((c) => !c.name.startsWith("_") && c.type != "view");
+            if (!target) {
+                show(turboOut, "Create a collection first. The test needs one collection to read twice.");
+                return;
+            }
             const run = () =>
-                fetch("/api/collections/products/records?perPage=1", {
+                fetch(`/api/collections/${encodeURIComponent(target.name)}/records?perPage=1`, {
                     headers: { Authorization: app.pb.authStore.token },
                 }).then(async (r) => ({
                     cache: r.headers.get("X-NovaBase-Cache") || "(header missing)",
@@ -63,6 +70,7 @@ export function novaFeatures() {
                 stats = await send("/api/novabase/stats?hours=24");
             } catch (err) { /* stats optional */ }
             show(turboOut, {
+                collection: target.name,
                 first_request: { cache: r1.cache, ms: m1 },
                 second_request: { cache: r2.cache, ms: m2 },
                 verdict: r2.cache == "hit"

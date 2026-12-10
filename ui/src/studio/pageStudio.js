@@ -9,6 +9,7 @@ import { functionsEditor } from "@/studio/functionsEditor";
 import { logsViewer } from "@/studio/logsViewer";
 import { novaFeatures } from "@/studio/novaFeatures";
 import { observability } from "@/studio/observability";
+import { platform } from "@/studio/platform";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { schemaVisualizer } from "@/studio/schemaVisualizer";
@@ -31,6 +32,7 @@ const SECTIONS = [
     { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
     { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
     { id: "backups", label: "Backups", icon: "ri-archive-line", hint: "Create, restore and schedule backups" },
+    { id: "platform", label: "Platform", icon: "ri-apps-2-line", hint: "Every feature, its status, keys, hooks, AI guardrails" },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
 ];
 
@@ -38,7 +40,7 @@ const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "api"] },
     { name: "Access", ids: ["auth", "auth-settings", "policies", "storage"] },
     { name: "Operate", ids: ["observability", "feature-flags", "logs", "realtime", "backups"] },
-    { name: "Extend", ids: ["functions", "novabase"] },
+    { name: "Extend", ids: ["platform", "functions", "novabase"] },
 ];
 
 export function pageStudio(route) {
@@ -93,6 +95,8 @@ export function pageStudio(route) {
         ? observability(route)
         : section.id == "backups"
         ? backupsPage(route)
+        : section.id == "platform"
+        ? platform(route)
         : section.id == "functions"
         ? functionsEditor(route)
         : tableEditor(route);
