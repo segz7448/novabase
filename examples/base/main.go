@@ -30,6 +30,7 @@ import (
 	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
+	"github.com/segz7448/novabase/plugins/offlinesync"
 	"github.com/segz7448/novabase/plugins/openapispec"
 	"github.com/segz7448/novabase/plugins/passwordless"
 	"github.com/segz7448/novabase/plugins/policies"
@@ -204,6 +205,9 @@ func main() {
 	sqlitereplica.Register(app, app.RootCmd)
 	recovery.Register(app, app.RootCmd)
 	openapispec.Register(app.RootCmd)
+	if err := offlinesync.Register(app, os.Getenv("NOVABASE_OFFLINE_SYNC")); err != nil {
+		log.Fatal(err)
+	}
 	if err := fileversions.Register(app, os.Getenv("NOVABASE_FILE_VERSION_FIELD")); err != nil {
 		log.Fatal(err)
 	}
