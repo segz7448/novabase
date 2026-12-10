@@ -263,6 +263,47 @@ def verify_database_broadcast(server, admin, accounts):
     print("PASS database broadcasts: opted-in SQLite record events, restricted SSE and replay, metadata only, replay cleared before opening channel")
 
 
+def verify_policy_templates(server, admin, accounts):
+    (owner, owner_token), (peer, peer_token) = accounts
+    endpoint = "/api/novabase/policy-templates"
+    server.request("GET", endpoint, status=401)
+    server.request("GET", endpoint, token=owner_token, status=403)
+    templates = server.request("GET", endpoint, token=admin)
+    expect({t["id"] for t in templates} == {"admin-only", "authenticated-read", "public-read", "owner", "role-read"}, "policy templates incomplete")
+    users = server.request("GET", "/api/collections/users", token=admin)
+    notes = server.request("POST", "/api/collections", {"name": "managed_notes", "type": "base", "fields": [
+        {"name": "owner", "type": "relation", "maxSelect": 1, "collectionId": users["id"], "required": True},
+    ]}, token=admin)
+    record_path = "/api/collections/managed_notes/records"
+    preview = {"template": "owner", "collection": notes["id"], "ownerField": "owner"}
+    rules = server.request("POST", endpoint + "/preview", preview, token=admin)
+    server.request("POST", record_path, {"owner": owner}, token=owner_token, status=403)
+    server.request("PATCH", "/api/collections/" + notes["id"], rules, token=admin)
+    record = server.request("POST", record_path, {"owner": owner}, token=owner_token)
+    item = record_path + "/" + record["id"]
+    server.request("GET", item, token=peer_token, status=404)
+    server.request("PATCH", item, {"owner": peer}, token=owner_token, status=404)
+    roles = "/api/collections/_nb_roles/records"
+    assigns = "/api/collections/_nb_role_assignments/records"
+    role = server.request("POST", roles, {"name": "reviewer"}, token=admin)
+    other = server.request("POST", roles, {"name": "other"}, token=admin)
+    server.request("POST", assigns, {"role": role["id"], "auth_collection": users["id"], "member": peer}, token=peer_token, status=403)
+    assignment = server.request("POST", assigns, {"role": role["id"], "auth_collection": users["id"], "member": owner}, token=admin)
+    server.request("POST", assigns, {"role": other["id"], "auth_collection": users["id"], "member": peer}, token=admin)
+    rules = server.request("POST", endpoint + "/preview", {"template": "role-read", "collection": notes["id"], "roleId": role["id"]}, token=admin)
+    server.request("PATCH", "/api/collections/" + notes["id"], rules, token=admin)
+    server.request("GET", item, token=owner_token)
+    expect(server.request("GET", record_path, token=owner_token)["totalItems"] == 1, "role member cannot list records")
+    expect(server.request("GET", record_path, token=peer_token)["totalItems"] == 0, "different role got list access")
+    server.request("GET", item, token=peer_token, status=404)
+    server.request("GET", item, status=404)
+    server.request("DELETE", assigns + "/" + assignment["id"], token=admin, status=204)
+    server.request("GET", item, token=owner_token, status=404)
+    server.request("DELETE", roles + "/" + other["id"], token=admin, status=204)
+    expect(server.request("GET", assigns, token=admin)["totalItems"] == 0, "deleted role left a stale assignment")
+    print("PASS policy templates and roles: preview only, ownership protected, roles assigned by admin and revoked without re-login")
+
+
 def verify_retry_publish(server, admin):
     name = "retry_fixture"
     topic = "broadcast/" + name
@@ -426,6 +467,7 @@ def main():
                 verify_presence(server, admin, accounts)
                 verify_reconnect(server, admin)
                 verify_database_broadcast(server, admin, accounts)
+                verify_policy_templates(server, admin, accounts)
                 verify_retry_publish(server, admin)
                 verify_flags(server, admin, accounts)
                 verify_notifications(server, admin)
