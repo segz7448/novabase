@@ -144,7 +144,10 @@ func isIPInList(ipsOrSubnets []string, ip string) bool {
 
 // -------------------------------------------------------------------
 
-// @todo consider exporting as helper?
+// CheckRateLimit applies an explicit application rate limit independent of the generic settings toggle.
+func CheckRateLimit(e *core.RequestEvent, id string, rule core.RateLimitRule) error {
+	return checkRateLimit(e, id, rule)
+}
 func checkRateLimit(e *core.RequestEvent, rtId string, rule core.RateLimitRule) error {
 	switch rule.Audience {
 	case core.RateLimitRuleAudienceAll:

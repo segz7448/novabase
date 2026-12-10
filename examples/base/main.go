@@ -29,6 +29,7 @@ import (
 	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
+	"github.com/segz7448/novabase/plugins/passwordless"
 	"github.com/segz7448/novabase/plugins/policies"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/prompts"
@@ -140,6 +141,13 @@ func main() {
 	// who is online (realtime presence)
 	presence.MustRegister(app)
 	policies.MustRegister(app)
+	passwordlessConfig, err := passwordless.ConfigFromEnvironment(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := passwordless.Register(app, passwordlessConfig); err != nil {
+		log.Fatal(err)
+	}
 
 	// full-text search (SQLite FTS5)
 	fts.MustRegister(app)
