@@ -29,6 +29,7 @@ import (
 	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
+	"github.com/segz7448/novabase/plugins/openapispec"
 	"github.com/segz7448/novabase/plugins/passwordless"
 	"github.com/segz7448/novabase/plugins/policies"
 	"github.com/segz7448/novabase/plugins/presence"
@@ -201,6 +202,7 @@ func main() {
 	vectorbuckets.Register(app)
 	sqlitereplica.Register(app, app.RootCmd)
 	recovery.Register(app, app.RootCmd)
+	openapispec.Register(app.RootCmd)
 
 	// pub/sub channels with per-channel rules
 	broadcast.MustRegister(app)
