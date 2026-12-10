@@ -23,8 +23,8 @@ class NovaBase:
         self._http = httpx.Client(base_url=self.base_url, timeout=timeout)
 
     # -- plumbing
-    def _req(self, method: str, path: str, *, params: Optional[Dict[str, Any]] = None, json_body: Any = None) -> Any:
-        r = self._http.request(method, path, params=params, json=json_body, headers=build_headers(self.token, self.api_key))
+    def _req(self, method: str, path: str, *, params: Optional[Dict[str, Any]] = None, json_body: Any = None, headers: Optional[Dict[str, str]] = None) -> Any:
+        r = self._http.request(method, path, params=params, json=json_body, headers={**build_headers(self.token, self.api_key), **(headers or {})})
         return check(r)
 
     def close(self) -> None:
@@ -86,8 +86,9 @@ class NovaBase:
                 body[k] = v
         return Job(**self._req("POST", f"/api/novabase/queues/{queue}/enqueue", json_body=body))
 
-    def publish(self, channel: str, message: Any) -> Any:
-        return self._req("POST", f"/api/novabase/broadcast/{channel}", json_body=message)
+    def publish(self, channel: str, message: Any, *, idempotency_key: Optional[str] = None) -> Any:
+        return self._req("POST", f"/api/novabase/broadcast/{channel}", json_body=message,
+                         headers={"Idempotency-Key": idempotency_key} if idempotency_key is not None else None)
 
     def broadcast_history(self, channel: str, *, after: Optional[str] = None, limit: int = 50) -> BroadcastHistory:
         """Read the latest retained messages or resume after an ID. A history gap raises NovaBaseError (409)."""
@@ -149,8 +150,8 @@ class AsyncNovaBase:
         self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout)
 
     # -- plumbing
-    async def _req(self, method: str, path: str, *, params: Optional[Dict[str, Any]] = None, json_body: Any = None) -> Any:
-        r = await self._http.request(method, path, params=params, json=json_body, headers=build_headers(self.token, self.api_key))
+    async def _req(self, method: str, path: str, *, params: Optional[Dict[str, Any]] = None, json_body: Any = None, headers: Optional[Dict[str, str]] = None) -> Any:
+        r = await self._http.request(method, path, params=params, json=json_body, headers={**build_headers(self.token, self.api_key), **(headers or {})})
         return check(r)
 
     async def close(self) -> None:
@@ -212,8 +213,9 @@ class AsyncNovaBase:
                 body[k] = v
         return Job(**await self._req("POST", f"/api/novabase/queues/{queue}/enqueue", json_body=body))
 
-    async def publish(self, channel: str, message: Any) -> Any:
-        return await self._req("POST", f"/api/novabase/broadcast/{channel}", json_body=message)
+    async def publish(self, channel: str, message: Any, *, idempotency_key: Optional[str] = None) -> Any:
+        return await self._req("POST", f"/api/novabase/broadcast/{channel}", json_body=message,
+                         headers={"Idempotency-Key": idempotency_key} if idempotency_key is not None else None)
 
     async def broadcast_history(self, channel: str, *, after: Optional[str] = None, limit: int = 50) -> BroadcastHistory:
         """Read the latest retained messages or resume after an ID. A history gap raises NovaBaseError (409)."""

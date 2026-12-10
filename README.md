@@ -39,7 +39,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Function egress allowlist | `// @egress host,*.suffix` header limits which hosts a function can reach with `$http.send`; `none` blocks all | `plugins/functions` | Blocked calls fail with a clear error |
 | Encrypted secrets | AES-256-GCM secrets store, master key from `NB_SECRETS_KEY` (never in the database), names only in the API, exposed to a function only if it lists it in `// @secrets A,B` | `plugins/functions` | `PUT/GET/DELETE /api/novabase/secrets` |
 | Queues | Durable jobs with retries, backoff, dead-letter, delay, priority and dedupe | `plugins/queues` | `_nb_queues`, `_nb_jobs`, `POST /api/novabase/queues/{name}/enqueue` |
-| Broadcast | Pub/sub over SSE with per-channel rules and [cursor-based reconnect recovery](docs/broadcast-recovery.md) | `plugins/broadcast` | `_nb_channels`, subscribe to `broadcast/{channel}`, `POST /api/novabase/broadcast/{channel}` |
+| Broadcast | Pub/sub over SSE with per-channel rules, retry-safe publish, and [cursor-based reconnect recovery](docs/broadcast-recovery.md) | `plugins/broadcast` | `_nb_channels`, subscribe to `broadcast/{channel}`, `POST /api/novabase/broadcast/{channel}` |
 | Vector search | Exact cosine, dot or L2 search on a vector field, optional auto-embedding | `plugins/vector` | `_nb_vector_fields`, `POST /api/novabase/vector/{collection}/search` |
 | Hybrid search | Full-text (BM25) and vector rankings fused with Reciprocal Rank Fusion, weights, per-ranker rank in the response, listRule enforced | `plugins/hybrid` | `POST /api/novabase/hybrid/{collection}` |
 | MCP server | Lets AI agents use your data through the Model Context Protocol, scoped by API key | `plugins/mcp` | `novabase mcp --key KEY` (stdio) or `POST /api/novabase/mcp` |
@@ -53,8 +53,9 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Resumable uploads | tus 1.0.0 uploads for large files, resume after a drop, attach to a record | `plugins/uploads` | `POST /api/novabase/uploads`, `.../{id}/attach` |
 | Scheduled S3 backups | Cron backups to any S3-compatible bucket with pruning | Built in, Settings, Backups | Set cron and S3 in the admin UI |
 | Dashboard | Glass dashboard page with request, error and latency charts, row counts, database size, API keys, hooks, audit log and queues | `ui/src/novabase`, `plugins/stats` | Open `/_/#/novabase`, data from `GET /api/novabase/stats` |
-| Log monitors | Track when recorded HTTP 5xx counts or rates cross thresholds and recover | `plugins/logmonitors` | [Studio → Observability](docs/log-monitors.md) |
-| Local integration tests | Repeatable owner/peer/guest rules and SSE recovery check against an isolated test server | `examples/local-testing` | [Run the example](examples/local-testing/README.md) |
+| Log monitors | Track logged HTTP 5xx thresholds, recovery and opt-in notification delivery | `plugins/logmonitors` | [Studio → Observability](docs/log-monitors.md) |
+| Feature flags | Publish versioned Boolean flags, stable percentage rollouts and rollbacks | `plugins/featureflags` | [Studio → Feature flags](docs/feature-flags.md) |
+| Local integration tests | Repeatable auth rules, realtime, flags and monitor checks against an isolated test server | `examples/local-testing` | [Run the example](examples/local-testing/README.md) |
 | One-command deploy | Docker, Compose, Fly.io, Render, Koyeb and a VM installer | `Dockerfile`, `deploy/` | `deploy/install.sh` or `docker compose up` |
 | Glass admin UI | Frosted glass dashboard, light and dark, phone friendly | `ui/src/css/novaglass.css` | Open `/_/` |
 

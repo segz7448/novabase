@@ -78,7 +78,16 @@ func Register(app core.App) error {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return ensure(e.App)
+		if err := ensure(e.App); err != nil {
+			return err
+		}
+		return ensureRetries(e.App)
+	})
+
+	app.Cron().MustAdd("__nbBroadcastRetryCleanup__", "23 * * * *", func() {
+		if err := pruneRetries(app, time.Now()); err != nil {
+			app.Logger().Error("Clean up broadcast retry keys", "error", err.Error())
+		}
 	})
 
 	// authorize subscriptions to broadcast channels
@@ -116,7 +125,10 @@ func Register(app core.App) error {
 	})
 	app.OnRecordDelete(ChannelsCollection).BindFunc(func(e *core.RecordEvent) error {
 		return withChannelChange(e, func(tx core.App, old *core.Record) error {
-			return clearHistory(tx, old.GetString("name"), old.GetString("name"))
+			if err := clearHistory(tx, old.GetString("name"), old.GetString("name")); err != nil {
+				return err
+			}
+			return clearRetries(tx, old.Id)
 		})
 	})
 
@@ -231,11 +243,11 @@ func Publish(app core.App, name, event string, payload any, sender string) error
 	if ch == nil {
 		return errors.New("unknown channel")
 	}
-	_, err := publish(app, ch, event, payload, sender)
+	_, err := publish(app, ch, event, payload, sender, "", "")
 	return err
 }
 
-func publish(app core.App, ch *core.Record, event string, payload any, sender string) (string, error) {
+func publish(app core.App, ch *core.Record, event string, payload any, sender, scope, key string) (string, error) {
 	name := ch.GetString("name")
 	msg := Message{
 		ID:      security.RandomStringWithAlphabet(15, "abcdefghijklmnopqrstuvwxyz0123456789"),
@@ -246,6 +258,7 @@ func publish(app core.App, ch *core.Record, event string, payload any, sender st
 	if err != nil {
 		return "", err
 	}
+	duplicate := false
 	err = app.RunInTransaction(func(tx core.App) error {
 		// Recheck retention inside the transaction. An admin may have disabled
 		// replay or renamed the channel after the publish request looked it up.
@@ -255,6 +268,16 @@ func publish(app core.App, ch *core.Record, event string, payload any, sender st
 		}
 		if current.GetString("name") != name {
 			return errors.New("channel name changed during publish")
+		}
+		if key != "" {
+			id, err := registerRetry(tx, current.Id, scope, key, payloadHash(event, raw), msg.ID, time.Now())
+			if err != nil {
+				return err
+			}
+			if id != msg.ID {
+				msg.ID, duplicate = id, true
+				return nil
+			}
 		}
 		keep := current.GetInt("history")
 		if keep <= 0 {
@@ -278,6 +301,9 @@ func publish(app core.App, ch *core.Record, event string, payload any, sender st
 	})
 	if err != nil {
 		return "", err
+	}
+	if duplicate {
+		return msg.ID, nil
 	}
 	msg.Payload = json.RawMessage(raw)
 	data, err := json.Marshal(msg)
@@ -318,6 +344,17 @@ func publishHTTP(e *core.RequestEvent) error {
 	if ch == nil {
 		return e.NotFoundError("Unknown broadcast channel.", nil)
 	}
+	keys := e.Request.Header.Values("Idempotency-Key")
+	key, scope := "", ""
+	if len(keys) != 0 {
+		if len(keys) != 1 || !retryKeyRe.MatchString(keys[0]) {
+			return e.BadRequestError("Invalid Idempotency-Key.", nil)
+		}
+		if e.Auth == nil {
+			return e.UnauthorizedError("Retry-safe publishing requires an authenticated record.", nil)
+		}
+		key, scope = keys[0], e.Auth.Collection().Id+":"+e.Auth.Id
+	}
 	var in struct {
 		Event   string `json:"event"`
 		Payload any    `json:"payload"`
@@ -336,7 +373,16 @@ func publishHTTP(e *core.RequestEvent) error {
 	if e.Auth != nil {
 		sender = e.Auth.Collection().Name + ":" + e.Auth.Id
 	}
-	id, err := publish(e.App, ch, in.Event, in.Payload, sender)
+	id, err := publish(e.App, ch, in.Event, in.Payload, sender, scope, key)
+	if errors.Is(err, errRetryMismatch) {
+		return e.JSON(http.StatusConflict, map[string]any{
+			"status": http.StatusConflict, "message": "This Idempotency-Key was already used with a different message.",
+			"data": map[string]string{"code": "idempotency_conflict"},
+		})
+	}
+	if errors.Is(err, errRetryCapacity) {
+		return e.TooManyRequestsError("Retry-key storage is full. Try again once existing keys expire.", nil)
+	}
 	if err != nil {
 		return e.InternalServerError("", err)
 	}

@@ -22,7 +22,7 @@ async with AsyncNovaBase("http://127.0.0.1:8090", api_key="nbk_...") as nb:
     rec = await nb.get("posts", "RECORD_ID")
 ```
 
-Covers: auth, records (list, get, first, create, update, delete, list_all), functions, queues (enqueue), broadcast publish, vector search, AI proxy chat, prompt render, feeds (items, events, mutes), health.
+Covers: auth, records (list, get, first, create, update, delete, list_all), functions, queues (enqueue), retry-safe broadcast publish (`idempotency_key`), vector search, AI proxy chat, prompt render, feeds (items, events, mutes), health.
 
 Not covered yet: realtime subscriptions, file upload helpers, the resumable upload protocol, backups and admin settings, streaming chat. Tested by `tests/e2e_client.py` against a running binary (see the repo's proof notes).
 

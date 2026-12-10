@@ -4,10 +4,11 @@ import { apiDocs } from "@/studio/apiDocs";
 import { authSettings } from "@/studio/authSettings";
 import { authUsers } from "@/studio/authUsers";
 import { backupsPage } from "@/studio/backupsPage";
+import { featureFlags } from "@/studio/featureFlags";
 import { functionsEditor } from "@/studio/functionsEditor";
 import { logsViewer } from "@/studio/logsViewer";
-import { observability } from "@/studio/observability";
 import { novaFeatures } from "@/studio/novaFeatures";
+import { observability } from "@/studio/observability";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { schemaVisualizer } from "@/studio/schemaVisualizer";
@@ -27,6 +28,7 @@ const SECTIONS = [
     { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
     { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
     { id: "schema", label: "Schema visualizer", icon: "ri-node-tree", hint: "Collections and their relations" },
+    { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
     { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
     { id: "backups", label: "Backups", icon: "ri-archive-line", hint: "Create, restore and schedule backups" },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
@@ -35,7 +37,7 @@ const SECTIONS = [
 const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "api"] },
     { name: "Access", ids: ["auth", "auth-settings", "policies", "storage"] },
-    { name: "Operate", ids: ["observability", "logs", "realtime", "backups"] },
+    { name: "Operate", ids: ["observability", "feature-flags", "logs", "realtime", "backups"] },
     { name: "Extend", ids: ["functions", "novabase"] },
 ];
 
@@ -51,10 +53,15 @@ export function pageStudio(route) {
         sidebar?.closest(".studio-page")?.classList.remove("studio-menu-open");
         menu.setAttribute("aria-expanded", "false");
     }
-    const menu = t.button({ type: "button", className: "studio-menu-toggle", ariaLabel: "Studio navigation", onclick: () => {
-        const open = sidebar.closest(".studio-page").classList.toggle("studio-menu-open");
-        menu.setAttribute("aria-expanded", String(open));
-    } }, t.i({ className: "ri-menu-line", ariaHidden: true }));
+    const menu = t.button({
+        type: "button",
+        className: "studio-menu-toggle",
+        ariaLabel: "Studio navigation",
+        onclick: () => {
+            const open = sidebar.closest(".studio-page").classList.toggle("studio-menu-open");
+            menu.setAttribute("aria-expanded", String(open));
+        },
+    }, t.i({ className: "ri-menu-line", ariaHidden: true }));
     menu.setAttribute("aria-expanded", "false");
     menu.setAttribute("aria-controls", "studio-sidebar");
 
@@ -80,6 +87,8 @@ export function pageStudio(route) {
         ? logsViewer(route)
         : section.id == "schema"
         ? schemaVisualizer(route)
+        : section.id == "feature-flags"
+        ? featureFlags()
         : section.id == "observability"
         ? observability(route)
         : section.id == "backups"
@@ -93,7 +102,9 @@ export function pageStudio(route) {
             {
                 href: `#/studio/${s.id}`,
                 className: `studio-nav-link ${section.id == s.id ? "active" : ""}`,
-                onclick: () => { if (compact.matches) closeMenu(); },
+                onclick: () => {
+                    if (compact.matches) closeMenu();
+                },
                 title: s.hint,
             },
             t.i({ className: s.icon, ariaHidden: true }),
@@ -105,16 +116,26 @@ export function pageStudio(route) {
 
     sidebar = t.aside(
         { className: "studio-sidebar", id: "studio-sidebar" },
-        t.div({ className: "studio-brand" },
+        t.div(
+            { className: "studio-brand" },
             t.span({ className: "studio-brand-mark" }, t.i({ className: "ri-flashlight-fill", ariaHidden: true })),
             t.div({}, t.strong({}, "NovaBase"), t.span({ className: "studio-brand-kicker" }, "STUDIO / WORKSPACE")),
         ),
-        t.nav({ className: "studio-nav", ariaLabel: "Studio sections" }, ...GROUPS.map((g) =>
-            t.div({ className: "studio-nav-group" }, t.div({ className: "studio-nav-caption" }, g.name),
-                ...g.ids.map((id) => navLink(SECTIONS.find((s) => s.id === id))),
-            )
-        )),
-        t.div({ className: "studio-brand-footer" }, t.i({ className: "ri-cpu-line", ariaHidden: true }), "Turbo Engine X100"),
+        t.nav(
+            { className: "studio-nav", ariaLabel: "Studio sections" },
+            ...GROUPS.map((g) =>
+                t.div(
+                    { className: "studio-nav-group" },
+                    t.div({ className: "studio-nav-caption" }, g.name),
+                    ...g.ids.map((id) => navLink(SECTIONS.find((s) => s.id === id))),
+                )
+            ),
+        ),
+        t.div(
+            { className: "studio-brand-footer" },
+            t.i({ className: "ri-cpu-line", ariaHidden: true }),
+            "Turbo Engine X100",
+        ),
     );
     return t.div(
         {
@@ -127,10 +148,17 @@ export function pageStudio(route) {
             },
         },
         sidebar,
-        t.div({ className: "studio-content" },
-            t.header({ className: "studio-context" },
+        t.div(
+            { className: "studio-content" },
+            t.header(
+                { className: "studio-context" },
                 menu,
-                t.div({ className: "studio-context-eyebrow" }, group.name, t.i({ className: "ri-arrow-right-s-line", ariaHidden: true }), "WORKSPACE"),
+                t.div(
+                    { className: "studio-context-eyebrow" },
+                    group.name,
+                    t.i({ className: "ri-arrow-right-s-line", ariaHidden: true }),
+                    "WORKSPACE",
+                ),
                 t.div({ className: "studio-context-icon" }, t.i({ className: section.icon, ariaHidden: true })),
                 t.div({ className: "studio-context-copy" }, t.h1({}, section.label), t.p({}, section.hint)),
             ),

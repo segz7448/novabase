@@ -6,6 +6,7 @@ export function logMonitors() {
     const api = () => app.pb.collection(collection);
     let active = false, busy = false, editId = "";
     const list = t.div({ className: "studio-monitor-list" });
+    const notifications = t.div({ className: "studio-monitor-list" });
     const status = t.p({ className: "studio-settings-status", role: "status" });
     const name = t.input({ className: "studio-input", required: true, maxlength: 80, placeholder: "Checkout errors" });
     const metric = t.select(
@@ -19,6 +20,7 @@ export function logMonitors() {
     const windowInput = number(1, 60, 1, 5);
     const minRequests = number(0, 1000000, 1, 1);
     const enabled = t.input({ type: "checkbox", checked: true });
+    const queue = t.input({ className: "studio-input", maxlength: 64, placeholder: "monitor-notify.ops (optional)" });
     const heading = t.h3({}, "New monitor");
     const save = t.button({ type: "submit", className: "btn btn-primary" }, "Create monitor");
     const cancel = t.button(
@@ -57,6 +59,7 @@ export function logMonitors() {
         windowInput.value = r?.window_minutes ?? 5;
         minRequests.value = r?.min_requests ?? 1;
         enabled.checked = r?.enabled ?? true;
+        queue.value = r?.notification_queue ?? "";
         updateMetric();
         if (editId) name.focus();
     }
@@ -70,7 +73,8 @@ export function logMonitors() {
         } catch (error) {
             if (active) {
                 setStatus(
-                    error?.response?.data?.threshold?.message || error?.response?.message || error?.message
+                    error?.response?.data?.notification_queue?.message || error?.response?.data?.threshold?.message
+                        || error?.response?.message || error?.message
                         || "Action failed.",
                     true,
                 );
@@ -115,6 +119,10 @@ export function logMonitors() {
             t.p({}, `Latest: ${value}`),
             t.p(
                 {},
+                r.notification_queue ? `Notification queue: ${r.notification_queue}` : "Notifications: No destination",
+            ),
+            t.p(
+                {},
                 `Evaluated: ${displayDate(r.last_evaluated)} · Fired: ${displayDate(r.last_fired)} · Recovered: ${
                     displayDate(r.last_recovered)
                 }`,
@@ -129,10 +137,44 @@ export function logMonitors() {
         );
     }
     async function load() {
-        const rows = await api().getFullList({ sort: "+name", requestKey: null });
+        const [rows, history] = await Promise.all([
+            api().getFullList({ sort: "+name", requestKey: null }),
+            app.pb.send("/api/novabase/log-monitors/notifications", { method: "GET", requestKey: null }),
+        ]);
         if (!active) return;
         list.replaceChildren(
             ...(rows.length ? rows.map(entry) : [t.p({ className: "txt-hint" }, "No log monitors yet.")]),
+        );
+        const statuses = {
+            not_configured: "No destination",
+            queue_unavailable: "Queue unavailable",
+            pending: "Queued / retrying",
+            running: "Delivering",
+            done: "Delivered to handler",
+            dead: "Delivery failed",
+            unavailable: "Job removed",
+        };
+        notifications.replaceChildren(
+            ...(history.notifications.length
+                ? history.notifications.map((n) =>
+                    t.article(
+                        { className: "studio-obs-card studio-monitor-card" },
+                        t.div(
+                            { className: "studio-monitor-card-header" },
+                            t.strong({}, `${n.monitorName}: ${n.transition === "firing" ? "Firing" : "Recovered"}`),
+                            t.span({ className: "studio-monitor-state" }, statuses[n.status] || n.status),
+                        ),
+                        t.p(
+                            {},
+                            `${displayDate(n.created)}${
+                                n.queue
+                                    ? ` · ${n.queue} · ${n.attempts} ${n.attempts === 1 ? "attempt" : "attempts"}`
+                                    : ""
+                            }`,
+                        ),
+                    )
+                )
+                : [t.p({ className: "txt-hint" }, "No firing or recovery transitions recorded yet.")]),
         );
     }
     const form = t.form(
@@ -148,6 +190,7 @@ export function logMonitors() {
                     window_minutes: Number(windowInput.value),
                     min_requests: Number(minRequests.value),
                     enabled: enabled.checked,
+                    notification_queue: queue.value.trim(),
                 };
                 perform(async () => {
                     if (id) await api().update(id, config);
@@ -164,6 +207,7 @@ export function logMonitors() {
         t.label({}, "Window (minutes)", windowInput),
         t.label({}, "Minimum requests", minRequests),
         t.label({ className: "studio-monitor-toggle" }, enabled, " Enabled"),
+        t.label({ className: "studio-monitor-queue" }, "Notification queue (optional)", queue),
         t.div({ className: "studio-monitor-actions" }, save, cancel),
     );
     return t.section(
@@ -180,11 +224,28 @@ export function logMonitors() {
         t.div({ className: "studio-monitor-card-header" }, t.h2({}, "Log monitors"), evaluate),
         t.p(
             { className: "txt-hint" },
-            "Check logged HTTP errors every minute. This view shows firing and recovery; it does not send notifications.",
+            "Check logged HTTP errors every minute. Firing and recovery are recorded. Nothing is sent unless you select a dedicated notification queue.",
         ),
         status,
         list,
         heading,
         form,
+        t.section(
+            { className: "studio-monitor-notifications" },
+            t.div(
+                { className: "studio-monitor-card-header" },
+                t.h3({}, "Notification history"),
+                t.button({
+                    type: "button",
+                    className: "btn transparent",
+                    onclick: () => perform(load),
+                }, "Refresh history"),
+            ),
+            t.p(
+                { className: "txt-hint" },
+                "Latest 50 transitions from the past 7 days. Delivery status reflects the configured queue handler.",
+            ),
+            notifications,
+        ),
     );
 }

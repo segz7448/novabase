@@ -38,4 +38,17 @@ with NovaBase(server_url, token=user_token) as client:
         rebuild_from_authoritative_data()
 ```
 
-Recovery is bounded by the configured retention. It is not automatic replay, distributed WebSocket state sync, exactly-once delivery, or publisher deduplication. Retrying a publish can create a new message. Use a separate application idempotency key if your workflow needs retry-safe side effects.
+Recovery is bounded by the configured retention. It is not automatic replay, distributed WebSocket state sync, or exactly-once delivery.
+
+## Retry a publish without a second broadcast
+
+Send an `Idempotency-Key` header with a new random key for each logical publish. After a timeout or lost response, retry the same channel, authenticated account, key, event and payload. The server returns the original message ID and does not emit a second SSE event. Reusing a key with a changed message returns 409 with `data.code: "idempotency_conflict"`.
+
+Keys are separate by channel record and by authenticated account, and remain valid for 24 hours after the first accepted request. This works with history disabled and across restarts. It requires an authenticated record; unkeyed guest publishing still follows the channel's rules. Keys can contain 1 to 128 ASCII letters, digits, underscores, periods, colons or hyphens. Expired keys can be reused, and deleting a channel deletes its keys. If active key storage is full, new keyed publishes return 429 rather than forgetting valid keys. If the process stops between committing a message and dispatching its live event, enabled channel history remains the recovery path; retry safety is not an exactly-once delivery guarantee.
+
+```python
+from uuid import uuid4
+
+key = uuid4().hex  # Save and reuse this exact key if the call is retried.
+result = client.publish("updates", {"event": "ready", "payload": {"item": 42}}, idempotency_key=key)
+```
