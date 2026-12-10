@@ -39,6 +39,7 @@ export function tableEditor(route) {
         selected: {},
         draft: null, // {} while inserting a new row
         editing: null, // "recordId:field"
+        panel: null, // {type: "relation"|"file", recId, field, options, search}
     });
 
     function pickInitial() {
@@ -161,10 +162,302 @@ export function tableEditor(route) {
         });
     }
 
+    function foreignOf(f) {
+        return (app.store.collections || []).find((c) => c.id == f.collectionId);
+    }
+
+    function displayFieldOf(c) {
+        if (!c) return "id";
+        const pref = ["name", "title", "email", "username", "slug", "label"];
+        for (const p of pref) {
+            const fld = (c.fields || []).find((x) => x.name == p && (x.type == "text" || x.type == "email"));
+            if (fld) return p;
+        }
+        const anyText = (c.fields || []).find((x) => x.type == "text" && !x.system);
+        return anyText ? anyText.name : "id";
+    }
+
+    function relLabel(f, id) {
+        const opt = (data.panel?.options || []).find((o) => o.id == id);
+        if (opt) return opt.__label;
+        return id;
+    }
+
+    async function loadRelationOptions(rec, f, search) {
+        const fc = foreignOf(f);
+        if (!fc) return;
+        const df = displayFieldOf(fc);
+        let filter;
+        if (search && search.trim()) {
+            const q = search.trim().replace(/["\\]/g, "");
+            filter = df != "id" ? `${df} ~ "${q}" || id ~ "${q}"` : `id ~ "${q}"`;
+        }
+        try {
+            const res = await app.pb.collection(fc.name).getList(1, 12, {
+                filter,
+                sort: df != "id" ? df : "-@rowid",
+                requestKey: "studio-rel-" + f.name,
+            });
+            for (const r of res.items) r.__label = df != "id" && r[df] ? String(r[df]) + "  (" + r.id + ")" : r.id;
+            if (data.panel && data.panel.recId == rec.id && data.panel.field == f.name) {
+                data.panel = { ...data.panel, options: res.items };
+            }
+        } catch (err) {
+            if (!err.isAbort) app.checkApiError(err);
+        }
+    }
+
+    function openRelationPanel(rec, f) {
+        data.editing = null;
+        data.panel = { type: "relation", recId: rec.id, field: f.name, options: [], search: "" };
+        loadRelationOptions(rec, f, "");
+    }
+
+    async function pickRelation(rec, f, id) {
+        const multi = f.maxSelect != 1;
+        let value;
+        if (multi) {
+            const cur = Array.isArray(rec[f.name]) ? [...rec[f.name]] : (rec[f.name] ? [rec[f.name]] : []);
+            const i = cur.indexOf(id);
+            if (i >= 0) cur.splice(i, 1);
+            else cur.push(id);
+            value = cur;
+        } else {
+            value = id;
+        }
+        try {
+            const updated = await app.pb.collection(data.collection.name).update(rec.id, { [f.name]: value });
+            Object.assign(rec, updated);
+            app.toasts.success(`${f.name} saved`);
+            if (!multi) data.panel = null;
+            else loadRelationOptions(rec, f, data.panel?.search || "");
+        } catch (err) {
+            app.checkApiError(err);
+        }
+    }
+
+    function relationPanel(rec, f) {
+        const multi = f.maxSelect != 1;
+        const cur = Array.isArray(rec[f.name]) ? rec[f.name] : (rec[f.name] ? [rec[f.name]] : []);
+        return t.div(
+            { className: "studio-pop", onclick: (e) => e.stopPropagation() },
+            t.input({
+                className: "studio-cell-input studio-pop-search",
+                placeholder: "Search " + (foreignOf(f)?.name || "records") + "...",
+                oninput: (e) => {
+                    const v = (e && e.target) ? e.target.value : e;
+                    if (data.panel) data.panel = { ...data.panel, search: v };
+                    loadRelationOptions(rec, f, v);
+                },
+                onkeydown: (e) => e.key == "Escape" && (data.panel = null),
+                onmount: (el) => el.focus(),
+            }),
+            t.div(
+                { className: "studio-pop-list" },
+                () => {
+                    const opts = data.panel?.options || [];
+                    if (!opts.length) return t.div({ className: "studio-pop-empty" }, "No matches");
+                    return opts.map((o) =>
+                        t.button(
+                            {
+                                type: "button",
+                                className: "studio-pop-item" + (cur.includes(o.id) ? " selected" : ""),
+                                onclick: () => pickRelation(rec, f, o.id),
+                            },
+                            multi
+                                ? t.i({
+                                    className: cur.includes(o.id) ? "ri-checkbox-fill" : "ri-checkbox-blank-line",
+                                    ariaHidden: true,
+                                })
+                                : undefined,
+                            t.span({ className: "studio-pop-label" }, o.__label),
+                        )
+                    );
+                },
+            ),
+            t.div(
+                { className: "studio-pop-foot" },
+                multi && cur.length
+                    ? t.button({
+                        type: "button",
+                        className: "btn btn-xs transparent secondary",
+                        onclick: async () => {
+                            try {
+                                const updated = await app.pb.collection(data.collection.name).update(rec.id, {
+                                    [f.name]: [],
+                                });
+                                Object.assign(rec, updated);
+                            } catch (err) {
+                                app.checkApiError(err);
+                            }
+                        },
+                    }, "Clear all")
+                    : undefined,
+                t.button({
+                    type: "button",
+                    className: "btn btn-xs transparent secondary",
+                    onclick: () => data.panel = null,
+                }, "Done"),
+            ),
+        );
+    }
+
+    function openFilePanel(rec, f) {
+        data.editing = null;
+        data.panel = { type: "file", recId: rec.id, field: f.name };
+    }
+
+    function fileList(rec, f) {
+        const v = rec[f.name];
+        return Array.isArray(v) ? v : (v ? [v] : []);
+    }
+
+    async function uploadFiles(rec, f, files) {
+        if (!files?.length) return;
+        const fd = new FormData();
+        const single = f.maxSelect == 1;
+        for (const file of files) fd.append(single ? f.name : f.name + "+", file);
+        try {
+            const updated = await app.pb.collection(data.collection.name).update(rec.id, fd);
+            Object.assign(rec, updated);
+            if (data.panel) data.panel = { ...data.panel }; // refresh the open panel
+            app.toasts.success("Uploaded");
+        } catch (err) {
+            app.checkApiError(err);
+        }
+    }
+
+    async function removeFile(rec, f, name) {
+        try {
+            const updated = await app.pb.collection(data.collection.name).update(rec.id, { [f.name + "-"]: [name] });
+            Object.assign(rec, updated);
+            if (data.panel) data.panel = { ...data.panel }; // refresh the open panel
+        } catch (err) {
+            app.checkApiError(err);
+        }
+    }
+
+    function filePanel(rec, f) {
+        const files = fileList(rec, f);
+        return t.div(
+            { className: "studio-pop", onclick: (e) => e.stopPropagation() },
+            t.div(
+                { className: "studio-pop-list" },
+                files.length
+                    ? files.map((name) =>
+                        t.div(
+                            { className: "studio-pop-item studio-file-item" },
+                            t.a({
+                                href: app.pb.files.getURL(rec, name),
+                                target: "_blank",
+                                rel: "noopener noreferrer",
+                                className: "studio-pop-label",
+                                textContent: name,
+                            }),
+                            t.button({
+                                type: "button",
+                                className: "btn btn-xs transparent secondary",
+                                title: "Remove file",
+                                onclick: () => removeFile(rec, f, name),
+                            }, t.i({ className: "ri-delete-bin-line" })),
+                        )
+                    )
+                    : t.div({ className: "studio-pop-empty" }, "No files"),
+            ),
+            t.div(
+                { className: "studio-pop-foot" },
+                t.label(
+                    { className: "btn btn-xs outline studio-upload-btn" },
+                    t.i({ className: "ri-upload-2-line", ariaHidden: true }),
+                    t.span({}, "Upload"),
+                    t.input({
+                        type: "file",
+                        multiple: f.maxSelect != 1,
+                        style: "display:none",
+                        onchange: (e) => {
+                            uploadFiles(rec, f, Array.from(e.target.files || []));
+                            e.target.value = "";
+                        },
+                    }),
+                ),
+                t.button({
+                    type: "button",
+                    className: "btn btn-xs transparent secondary",
+                    onclick: () => data.panel = null,
+                }, "Done"),
+            ),
+        );
+    }
+
+    async function exportCSV() {
+        try {
+            const cols = ["id", ...fields().map((f) => f.name), "created", "updated"];
+            const rows = await app.pb.collection(data.collection.name).getFullList({
+                sort: data.sort,
+                filter: data.filter || undefined,
+                batch: 500,
+                requestKey: "studio-export",
+            });
+            const q = (v) => {
+                if (v === null || v === undefined) return "";
+                if (typeof v == "object") v = JSON.stringify(v);
+                v = String(v);
+                return /[",\n]/.test(v) ? "\"" + v.replace(/"/g, "\"\"") + "\"" : v;
+            };
+            const csv = [cols.join(","), ...rows.map((r) => cols.map((c) => q(r[c])).join(","))].join("\n");
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+            a.download = `${data.collection.name}-export.csv`;
+            a.click();
+            URL.revokeObjectURL(a.href);
+            app.toasts.success(`Exported ${rows.length} rows`);
+        } catch (err) {
+            if (!err.isAbort) app.checkApiError(err);
+        }
+    }
+
     function cell(rec, f) {
         const key = rec.id + ":" + f.name;
         const editable = EDITABLE.includes(f.type) && f.type != "bool";
         const disp = cellDisplay(f, rec[f.name]);
+
+        if (f.type == "relation") {
+            const ids = Array.isArray(rec[f.name]) ? rec[f.name] : (rec[f.name] ? [rec[f.name]] : []);
+            const open = data.panel?.type == "relation" && data.panel.recId == rec.id && data.panel.field == f.name;
+            return t.td(
+                {
+                    className: "studio-cell editable studio-cell-rel",
+                    title: `${f.name} (relation) - click to edit`,
+                    onclick: () => !open && openRelationPanel(rec, f),
+                },
+                () =>
+                    open
+                        ? relationPanel(rec, f)
+                        : t.span(
+                            { className: "studio-cell-text " + (ids.length ? "" : "nullish") },
+                            ids.length ? ids.map((i) => relLabel(f, i)).join(", ") : "NULL",
+                        ),
+            );
+        }
+
+        if (f.type == "file") {
+            const files = fileList(rec, f);
+            const open = data.panel?.type == "file" && data.panel.recId == rec.id && data.panel.field == f.name;
+            return t.td(
+                {
+                    className: "studio-cell editable studio-cell-file",
+                    title: `${f.name} (file) - click to manage`,
+                    onclick: () => !open && openFilePanel(rec, f),
+                },
+                () =>
+                    open
+                        ? filePanel(rec, f)
+                        : t.span(
+                            { className: "studio-cell-text " + (files.length ? "" : "nullish") },
+                            files.length ? `${files.length} file${files.length > 1 ? "s" : ""}` : "NULL",
+                        ),
+            );
+        }
 
         if (f.type == "bool") {
             return t.td(
@@ -196,6 +489,44 @@ export function tableEditor(route) {
                 if (e.key == "Escape") data.draft = null;
             },
         };
+        if (f.type == "relation") {
+            const ids = Array.isArray(rec[f.name]) ? rec[f.name] : (rec[f.name] ? [rec[f.name]] : []);
+            const open = data.panel?.type == "relation" && data.panel.recId == rec.id && data.panel.field == f.name;
+            return t.td(
+                {
+                    className: "studio-cell editable studio-cell-rel",
+                    title: `${f.name} (relation) - click to edit`,
+                    onclick: () => !open && openRelationPanel(rec, f),
+                },
+                () =>
+                    open
+                        ? relationPanel(rec, f)
+                        : t.span(
+                            { className: "studio-cell-text " + (ids.length ? "" : "nullish") },
+                            ids.length ? ids.map((i) => relLabel(f, i)).join(", ") : "NULL",
+                        ),
+            );
+        }
+
+        if (f.type == "file") {
+            const files = fileList(rec, f);
+            const open = data.panel?.type == "file" && data.panel.recId == rec.id && data.panel.field == f.name;
+            return t.td(
+                {
+                    className: "studio-cell editable studio-cell-file",
+                    title: `${f.name} (file) - click to manage`,
+                    onclick: () => !open && openFilePanel(rec, f),
+                },
+                () =>
+                    open
+                        ? filePanel(rec, f)
+                        : t.span(
+                            { className: "studio-cell-text " + (files.length ? "" : "nullish") },
+                            files.length ? `${files.length} file${files.length > 1 ? "s" : ""}` : "NULL",
+                        ),
+            );
+        }
+
         if (f.type == "bool") {
             return t.td(
                 { className: "studio-cell studio-cell-bool" },
@@ -344,6 +675,16 @@ export function tableEditor(route) {
                 t.i({ className: "ri-close-line", ariaHidden: true }),
                 t.span({ className: "txt" }, "Clear"),
             ),
+            t.button(
+                {
+                    type: "button",
+                    className: "btn btn-sm outline",
+                    title: "Export the current view (filter + sort) as CSV",
+                    onclick: exportCSV,
+                },
+                t.i({ className: "ri-download-2-line", ariaHidden: true }),
+                t.span({ className: "txt" }, "Export CSV"),
+            ),
             t.div({ className: "flex-fill" }),
             t.button(
                 {
@@ -361,7 +702,7 @@ export function tableEditor(route) {
             t.button(
                 {
                     type: "button",
-                    className: "btn btn-sm",
+                    className: "btn btn-sm studio-primary",
                     onclick: () => data.draft = {},
                     disabled: () => !!data.draft,
                 },
@@ -388,6 +729,7 @@ export function tableEditor(route) {
                         t.tr(
                             {},
                             t.th({ className: "studio-col-check" }, ""),
+                            t.th({ className: "studio-col-expand" }, ""),
                             t.th(
                                 { className: "studio-col-id" },
                                 t.span({}, "id"),
@@ -398,6 +740,7 @@ export function tableEditor(route) {
                                     { className: "studio-col-sortable", onclick: () => toggleSort(f) },
                                     t.span({}, f.name),
                                     t.span({ className: "studio-type" }, f.type),
+                                    t.i({ className: "ri-arrow-down-s-line studio-chevron", ariaHidden: true }),
                                     data.sort == "-" + f.name
                                         ? t.i({ className: "ri-arrow-down-line studio-sort" })
                                         : data.sort == "+" + f.name
@@ -421,6 +764,7 @@ export function tableEditor(route) {
                             if (data.draft) {
                                 rows.push(t.tr(
                                     { className: "studio-draft-row" },
+                                    t.td({ className: "studio-col-expand" }, ""),
                                     t.td(
                                         { className: "studio-col-check" },
                                         t.button({
@@ -448,6 +792,15 @@ export function tableEditor(route) {
                             for (const rec of data.records) {
                                 rows.push(t.tr(
                                     { className: () => data.selected[rec.id] ? "studio-row selected" : "studio-row" },
+                                    t.td(
+                                        { className: "studio-col-expand" },
+                                        t.button({
+                                            type: "button",
+                                            className: "studio-expand-btn",
+                                            title: "Expand record",
+                                            onclick: () => app.modals.openRecordPreview(rec),
+                                        }, t.i({ className: "ri-expand-diagonal-line", ariaHidden: true })),
+                                    ),
                                     t.td(
                                         { className: "studio-col-check" },
                                         t.input({
@@ -481,7 +834,7 @@ export function tableEditor(route) {
                                     t.tr(
                                         {},
                                         t.td(
-                                            { colSpan: cols.length + 4, className: "studio-empty-cell" },
+                                            { colSpan: cols.length + 5, className: "studio-empty-cell" },
                                             "No rows. Click Insert row to add one.",
                                         ),
                                     ),
@@ -497,6 +850,16 @@ export function tableEditor(route) {
         t.div(
             { className: "studio-footer" },
             t.span({ className: "txt-hint" }, () => `${data.totalItems} row${data.totalItems == 1 ? "" : "s"}`),
+            t.button(
+                {
+                    type: "button",
+                    className: "btn btn-sm outline",
+                    title: "Export the current view (filter + sort) as CSV",
+                    onclick: exportCSV,
+                },
+                t.i({ className: "ri-download-2-line", ariaHidden: true }),
+                t.span({ className: "txt" }, "Export CSV"),
+            ),
             t.div({ className: "flex-fill" }),
             t.button(
                 {

@@ -34,7 +34,11 @@ export function pageStudio(route) {
     }
 
     return t.div(
-        { className: "page-wrapper full-height studio-page" },
+        {
+            className: "page-wrapper full-height studio-page",
+            onmount: () => document.body.classList.add("studio-dark"),
+            onunmount: () => document.body.classList.remove("studio-dark"),
+        },
         t.aside(
             { className: "studio-sidebar" },
             t.div(
