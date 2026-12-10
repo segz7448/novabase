@@ -3,6 +3,7 @@
 // Auth, Functions and Policies sections.
 
 import { authUsers } from "@/studio/authUsers";
+import { functionsEditor } from "@/studio/functionsEditor";
 import { logsViewer } from "@/studio/logsViewer";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { realtimeViewer } from "@/studio/realtimeViewer";
@@ -16,6 +17,7 @@ const SECTIONS = [
     { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
     { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
     { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
+    { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
 ];
 
 export function pageStudio(route) {
@@ -39,6 +41,8 @@ export function pageStudio(route) {
         ? policiesEditor(route)
         : section.id == "logs"
         ? logsViewer(route)
+        : section.id == "functions"
+        ? functionsEditor(route)
         : tableEditor(route);
 
     function navLink(s) {

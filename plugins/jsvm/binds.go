@@ -30,6 +30,7 @@ import (
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/inflector"
 	"github.com/segz7448/novabase/tools/mailer"
+	"github.com/segz7448/novabase/tools/egress"
 	"github.com/segz7448/novabase/tools/router"
 	"github.com/segz7448/novabase/tools/security"
 	"github.com/segz7448/novabase/tools/store"
@@ -1006,11 +1007,16 @@ func BindHTTP(vm *goja.Runtime) {
 			req.Header.Set("content-type", contentType)
 		}
 
+		start := time.Now()
+
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
+			egress.Record(strings.ToUpper(config.Method), config.Url, 0, err, time.Since(start))
 			return nil, err
 		}
 		defer res.Body.Close()
+
+		egress.Record(strings.ToUpper(config.Method), config.Url, res.StatusCode, nil, time.Since(start))
 
 		bodyRaw, _ := io.ReadAll(res.Body)
 
