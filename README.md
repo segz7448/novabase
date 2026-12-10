@@ -38,6 +38,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | SQLite recovery checks | [Migration rehearsal and backup verification](docs/sqlite-recovery.md) | `plugins/recovery` | `novabase rehearse-migrations`, `novabase verify-backup` |
 | Durable record webhooks | [SQLite transactional deliveries](docs/sqlite-record-webhooks.md) | `plugins/agenthooks`, `plugins/queues` | Stable signed delivery IDs |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |
+| File version history | [Local single-file history and restore](docs/local-file-versions.md) | `plugins/fileversions` | Opt-in and retains up to ten previous versions |
 | Vector buckets | Separate, owner-scoped [vector storage and search](docs/vector-buckets.md) | `plugins/vectorbuckets` | `/api/novabase/vector-buckets` |
 | Policy templates and roles | [Reviewable collection rules and managed role assignments](docs/policy-templates.md) | `plugins/policies` | `/api/novabase/policy-templates`, `_nb_roles` |
 | Presence | Authenticated who-is-online with [room access rules](docs/presence.md) | `plugins/presence` | `GET /api/novabase/presence/{room}`, subscribe to `novabase/presence/{room}` |
