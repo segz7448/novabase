@@ -1439,3 +1439,23 @@ select.studio-input { width: auto; }
 .studio-apidocs-content a {
     color: var(--studioAccent);
 }
+
+/* NovaBase features slice */
+.studio-section.studio-nova {
+    overflow-y: auto;
+    height: 100%;
+}
+.studio-nova-out {
+    margin-top: 10px;
+    max-height: 220px;
+    overflow: auto;
+    background: var(--studioBgAlt) !important;
+    border: 1px solid var(--studioBorder) !important;
+    border-radius: 6px;
+    padding: 10px;
+    font-family: var(--studioMono, monospace);
+    font-size: 11.5px;
+    color: var(--studioText) !important;
+    white-space: pre-wrap;
+    word-break: break-all;
+}

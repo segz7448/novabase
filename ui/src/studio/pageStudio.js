@@ -7,6 +7,7 @@ import { authSettings } from "@/studio/authSettings";
 import { authUsers } from "@/studio/authUsers";
 import { functionsEditor } from "@/studio/functionsEditor";
 import { logsViewer } from "@/studio/logsViewer";
+import { novaFeatures } from "@/studio/novaFeatures";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { sqlEditor } from "@/studio/sqlEditor";
@@ -21,6 +22,7 @@ const SECTIONS = [
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
     { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
+    { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
     { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
     { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
@@ -49,6 +51,8 @@ export function pageStudio(route) {
         ? storageSettings(route)
         : section.id == "api"
         ? apiDocs(route)
+        : section.id == "novabase"
+        ? novaFeatures(route)
         : section.id == "policies"
         ? policiesEditor(route)
         : section.id == "logs"
