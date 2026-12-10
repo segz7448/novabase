@@ -22,6 +22,21 @@ class Record(BaseModel):
         return getattr(self, key, default)
 
 
+class BroadcastMessage(BaseModel):
+    id: str
+    channel: str
+    event: str
+    payload: Any
+    sender: str = ""
+    time: str
+
+
+class BroadcastHistory(BaseModel):
+    messages: List[BroadcastMessage]
+    nextCursor: str
+    hasMore: bool
+
+
 class ListResult(BaseModel):
     page: int
     perPage: int

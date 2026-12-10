@@ -21,10 +21,12 @@
 //	POST /api/novabase/broadcast/{channel}   {"event": "...", "payload": {...}}
 //
 // and replayed with GET /api/novabase/broadcast/{channel}/history?limit=50.
+// See docs/broadcast-recovery.md for cursor-based reconnect recovery.
 // Go code can call Publish directly.
 package broadcast
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -36,7 +38,9 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/security"
 	"github.com/segz7448/novabase/tools/subscriptions"
+	"github.com/segz7448/novabase/tools/types"
 )
 
 const (
@@ -45,10 +49,15 @@ const (
 	TopicPrefix        = "broadcast/"
 )
 
-var nameRe = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,64}$`)
+var (
+	nameRe        = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,64}$`)
+	cursorRe      = regexp.MustCompile(`^[a-z0-9]{15}$`)
+	errHistoryGap = errors.New("broadcast history cursor is unavailable")
+)
 
 // Message is the realtime message body.
 type Message struct {
+	ID      string `json:"id"`
 	Channel string `json:"channel"`
 	Event   string `json:"event"`
 	Payload any    `json:"payload"`
@@ -94,6 +103,23 @@ func Register(app core.App) error {
 		},
 	})
 
+	// A channel name is part of the routing address. Invalidate stale history
+	// when its name changes, it is deleted, or replay is turned off.
+	app.OnRecordUpdate(ChannelsCollection).BindFunc(func(e *core.RecordEvent) error {
+		return withChannelChange(e, func(tx core.App, old *core.Record) error {
+			oldName, newName := old.GetString("name"), e.Record.GetString("name")
+			if oldName != newName {
+				return clearHistory(tx, oldName, newName)
+			}
+			return trimHistory(tx, newName, e.Record.GetInt("history"))
+		})
+	})
+	app.OnRecordDelete(ChannelsCollection).BindFunc(func(e *core.RecordEvent) error {
+		return withChannelChange(e, func(tx core.App, old *core.Record) error {
+			return clearHistory(tx, old.GetString("name"), old.GetString("name"))
+		})
+	})
+
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		e.Router.POST("/api/novabase/broadcast/{channel}", publishHTTP)
 		e.Router.GET("/api/novabase/broadcast/{channel}/history", historyHTTP)
@@ -136,6 +162,36 @@ func ensure(app core.App) error {
 	return nil
 }
 
+func withChannelChange(e *core.RecordEvent, update func(core.App, *core.Record) error) error {
+	app := e.App
+	return app.RunInTransaction(func(tx core.App) error {
+		old, err := tx.FindRecordById(ChannelsCollection, e.Record.Id)
+		if err != nil {
+			return err
+		}
+		e.App = tx
+		defer func() { e.App = app }()
+		if err := e.Next(); err != nil {
+			return err
+		}
+		return update(tx, old)
+	})
+}
+
+func clearHistory(app core.App, oldName string, newName string) error {
+	_, err := app.DB().Delete(LogCollection, dbx.NewExp("channel IN ({:old}, {:new})", dbx.Params{"old": oldName, "new": newName})).Execute()
+	return err
+}
+
+func trimHistory(app core.App, name string, keep int) error {
+	if keep <= 0 {
+		return clearHistory(app, name, name)
+	}
+	_, err := app.DB().NewQuery("DELETE FROM " + LogCollection + " WHERE channel={:c} AND rowid < (SELECT rowid FROM " + LogCollection + " WHERE channel={:c} ORDER BY rowid DESC LIMIT 1 OFFSET {:offset})").
+		Bind(dbx.Params{"c": name, "offset": keep - 1}).Execute()
+	return err
+}
+
 func channel(app core.App, name string) *core.Record {
 	if !nameRe.MatchString(name) {
 		return nil
@@ -175,29 +231,73 @@ func Publish(app core.App, name, event string, payload any, sender string) error
 	if ch == nil {
 		return errors.New("unknown channel")
 	}
-	return publish(app, ch, event, payload, sender)
+	_, err := publish(app, ch, event, payload, sender)
+	return err
 }
 
-func publish(app core.App, ch *core.Record, event string, payload any, sender string) error {
+func publish(app core.App, ch *core.Record, event string, payload any, sender string) (string, error) {
 	name := ch.GetString("name")
-	msg := Message{Channel: name, Event: event, Payload: payload, Sender: sender, Time: time.Now().UTC().Format(time.RFC3339Nano)}
+	msg := Message{
+		ID:      security.RandomStringWithAlphabet(15, "abcdefghijklmnopqrstuvwxyz0123456789"),
+		Channel: name, Event: event, Payload: payload, Sender: sender,
+		Time: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	err = app.RunInTransaction(func(tx core.App) error {
+		// Recheck retention inside the transaction. An admin may have disabled
+		// replay or renamed the channel after the publish request looked it up.
+		current, err := tx.FindRecordById(ChannelsCollection, ch.Id)
+		if err != nil {
+			return err
+		}
+		if current.GetString("name") != name {
+			return errors.New("channel name changed during publish")
+		}
+		keep := current.GetInt("history")
+		if keep <= 0 {
+			return nil
+		}
+		col, err := tx.FindCollectionByNameOrId(LogCollection)
+		if err != nil {
+			return err
+		}
+		r := core.NewRecord(col)
+		r.Id = msg.ID
+		r.Set("channel", name)
+		r.Set("event", event)
+		r.Set("payload", types.JSONRaw(raw))
+		r.Set("sender", sender)
+		if err := tx.Save(r); err != nil {
+			return err
+		}
+		msg.Time = r.GetDateTime("created").Time().UTC().Format(time.RFC3339Nano)
+		return trimHistory(tx, name, keep)
+	})
+	if err != nil {
+		return "", err
+	}
+	msg.Payload = json.RawMessage(raw)
 	data, err := json.Marshal(msg)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if keep := ch.GetInt("history"); keep > 0 {
-		if col, err := app.FindCollectionByNameOrId(LogCollection); err == nil {
-			r := core.NewRecord(col)
-			r.Set("channel", name)
-			r.Set("event", event)
-			r.Set("payload", payload)
-			r.Set("sender", sender)
-			if app.Save(r) == nil {
-				app.DB().NewQuery("DELETE FROM " + LogCollection + " WHERE channel={:c} AND id NOT IN (SELECT id FROM " + LogCollection + " WHERE channel={:c} ORDER BY created DESC, rowid DESC LIMIT {:n})").
-					Bind(dbx.Params{"c": name, "n": keep}).Execute()
+	if tx := app.TxInfo(); tx != nil {
+		tx.OnComplete(func(err error) error {
+			if err == nil {
+				dispatch(app, name, data)
 			}
-		}
+			return nil
+		})
+	} else {
+		dispatch(app, name, data)
 	}
+	return msg.ID, nil
+}
+
+func dispatch(app core.App, name string, data []byte) {
 	topic := TopicPrefix + name
 	sm := subscriptions.Message{Name: topic, Data: data}
 	for _, c := range app.SubscriptionsBroker().Clients() {
@@ -211,7 +311,6 @@ func publish(app core.App, ch *core.Record, event string, payload any, sender st
 			}
 		}
 	}
-	return nil
 }
 
 func publishHTTP(e *core.RequestEvent) error {
@@ -237,10 +336,11 @@ func publishHTTP(e *core.RequestEvent) error {
 	if e.Auth != nil {
 		sender = e.Auth.Collection().Name + ":" + e.Auth.Id
 	}
-	if err := publish(e.App, ch, in.Event, in.Payload, sender); err != nil {
+	id, err := publish(e.App, ch, in.Event, in.Payload, sender)
+	if err != nil {
 		return e.InternalServerError("", err)
 	}
-	return e.JSON(http.StatusOK, map[string]any{"ok": true})
+	return e.JSON(http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 
 func historyHTTP(e *core.RequestEvent) error {
@@ -256,16 +356,81 @@ func historyHTTP(e *core.RequestEvent) error {
 	if n, err := strconv.Atoi(e.Request.URL.Query().Get("limit")); err == nil && n > 0 && n <= 500 {
 		limit = n
 	}
-	recs, err := e.App.FindRecordsByFilter(LogCollection, "channel = {:c}", "-created", limit, 0, dbx.Params{"c": ch.GetString("name")})
+	after := e.Request.URL.Query().Get("after")
+	if after != "" && !cursorRe.MatchString(after) {
+		return e.BadRequestError("Invalid broadcast history cursor.", nil)
+	}
+	page := historyPage{Messages: []Message{}}
+	if ch.GetInt("history") > 0 {
+		page, err = readHistory(e.App, ch.GetString("name"), after, limit)
+	} else if after != "" {
+		err = errHistoryGap
+	}
+	if errors.Is(err, errHistoryGap) {
+		return e.JSON(http.StatusConflict, map[string]any{
+			"status": http.StatusConflict, "message": "The broadcast history cursor is no longer available.",
+			"data": map[string]string{"code": "history_gap"},
+		})
+	}
 	if err != nil {
 		return e.InternalServerError("", err)
 	}
-	out := make([]Message, 0, len(recs))
-	for i := len(recs) - 1; i >= 0; i-- {
-		r := recs[i]
-		var payload any
-		_ = json.Unmarshal([]byte(r.GetString("payload")), &payload)
-		out = append(out, Message{Channel: ch.GetString("name"), Event: r.GetString("event"), Payload: payload, Sender: r.GetString("sender"), Time: r.GetString("created")})
+	return e.JSON(http.StatusOK, page)
+}
+
+type historyPage struct {
+	Messages   []Message `json:"messages"`
+	NextCursor string    `json:"nextCursor"`
+	HasMore    bool      `json:"hasMore"`
+}
+
+// Use rowid for insertion order, not a millisecond timestamp, which can tie.
+// Only record IDs leave the server. Checking the anchor and reading the page
+// in one transaction gives a consistent view even when a publish trims history.
+func readHistory(app core.App, name, after string, limit int) (historyPage, error) {
+	page := historyPage{Messages: []Message{}, NextCursor: after}
+	var recs []*core.Record
+	query := func(db core.App) error {
+		q := db.RecordQuery(LogCollection).Where(dbx.HashExp{"channel": name})
+		if after == "" {
+			return q.OrderBy("rowid DESC").Limit(int64(limit)).All(&recs)
+		}
+		var anchor struct{ Rowid int64 }
+		err := db.DB().Select("rowid").From(LogCollection).Where(dbx.HashExp{"channel": name, "id": after}).One(&anchor)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errHistoryGap
+		}
+		if err != nil {
+			return err
+		}
+		return q.AndWhere(dbx.NewExp("rowid > {:anchor}", dbx.Params{"anchor": anchor.Rowid})).
+			OrderBy("rowid ASC").Limit(int64(limit + 1)).All(&recs)
 	}
-	return e.JSON(http.StatusOK, map[string]any{"messages": out})
+	var err error
+	if after == "" {
+		err = query(app)
+	} else {
+		err = app.RunInTransaction(query)
+	}
+	if err != nil {
+		return page, err
+	}
+	if after == "" {
+		// The initial window is the newest N, returned oldest first.
+		for i, j := 0, len(recs)-1; i < j; i, j = i+1, j-1 {
+			recs[i], recs[j] = recs[j], recs[i]
+		}
+	} else if len(recs) > limit {
+		page.HasMore = true
+		recs = recs[:limit]
+	}
+	for _, r := range recs {
+		payload := json.RawMessage(r.GetString("payload"))
+		page.Messages = append(page.Messages, Message{
+			ID: r.Id, Channel: name, Event: r.GetString("event"), Payload: payload,
+			Sender: r.GetString("sender"), Time: r.GetString("created"),
+		})
+		page.NextCursor = r.Id
+	}
+	return page, nil
 }

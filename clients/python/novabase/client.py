@@ -7,7 +7,7 @@ import httpx
 
 from ._core import build_headers, check, list_params
 from .errors import NovaBaseError
-from .models import AuthResult, ChatResult, FeedResult, Job, ListResult, Record, RenderedPrompt
+from .models import AuthResult, BroadcastHistory, ChatResult, FeedResult, Job, ListResult, Record, RenderedPrompt
 
 class NovaBase:
     """Synchronous NovaBase client.
@@ -88,6 +88,13 @@ class NovaBase:
 
     def publish(self, channel: str, message: Any) -> Any:
         return self._req("POST", f"/api/novabase/broadcast/{channel}", json_body=message)
+
+    def broadcast_history(self, channel: str, *, after: Optional[str] = None, limit: int = 50) -> BroadcastHistory:
+        """Read the latest retained messages or resume after an ID. A history gap raises NovaBaseError (409)."""
+        params: Dict[str, Any] = {"limit": limit}
+        if after is not None:
+            params["after"] = after
+        return BroadcastHistory(**self._req("GET", f"/api/novabase/broadcast/{channel}/history", params=params))
 
     def vector_search(self, collection: str, *, field: str, text: Optional[str] = None, vector: Optional[List[float]] = None, limit: int = 10) -> Any:
         body: Dict[str, Any] = {"field": field, "limit": limit}
@@ -207,6 +214,13 @@ class AsyncNovaBase:
 
     async def publish(self, channel: str, message: Any) -> Any:
         return await self._req("POST", f"/api/novabase/broadcast/{channel}", json_body=message)
+
+    async def broadcast_history(self, channel: str, *, after: Optional[str] = None, limit: int = 50) -> BroadcastHistory:
+        """Read the latest retained messages or resume after an ID. A history gap raises NovaBaseError (409)."""
+        params: Dict[str, Any] = {"limit": limit}
+        if after is not None:
+            params["after"] = after
+        return BroadcastHistory(**await self._req("GET", f"/api/novabase/broadcast/{channel}/history", params=params))
 
     async def vector_search(self, collection: str, *, field: str, text: Optional[str] = None, vector: Optional[List[float]] = None, limit: int = 10) -> Any:
         body: Dict[str, Any] = {"field": field, "limit": limit}
