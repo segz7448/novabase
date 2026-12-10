@@ -924,3 +924,91 @@ body.studio-dark .toasts .toast.success {
 .studio-danger-btn:hover {
     color: var(--studioDanger) !important;
 }
+
+/* ---------- RLS policies ---------- */
+.studio-pol {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+.studio-pol-list {
+    padding: 14px 16px;
+}
+.studio-pol-card {
+    border: 1px solid var(--studioBorder);
+    border-radius: 6px;
+    background: var(--studioBgAlt);
+    margin-bottom: 10px;
+}
+.studio-pol-card-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+}
+.studio-pol-name {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--studioText);
+}
+.studio-pol-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    font-family: var(--studioMono);
+    border: 1px solid;
+    border-radius: 4px;
+    padding: 1px 6px;
+}
+.studio-pol-badge.sm {
+    width: 18px;
+    text-align: center;
+    padding: 1px 0;
+}
+.studio-pol-badge.public {
+    color: var(--studioAccent);
+    border-color: var(--studioAccent);
+}
+.studio-pol-badge.custom {
+    color: #e5b567;
+    border-color: #e5b567;
+}
+.studio-pol-badge.locked {
+    color: var(--studioDanger);
+    border-color: var(--studioDanger);
+}
+.studio-pol-body {
+    border-top: 1px solid var(--studioBorder);
+    padding: 12px 14px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 10px 16px;
+}
+.studio-pol-rule-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.studio-pol-rule-name {
+    font-family: var(--studioMono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--studioTextMuted);
+}
+.studio-pol-input {
+    height: 30px !important;
+    outline: none !important;
+    box-shadow: none !important;
+    border: 1px solid var(--studioBorder) !important;
+    border-radius: 4px !important;
+    font-size: 12px !important;
+}
+.studio-pol-input:focus {
+    border-color: var(--studioAccent) !important;
+}
+.studio-pol-foot {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 8px;
+}

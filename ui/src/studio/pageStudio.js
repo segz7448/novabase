@@ -3,6 +3,7 @@
 // Auth, Functions and Policies sections.
 
 import { authUsers } from "@/studio/authUsers";
+import { policiesEditor } from "@/studio/policiesEditor";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { sqlEditor } from "@/studio/sqlEditor";
 import { tableEditor } from "@/studio/tableEditor";
@@ -12,6 +13,7 @@ const SECTIONS = [
     { id: "sql", label: "SQL editor", icon: "ri-code-s-slash-line", hint: "Run raw SQL against the database" },
     { id: "realtime", label: "Realtime", icon: "ri-broadcast-line", hint: "Watch live record events" },
     { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
+    { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
 ];
 
 export function pageStudio(route) {
@@ -31,6 +33,8 @@ export function pageStudio(route) {
         ? realtimeViewer(route)
         : section.id == "auth"
         ? authUsers(route)
+        : section.id == "policies"
+        ? policiesEditor(route)
         : tableEditor(route);
 
     function navLink(s) {
