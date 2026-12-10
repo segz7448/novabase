@@ -172,26 +172,43 @@ func (p *plugin) queueConf(name string) *core.Record {
 }
 
 func (p *plugin) enqueue(queue string, payload any, o Options) (*core.Record, error) {
+	return enqueue(p.app, queue, payload, o, nil)
+}
+
+// EnqueueConfigured saves a job using a specific queue configuration and the
+// caller's app transaction. Unlike Enqueue, it never falls back to an
+// unconfigured pull queue. The configuration must be read with that app.
+func EnqueueConfigured(app core.App, config *core.Record, payload any, o Options) (*core.Record, error) {
+	if config == nil || config.Collection().Name != QueuesCollection {
+		return nil, errors.New("configured queue required")
+	}
+	return enqueue(app, config.GetString("name"), payload, o, config)
+}
+
+func enqueue(app core.App, queue string, payload any, o Options, config *core.Record) (*core.Record, error) {
 	if !nameRe.MatchString(queue) {
 		return nil, errors.New("invalid queue name")
 	}
 	if o.DedupeKey != "" {
 		var id string
-		err := p.app.DB().NewQuery("SELECT id FROM " + JobsCollection + " WHERE queue={:q} AND dedupe_key={:k} AND status IN ('pending','running') LIMIT 1").
+		err := app.DB().NewQuery("SELECT id FROM " + JobsCollection + " WHERE queue={:q} AND dedupe_key={:k} AND status IN ('pending','running') LIMIT 1").
 			Bind(dbx.Params{"q": queue, "k": o.DedupeKey}).Row(&id)
 		if err == nil && id != "" {
-			return p.app.FindRecordById(JobsCollection, id)
+			return app.FindRecordById(JobsCollection, id)
 		}
 	}
-	col, err := p.app.FindCollectionByNameOrId(JobsCollection)
+	col, err := app.FindCollectionByNameOrId(JobsCollection)
 	if err != nil {
 		return nil, err
 	}
 	max := o.MaxAttempts
 	if max <= 0 {
 		max = 5
-		if c := p.queueConf(queue); c != nil && c.GetInt("max_attempts") > 0 {
-			max = c.GetInt("max_attempts")
+		if config == nil {
+			config, _ = app.FindFirstRecordByData(QueuesCollection, "name", queue)
+		}
+		if config != nil && config.GetInt("max_attempts") > 0 {
+			max = config.GetInt("max_attempts")
 		}
 	}
 	r := core.NewRecord(col)
@@ -203,7 +220,7 @@ func (p *plugin) enqueue(queue string, payload any, o Options) (*core.Record, er
 	r.Set("max_attempts", max)
 	r.Set("run_at", types.NowDateTime().Add(o.Delay))
 	r.Set("dedupe_key", o.DedupeKey)
-	if err := p.app.Save(r); err != nil {
+	if err := app.Save(r); err != nil {
 		return nil, err
 	}
 	return r, nil

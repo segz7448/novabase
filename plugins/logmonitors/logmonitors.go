@@ -43,7 +43,10 @@ func MustRegister(app core.App) {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return ensure(e.App)
+		if err := ensure(e.App); err != nil {
+			return err
+		}
+		return ensureNotificationHistory(e.App)
 	})
 	app.OnRecordValidate(Collection).BindFunc(func(e *core.RecordEvent) error {
 		if e.Record.GetString("metric") == rateMetric && e.Record.GetFloat("threshold") > 100 {
@@ -55,17 +58,24 @@ func MustRegister(app core.App) {
 				return validation.Errors{"threshold": validation.NewError("validation_integer_required", "A count threshold must be a whole number.")}
 			}
 		}
-		return e.Next()
+		return validateNotificationQueue(e)
 	})
 	app.OnRecordCreate(Collection).BindFunc(protectRuntimeFields)
 	app.OnRecordUpdate(Collection).BindFunc(protectRuntimeFields)
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		e.Router.POST("/api/novabase/log-monitors/evaluate", p.evaluateHTTP).Bind(apis.RequireSuperuserAuth(), apis.SkipSuccessActivityLog())
+		admin := apis.RequireSuperuserAuth()
+		e.Router.POST("/api/novabase/log-monitors/evaluate", p.evaluateHTTP).Bind(admin, apis.SkipSuccessActivityLog())
+		e.Router.GET("/api/novabase/log-monitors/notifications", p.historyHTTP).Bind(admin, apis.SkipSuccessActivityLog())
 		return e.Next()
 	})
 	app.Cron().MustAdd("__nbLogMonitors__", "* * * * *", func() {
 		if _, err := p.evaluate(time.Now()); err != nil && !errors.Is(err, errDisabled) {
 			app.Logger().Error("Failed to evaluate request log monitors", "error", err.Error())
+		}
+	})
+	app.Cron().MustAdd("__nbMonitorNotificationCleanup__", "31 * * * *", func() {
+		if err := pruneNotificationHistory(app, time.Now()); err != nil {
+			app.Logger().Error("Clean up monitor notification history", "error", err.Error())
 		}
 	})
 }
@@ -194,7 +204,17 @@ func (p *plugin) evaluate(now time.Time) ([]*core.Record, error) {
 			if !r.GetBool("enabled") || r.GetInt("window_minutes") != minutes {
 				return nil
 			}
+			lastFired, lastRecovered := r.GetString("last_fired"), r.GetString("last_recovered")
 			apply(r, counts, now)
+			if r.GetString("last_fired") != lastFired {
+				if err := recordNotification(tx, r, "firing", now); err != nil {
+					return err
+				}
+			} else if r.GetString("last_recovered") != lastRecovered {
+				if err := recordNotification(tx, r, "recovered", now); err != nil {
+					return err
+				}
+			}
 			values := dbx.Params{}
 			for _, field := range runtimeFields {
 				values[field] = r.Get(field)

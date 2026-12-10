@@ -19,6 +19,7 @@ import (
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
 	"github.com/segz7448/novabase/plugins/broadcast"
+	"github.com/segz7448/novabase/plugins/featureflags"
 	"github.com/segz7448/novabase/plugins/feeds"
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
@@ -168,6 +169,7 @@ func main() {
 	sandbox.MustRegister(app)
 	prompts.MustRegister(app)
 	feeds.MustRegister(app)
+	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
 	stats.MustRegister(app)
 	logmonitors.MustRegister(app)

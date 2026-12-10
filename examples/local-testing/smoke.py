@@ -25,10 +25,12 @@ class Instance:
     def __init__(self, port):
         self.port = port
 
-    def request(self, method, path, data=None, token=None, status=200):
+    def request(self, method, path, data=None, token=None, status=200, key=None):
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = token
+        if key is not None:
+            headers["Idempotency-Key"] = key
         r = Request(
             f"http://{HOST}:{self.port}{path}",
             data=json.dumps(data).encode() if data is not None else None,
@@ -112,6 +114,7 @@ def verify_rules(server, admin):
     server.request("POST", path, {"owner": owner, "text": "should not save"}, token=peer_token, status=400)
     server.request("PATCH", record, {"text": "Updated by owner"}, token=owner_token)
     print("PASS rules: owner can create/read/update; peer and guest cannot access the private record")
+    return accounts
 
 
 def verify_reconnect(server, admin):
@@ -149,6 +152,131 @@ def verify_reconnect(server, admin):
     print("PASS realtime: real SSE disconnect and reconnect, ordered replay, duplicate ID and explicit history gap")
 
 
+def verify_retry_publish(server, admin):
+    name = "retry_fixture"
+    topic = "broadcast/" + name
+    channel_path = "/api/collections/_nb_channels/records"
+    server.request("POST", channel_path, {"name": name, "history": 0}, token=admin)
+    server.request("POST", channel_path, {"name": "retry_other", "history": 5}, token=admin)
+    path = "/api/novabase/broadcast/" + name
+    body = {"event": "original", "payload": {"fixture": 1}}
+    key = secrets.token_hex(16)
+    server.request("POST", path, body, status=401, key=key)
+    conn, stream = server.attach(topic)
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        publish = lambda: server.request("POST", path, body, token=admin, key=key)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda _: publish(), range(6)))
+        expect(all(item == results[0] for item in results), "concurrent requests did not return one result")
+        _, first = read_event(stream)
+        expect(first["id"] == results[0]["id"], "first SSE event did not match the publish result")
+        conflict = server.request("POST", path, {"event": "changed"}, token=admin, status=409, key=key)
+        expect(conflict["data"]["code"] == "idempotency_conflict", "mismatched retry did not report conflict")
+        other = server.request("POST", "/api/novabase/broadcast/retry_other", body, token=admin, key=key)
+        expect(other["id"] != first["id"], "key leaked across channels")
+        marker = server.request("POST", path, {"event": "marker"}, token=admin)
+        _, next_message = read_event(stream)
+        expect(next_message["id"] == marker["id"], "a retried request dispatched a second SSE event")
+        # A timeout after the marker verifies none of the concurrent repeats dispatched later.
+        if conn.sock:
+            conn.sock.settimeout(0.25)
+            try:
+                read_event(stream)
+            except TimeoutError:
+                pass
+            else:
+                raise RuntimeError("an extra SSE event was dispatched")
+    finally:
+        stream.close()
+        conn.close()
+    print("PASS retry-safe publish: 6 concurrent authenticated POSTs, one ID and one live event with replay off; changed body gets 409 and channel scopes are separate")
+
+
+def verify_flags(server, admin, accounts):
+    path = "/api/novabase/flags/local_checkout"
+    initial = {"defaultEnabled": False, "rolloutEnabled": True, "rolloutPercent": 0, "expectedVersion": 0}
+    server.request("PUT", path, initial, token=accounts[0][1], status=403)
+    server.request("GET", path + "/evaluate", status=401)
+    v1 = server.request("PUT", path, initial, token=admin)
+    expect(v1["version"] == 1, "flag was not versioned on creation")
+
+    def values(version):
+        out = []
+        for _, token in accounts:
+            result = server.request("GET", path + "/evaluate", token=token)
+            expect(result["version"] == version, "client did not read active version")
+            out.append(result["enabled"])
+        return out
+
+    expect(values(1) == [False, False], "zero-percent rollout did not use the default")
+    v2 = server.request("PUT", path, {**initial, "rolloutPercent": 50, "expectedVersion": 1}, token=admin)
+    first = values(v2["version"])
+    expect(first == values(2), "cohort assignment was not stable")
+    server.request("PUT", path, {**initial, "rolloutPercent": 100, "expectedVersion": 2}, token=admin)
+    expect(values(3) == [True, True], "100-percent rollout did not enable the flag")
+    server.request("POST", path + "/rollback", {"version": 1, "expectedVersion": 2}, token=admin, status=409)
+    restored = server.request("POST", path + "/rollback", {"version": 1, "expectedVersion": 3}, token=admin)
+    expect(restored["version"] == 4 and restored["restoredFrom"] == 1, "rollback did not publish a new revision")
+    expect(values(4) == [False, False], "rollback did not restore the previous configuration")
+    history = server.request("GET", path + "/history", token=admin)["versions"]
+    expect([v["version"] for v in history] == [4, 3, 2, 1] and all(v["actor"] for v in history), "version history or audit actor missing")
+    server.request("GET", path + "/history", token=accounts[0][1], status=403)
+    print("PASS feature flags: stable 50% cohort, 0% and 100% boundaries, stale rollback blocked, audited rollback restored the previous version")
+
+
+def verify_notifications(server, admin):
+    monitors = "/api/collections/_nb_log_monitors/records"
+    evaluate = "/api/novabase/log-monitors/evaluate"
+    history = "/api/novabase/log-monitors/notifications"
+    follow = "/api/novabase/queues/monitor-notify.fixture/dequeue"
+    opts = {"enabled": True, "metric": "http_5xx_count", "threshold": 1, "window_minutes": 5, "min_requests": 1}
+    server.request("GET", history, status=401)
+    server.request("POST", monitors, {**opts, "name": "Invalid queue", "notification_queue": "monitor-notify.missing"}, token=admin, status=400)
+    plain = server.request("POST", monitors, {**opts, "name": "Checkout preview"}, token=admin)
+    q = server.request("POST", "/api/collections/_nb_queues/records", {
+        "name": "monitor-notify.fixture", "handler_type": "pull", "max_attempts": 1,
+    }, token=admin)
+    queued = server.request("POST", monitors, {**opts, "name": "Queued checkout alerts", "notification_queue": q["name"]}, token=admin)
+    server.request("GET", "/nb-smoke-503", status=503)
+    deadline = time.monotonic() + 13
+    while True:
+        server.request("POST", evaluate, token=admin)
+        events = server.request("GET", history, token=admin)["notifications"]
+        if len(events) == 2:
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError("expected monitor alerts did not appear after request-log settling")
+        time.sleep(1)
+    by_id = {n["monitorId"]: n for n in events}
+    skipped, queued_firing = by_id[plain["id"]], by_id[queued["id"]]
+    expect(skipped["status"] == "not_configured" and "jobId" not in skipped, "unconfigured monitor dispatched externally")
+    expect(queued_firing["status"] == "pending" and queued_firing["transition"] == "firing", "firing job was not queued")
+    server.request("POST", evaluate, token=admin)
+    jobs = server.request("POST", follow, {"n": 10}, token=admin)["jobs"]
+    expect(len(jobs) == 1 and jobs[0]["id"] == queued_firing["jobId"], "repeat evaluation created extra jobs")
+    payload = jobs[0]["payload"]
+    expect(payload["notificationId"] == queued_firing["id"] and payload["transition"] == "firing", "queue handler got the wrong payload")
+    server.request("POST", f'/api/novabase/jobs/{jobs[0]["id"]}/ack', {"result": "sandbox-only worker"}, token=admin)
+    for monitor in (plain, queued):
+        server.request("PATCH", monitors + "/" + monitor["id"], {"threshold": 1000000}, token=admin)
+    server.request("POST", evaluate, token=admin)
+    jobs = server.request("POST", follow, {"n": 10}, token=admin)["jobs"]
+    expect(len(jobs) == 1 and jobs[0]["payload"]["transition"] == "recovered", "recovery did not queue one notification")
+    server.request("POST", f'/api/novabase/jobs/{jobs[0]["id"]}/nack', {"error": "sandbox-only worker test failure"}, token=admin)
+    events = server.request("GET", history, token=admin)["notifications"]
+    expect(len(events) == 4, "delivery history did not persist four transitions")
+    lookup = {(n["monitorId"], n["transition"]): n for n in events}
+    delivered, failed = lookup[queued["id"], "firing"], lookup[queued["id"], "recovered"]
+    expect(delivered["status"] == "done" and delivered["attempts"] == 1, "delivery history missed the ACK")
+    expect(failed["status"] == "dead" and failed["attempts"] == 1, "delivery history missed the terminal failure")
+    expect(lookup[plain["id"], "recovered"]["status"] == "not_configured", "unconfigured recovery was not recorded")
+    server.request("DELETE", "/api/collections/_nb_jobs/records/" + delivered["jobId"], token=admin, status=204)
+    events = server.request("GET", history, token=admin)["notifications"]
+    expect(any(n["id"] == delivered["id"] and n["status"] == "done" for n in events), "finished job cleanup erased its final state")
+    print("PASS monitor notifications: real HTTP 503, one firing and one recovery per monitor, ACK and terminal failure in history, and no external destination")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="path to the NOVABASE binary built from ./examples/base")
@@ -161,6 +289,7 @@ def main():
         hooks, migrations, functions = (root / name for name in ("hooks", "migrations", "functions"))
         for directory in (hooks, migrations, functions):
             directory.mkdir()
+        (hooks / "fixture.pb.js").write_text('routerAdd("GET", "/nb-smoke-503", (e) => e.json(503, { fixture: true }));\n')
         options = ["--dir", str(data), "--hooksDir", str(hooks), "--migrationsDir", str(migrations), "--functionsDir", str(functions), "--hooksWatch=false"]
         setup = subprocess.run([str(binary), "superuser", "upsert", email, password, *options], cwd=root, capture_output=True)
         expect(setup.returncode == 0, "failed to initialize the temporary test instance")
@@ -182,8 +311,11 @@ def main():
                 else:
                     raise RuntimeError("temporary server did not become healthy")
                 admin = server.auth("_superusers", email, password)
-                verify_rules(server, admin)
+                accounts = verify_rules(server, admin)
                 verify_reconnect(server, admin)
+                verify_retry_publish(server, admin)
+                verify_flags(server, admin, accounts)
+                verify_notifications(server, admin)
             finally:
                 if process.poll() is None:
                     process.terminate()
