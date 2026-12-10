@@ -8,6 +8,7 @@ import { authUsers } from "@/studio/authUsers";
 import { backupsPage } from "@/studio/backupsPage";
 import { functionsEditor } from "@/studio/functionsEditor";
 import { logsViewer } from "@/studio/logsViewer";
+import { observability } from "@/studio/observability";
 import { novaFeatures } from "@/studio/novaFeatures";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { realtimeViewer } from "@/studio/realtimeViewer";
@@ -26,6 +27,7 @@ const SECTIONS = [
     { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
     { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
     { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
+    { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
     { id: "backups", label: "Backups", icon: "ri-archive-line", hint: "Create, restore and schedule backups" },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
 ];
@@ -59,6 +61,8 @@ export function pageStudio(route) {
         ? policiesEditor(route)
         : section.id == "logs"
         ? logsViewer(route)
+        : section.id == "observability"
+        ? observability(route)
         : section.id == "backups"
         ? backupsPage(route)
         : section.id == "functions"
