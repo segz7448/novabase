@@ -32,7 +32,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/segz7448/novabase/apis"
@@ -63,6 +62,9 @@ type Result struct {
 
 // Available reports whether sandboxing works on this machine.
 func Available() error {
+	if !sandboxSupportedOS {
+		return errors.New("the command sandbox is only supported on Unix hosts (bubblewrap and prlimit)")
+	}
 	if runtime := os.Getenv("NB_SANDBOX_DISABLE"); runtime != "" {
 		return errors.New("sandbox disabled by NB_SANDBOX_DISABLE")
 	}
@@ -170,9 +172,9 @@ func Run(ctx context.Context, req Request) (*Result, error) {
 	// /proc/1/environ from inside, so it must not inherit the server environment
 	// (NB_SECRETS_KEY, API keys, ...). Give it only what it needs to run.
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 2 * time.Second
+	// Process-group setup and kill behavior are platform specific; on
+	// unsupported platforms Run fails closed in Available before this point.
+	configureSandboxProc(cmd)
 	var so, se capped
 	cmd.Stdout, cmd.Stderr = &so, &se
 	start := time.Now()
