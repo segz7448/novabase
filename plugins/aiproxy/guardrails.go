@@ -2,6 +2,7 @@ package aiproxy
 
 import (
 	"encoding/json"
+	jsonStrict "encoding/json/v2"
 	"fmt"
 	"regexp"
 	"strings"
@@ -242,4 +243,52 @@ func (g *Guardrails) CheckOutput(text string, v *Verdict) {
 			}
 		}
 	}
+}
+
+func (g *Guardrails) hasOutputTripwires() bool {
+	return g != nil && len(g.OutputTripwires) > 0
+}
+
+// checkAnswer fails closed if the provider doesn't return complete chat choices.
+// Inspect assistant message strings (including structured content and tool arguments),
+// not transport metadata such as request IDs or usage stats.
+func (g *Guardrails) checkAnswer(body []byte) (*Verdict, error) {
+	if !g.hasOutputTripwires() {
+		return nil, nil
+	}
+	var answer struct {
+		Choices []struct {
+			Message map[string]any `json:"message"`
+		} `json:"choices"`
+	}
+	if err := jsonStrict.Unmarshal(body, &answer); err != nil || len(answer.Choices) == 0 {
+		return nil, fmt.Errorf("expected complete chat completion choices")
+	}
+	v := &Verdict{Action: "pass", Counts: map[string]int{}}
+	var inspect func(any)
+	inspect = func(value any) {
+		switch x := value.(type) {
+		case string:
+			g.CheckOutput(x, v)
+		case []any:
+			for _, child := range x {
+				inspect(child)
+			}
+		case map[string]any:
+			for _, child := range x {
+				inspect(child)
+			}
+		}
+	}
+	for _, choice := range answer.Choices {
+		if len(choice.Message) == 0 {
+			return nil, fmt.Errorf("expected a complete chat completion message")
+		}
+		for field, value := range choice.Message {
+			if field != "role" {
+				inspect(value)
+			}
+		}
+	}
+	return v, nil
 }

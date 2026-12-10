@@ -25,25 +25,52 @@ type snapshot struct {
 	Values   map[string]any `json:"values"`
 }
 
+func parseSelection(selection string) (*plugin, error) {
+	name, fieldList, ok := strings.Cut(selection, ":")
+	if !ok || name == "" || strings.HasPrefix(name, "_") || fieldList == "" {
+		return nil, errors.New("offline sync needs collection:field,field")
+	}
+	p := &plugin{collection: name, fields: map[string]bool{}}
+	for _, f := range strings.Split(fieldList, ",") {
+		if len(f) == 0 || len(f) > 100 {
+			return nil, errors.New("invalid offline sync field")
+		}
+		p.fields[f] = true
+	}
+	if len(p.fields) > 32 {
+		return nil, errors.New("too many offline sync fields")
+	}
+	return p, nil
+}
+
+// ConfigurationReady checks that every selected field can be synced.
+func ConfigurationReady(app core.App, selection string) bool {
+	p, err := parseSelection(selection)
+	if err != nil {
+		return false
+	}
+	c, err := app.FindCachedCollectionByNameOrId(p.collection)
+	if err != nil || !p.eligible(c) {
+		return false
+	}
+	for field := range p.fields {
+		if !p.writable(c, field) {
+			return false
+		}
+	}
+	return true
+}
+
 // Register enables sync for base collection fields listed as collection:field,field.
 func Register(app core.App, selection string) error {
 	if selection == "" {
 		return nil
 	}
-	name, fieldList, ok := strings.Cut(selection, ":")
-	if !ok || name == "" || strings.HasPrefix(name, "_") || fieldList == "" {
-		return errors.New("offline sync needs collection:field,field")
+	p, err := parseSelection(selection)
+	if err != nil {
+		return err
 	}
-	p := &plugin{collection: name, fields: map[string]bool{}}
-	for _, f := range strings.Split(fieldList, ",") {
-		if len(f) == 0 || len(f) > 100 {
-			return errors.New("invalid offline sync field")
-		}
-		p.fields[f] = true
-	}
-	if len(p.fields) > 32 {
-		return errors.New("too many offline sync fields")
-	}
+	name := p.collection
 	core.EnableAtomicRecordWrites(app)
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
@@ -107,10 +134,13 @@ func (p *plugin) writable(c *core.Collection, name string) bool {
 	}
 	return false
 }
-func (p *plugin) readable(app core.App, e *core.RequestEvent) (*core.Record, *core.RequestInfo, error) {
+func (p *plugin) readable(app core.App, e *core.RequestEvent, action string) (*core.Record, *core.RequestInfo, error) {
 	c, err := app.FindCachedCollectionByNameOrId(p.collection)
 	if err != nil || !p.eligible(c) {
 		return nil, nil, e.NotFoundError("", nil)
+	}
+	if err := apis.CheckRecordActionRateLimit(e, c, action); err != nil {
+		return nil, nil, err
 	}
 	r, err := app.FindRecordById(c, e.Request.PathValue("record"))
 	if err != nil {
@@ -151,7 +181,7 @@ func (p *plugin) pack(app core.App, r *core.Record) (snapshot, error) {
 func (p *plugin) pull(e *core.RequestEvent) error {
 	var out snapshot
 	err := e.App.RunInTransaction(func(tx core.App) error {
-		r, _, err := p.readable(tx, e)
+		r, _, err := p.readable(tx, e, "view")
 		if err != nil {
 			return err
 		}
@@ -175,7 +205,7 @@ func (p *plugin) patch(e *core.RequestEvent) error {
 	var out snapshot
 	conflict := false
 	err := e.App.RunInTransaction(func(tx core.App) error {
-		r, req, err := p.readable(tx, e)
+		r, req, err := p.readable(tx, e, "update")
 		if err != nil {
 			return err
 		}
@@ -200,6 +230,9 @@ func (p *plugin) patch(e *core.RequestEvent) error {
 		}
 		form := forms.NewRecordUpsert(tx, r)
 		form.SetContext(e.Request.Context())
+		if e.HasSuperuserAuth() {
+			form.GrantSuperuserAccess()
+		}
 		form.Load(input.Changes)
 		re := &core.RecordRequestEvent{RequestEvent: e, Collection: r.Collection(), Record: r}
 		oldApp, oldReq := e.App, *req

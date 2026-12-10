@@ -268,6 +268,7 @@ func view(r *core.Record) map[string]any {
 }
 
 func (p *plugin) create(e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
 	var body struct {
 		Name          string `json:"name"`
 		RateLimit     int    `json:"rate_limit"`

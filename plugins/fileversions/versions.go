@@ -67,7 +67,7 @@ func Register(app core.App, selection string) error {
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		group := e.Router.Group("/api/novabase/file-versions/{record}").Bind(apis.RequireAuth())
 		group.GET("", p.list)
-		group.POST("/{version}/restore", p.restore)
+		group.POST("/{version}/restore", p.restore).Bind(apis.BodyLimit(8 << 10))
 		return e.Next()
 	})
 	return nil
@@ -79,11 +79,22 @@ func (p *plugin) fieldFor(c *core.Collection) *core.FileField {
 		return nil
 	}
 	f, _ := c.Fields.GetByName(p.field).(*core.FileField)
-	if f == nil || f.IsMultiple() || f.Hidden {
+	if f == nil || f.IsMultiple() || f.Hidden || f.System {
 		return nil
 	}
 	return f
 }
+
+// ConfigurationReady checks that the selected local file field is usable.
+func ConfigurationReady(app core.App, selection string) bool {
+	name, field, ok := strings.Cut(selection, ".")
+	if !ok || name == "" || field == "" || strings.HasPrefix(name, "_") || app.Settings().S3.Enabled {
+		return false
+	}
+	c, err := app.FindCachedCollectionByNameOrId(name)
+	return err == nil && (&plugin{collection: name, field: field}).fieldFor(c) != nil
+}
+
 func (p *plugin) scope(r *core.Record, f *core.FileField) dbx.Params {
 	return dbx.Params{"col": r.Collection().Id, "rec": r.Id, "field": f.Id}
 }
@@ -190,7 +201,7 @@ func (p *plugin) copyBlob(ctx context.Context, app core.App, source, key string)
 	return n, nil
 }
 
-func (p *plugin) resolve(app core.App, e *core.RequestEvent) (*core.Record, *core.FileField, error) {
+func (p *plugin) resolve(app core.App, e *core.RequestEvent, action string) (*core.Record, *core.FileField, error) {
 	if app.Settings().S3.Enabled {
 		return nil, nil, e.NotFoundError("File history is disabled for remote object storage.", nil)
 	}
@@ -201,6 +212,9 @@ func (p *plugin) resolve(app core.App, e *core.RequestEvent) (*core.Record, *cor
 	f := p.fieldFor(c)
 	if f == nil {
 		return nil, nil, e.NotFoundError("", nil)
+	}
+	if err := apis.CheckRecordActionRateLimit(e, c, action); err != nil {
+		return nil, nil, err
 	}
 	r, err := app.FindRecordById(c, e.Request.PathValue("record"))
 	if err != nil {
@@ -220,7 +234,7 @@ func (p *plugin) resolve(app core.App, e *core.RequestEvent) (*core.Record, *cor
 }
 
 func (p *plugin) list(e *core.RequestEvent) error {
-	r, f, err := p.resolve(e.App, e)
+	r, f, err := p.resolve(e.App, e, "view")
 	if err != nil {
 		return err
 	}
@@ -233,9 +247,10 @@ func (p *plugin) list(e *core.RequestEvent) error {
 }
 
 func (p *plugin) restore(e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
 	var current string
 	err := e.App.RunInTransaction(func(tx core.App) error {
-		r, f, err := p.resolve(tx, e)
+		r, f, err := p.resolve(tx, e, "update")
 		if err != nil {
 			return err
 		}

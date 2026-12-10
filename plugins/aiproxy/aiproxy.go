@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -58,8 +59,14 @@ type plugin struct {
 
 // MustRegister registers the plugin and panics on error.
 func MustRegister(app core.App) {
-	p := &plugin{app: app, client: &http.Client{Timeout: 5 * time.Minute}}
+	p := &plugin{app: app, client: &http.Client{
+		Timeout:       5 * time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 	app.OnRecordValidate(ProvidersCollection).BindFunc(func(e *core.RecordEvent) error {
+		if _, err := chatURL(e.Record.GetString("base_url")); err != nil {
+			return err
+		}
 		if _, err := ParseGuardrails(e.Record.GetString("guardrails")); err != nil {
 			return fmt.Errorf("guardrails: %w", err)
 		}
@@ -148,7 +155,16 @@ func (p *plugin) ensureCollections() error {
 	return nil
 }
 
+func chatURL(base string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("provider base URL must be an absolute HTTP(S) URL without credentials, query or fragment")
+	}
+	return u.JoinPath("chat", "completions").String(), nil
+}
+
 func (p *plugin) chat(e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
 	// who is calling
 	caller, callerKind := "", ""
 	key := apikeys.FromRequest(e)
@@ -162,7 +178,7 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 		}
 		caller, callerKind = "key:"+key.ID, "key"
 	case e.Auth != nil:
-		caller, callerKind = "user:"+e.Auth.Id, "user"
+		caller, callerKind = "user:"+e.Auth.Collection().Id+":"+e.Auth.Id, "user"
 	default:
 		return e.UnauthorizedError("Sign in or send an API key with the ai scope.", nil)
 	}
@@ -186,7 +202,7 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 		prov, err = p.app.FindFirstRecordByData(ProvidersCollection, "name", name)
 	} else {
 		var all []*core.Record
-		all, err = p.app.FindRecordsByFilter(ProvidersCollection, "enabled = true", "created", 1, 0)
+		all, err = p.app.FindRecordsByFilter(ProvidersCollection, "enabled = true", "name", 1, 0)
 		if len(all) > 0 {
 			prov = all[0]
 		} else if err == nil {
@@ -248,7 +264,17 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 		}
 	}
 
-	stream, _ := body["stream"].(bool)
+	stream := false
+	if val, exists := body["stream"]; exists {
+		var ok bool
+		stream, ok = val.(bool)
+		if !ok {
+			return e.BadRequestError("stream must be a boolean.", nil)
+		}
+	}
+	if stream && gr.hasOutputTripwires() {
+		return e.BadRequestError("This provider requires a complete answer for output guardrails. Retry with stream=false.", nil)
+	}
 
 	// answer cache (opt in per provider with cache_ttl seconds). Only
 	// non-streamed calls with temperature explicitly 0 are cached, because those
@@ -261,6 +287,9 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 			sum := sha256.Sum256(append([]byte(prov.Id+"\x00"+callerKind+":"+caller+"\x00"), kb...))
 			cacheKey = hex.EncodeToString(sum[:])
 			if hit := p.answers.get(cacheKey); hit != nil {
+				if err := p.checkOutput(e, gr, prov, model, caller, callerKind, hit, 0, 0, 0); err != nil {
+					return err
+				}
 				e.Response.Header().Set("Content-Type", "application/json")
 				e.Response.Header().Set("X-NovaBase-Cache", "hit")
 				e.Response.WriteHeader(http.StatusOK)
@@ -275,8 +304,14 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
 	out, _ := json.Marshal(body)
-	url := strings.TrimRight(prov.GetString("base_url"), "/") + "/chat/completions"
-	req, _ := http.NewRequestWithContext(e.Request.Context(), http.MethodPost, url, bytes.NewReader(out))
+	target, err := chatURL(prov.GetString("base_url"))
+	if err != nil {
+		return e.InternalServerError("The provider URL is invalid.", err)
+	}
+	req, err := http.NewRequestWithContext(e.Request.Context(), http.MethodPost, target, bytes.NewReader(out))
+	if err != nil {
+		return e.InternalServerError("The provider request could not be built.", err)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if env := prov.GetString("key_env"); env != "" {
 		if k := os.Getenv(env); k != "" {
@@ -296,10 +331,18 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 
 	var pt, ct int
 	h := e.Response.Header()
-	h.Set("Content-Type", resp.Header.Get("Content-Type"))
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		p.record(e, prov, model, caller, callerKind, 0, 0, time.Since(start), http.StatusBadGateway)
+		return apiErr(e, http.StatusBadGateway, "Provider redirects are not supported. Update the provider base URL.")
+	}
+
+	if gr.hasOutputTripwires() && resp.StatusCode >= 400 {
+		p.record(e, prov, model, caller, callerKind, 0, 0, time.Since(start), resp.StatusCode)
+		return apiErr(e, resp.StatusCode, "The provider returned an error. Its body was withheld by the output policy.")
+	}
 
 	if stream && resp.StatusCode == 200 {
-		h.Set("Cache-Control", "no-cache")
+		h.Set("Content-Type", "text/event-stream; charset=utf-8")
 		e.Response.WriteHeader(resp.StatusCode)
 		fl, _ := e.Response.(http.Flusher)
 		sc := bufio.NewScanner(resp.Body)
@@ -323,7 +366,12 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 			}
 		}
 	} else {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		const maxAnswer = 32 << 20
+		b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+		if err != nil || len(b) > maxAnswer || !json.Valid(b) {
+			p.record(e, prov, model, caller, callerKind, 0, 0, time.Since(start), http.StatusBadGateway)
+			return apiErr(e, http.StatusBadGateway, "Provider did not return a complete JSON response.")
+		}
 		var r struct {
 			Usage struct {
 				P int `json:"prompt_tokens"`
@@ -333,27 +381,12 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 		if json.Unmarshal(b, &r) == nil {
 			pt, ct = r.Usage.P, r.Usage.C
 		}
-		if gr != nil && len(gr.OutputTripwires) > 0 && resp.StatusCode == 200 {
-			var ans struct {
-				Choices []struct {
-					Message struct {
-						Content string `json:"content"`
-					} `json:"message"`
-				} `json:"choices"`
-			}
-			_ = json.Unmarshal(b, &ans)
-			ov := &Verdict{Action: "pass", Counts: map[string]int{}}
-			for _, c := range ans.Choices {
-				gr.CheckOutput(c.Message.Content, ov)
-			}
-			if ov.Action != "pass" {
-				p.trace(prov, model, caller, "output", ov, time.Since(start))
-			}
-			if ov.Action == "blocked" {
-				p.record(e, prov, model, caller, callerKind, pt, ct, time.Since(start), http.StatusUnprocessableEntity)
-				return apiErr(e, http.StatusUnprocessableEntity, "Blocked by guardrails: "+ov.Message)
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if err := p.checkOutput(e, gr, prov, model, caller, callerKind, b, pt, ct, time.Since(start)); err != nil {
+				return err
 			}
 		}
+		h.Set("Content-Type", "application/json")
 		if cacheKey != "" && resp.StatusCode == 200 {
 			p.answers.put(cacheKey, b, time.Duration(prov.GetInt("cache_ttl"))*time.Second)
 			e.Response.Header().Set("X-NovaBase-Cache", "miss")
@@ -362,6 +395,22 @@ func (p *plugin) chat(e *core.RequestEvent) error {
 		_, _ = e.Response.Write(b)
 	}
 	p.record(e, prov, model, caller, callerKind, pt, ct, time.Since(start), resp.StatusCode)
+	return nil
+}
+
+func (p *plugin) checkOutput(e *core.RequestEvent, gr *Guardrails, prov *core.Record, model, caller, kind string, body []byte, pt, ct int, d time.Duration) error {
+	v, err := gr.checkAnswer(body)
+	if err != nil {
+		p.record(e, prov, model, caller, kind, pt, ct, d, http.StatusBadGateway)
+		return e.Error(http.StatusBadGateway, "Provider answer could not be checked by output guardrails.", err)
+	}
+	if v != nil && v.Action != "pass" {
+		p.trace(prov, model, caller, "output", v, d)
+		if v.Action == "blocked" {
+			p.record(e, prov, model, caller, kind, pt, ct, d, http.StatusUnprocessableEntity)
+			return e.Error(http.StatusUnprocessableEntity, "Blocked by guardrails: "+v.Message, nil)
+		}
+	}
 	return nil
 }
 
@@ -427,9 +476,9 @@ func (p *plugin) traces(e *core.RequestEvent) error {
 
 // answerCache holds complete provider answers for a short time.
 type answerCache struct {
-	mu sync.Mutex
-	m  map[string]answer
-	n  int
+	mu    sync.Mutex
+	m     map[string]answer
+	bytes int
 }
 
 type answer struct {
@@ -437,11 +486,19 @@ type answer struct {
 	expires time.Time
 }
 
+const maxAnswerCacheBytes = 32 << 20
+const maxCachedAnswerBytes = 1 << 20
+const maxCachedAnswers = 2_000
+
 func (c *answerCache) get(k string) []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a, ok := c.m[k]
-	if !ok || time.Now().After(a.expires) {
+	if !ok {
+		return nil
+	}
+	if time.Now().After(a.expires) {
+		c.bytes -= len(a.body)
 		delete(c.m, k)
 		return nil
 	}
@@ -449,14 +506,17 @@ func (c *answerCache) get(k string) []byte {
 }
 
 func (c *answerCache) put(k string, b []byte, ttl time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.m == nil || c.n > 2000 || len(b) > 1<<20 {
-		c.m, c.n = map[string]answer{}, 0
-	}
-	if len(b) > 1<<20 {
+	if len(b) > maxCachedAnswerBytes || ttl <= 0 {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous, replacing := c.m[k]
+	newSize := c.bytes - len(previous.body) + len(b)
+	if c.m == nil || newSize > maxAnswerCacheBytes || (!replacing && len(c.m) >= maxCachedAnswers) {
+		c.m = make(map[string]answer)
+		newSize = len(b)
+	}
 	c.m[k] = answer{b, time.Now().Add(ttl)}
-	c.n++
+	c.bytes = newSize
 }
