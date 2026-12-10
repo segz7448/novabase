@@ -109,7 +109,7 @@ export function docsUpdate(collection) {
                     language: "js",
                     // dprint-ignore
                     value: `
-import PocketBase from 'pocketbase';
+import PocketBase from 'novabase';
 
 const pb = new PocketBase('${baseURL}');
 

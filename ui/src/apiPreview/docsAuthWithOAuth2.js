@@ -76,7 +76,7 @@ export function docsAuthWithOAuth2(collection) {
                     title: "JS SDK",
                     language: "js",
                     value: `
-                        import PocketBase from 'pocketbase';
+                        import PocketBase from 'novabase';
 
                         const pb = new PocketBase('${baseURL}');
 
