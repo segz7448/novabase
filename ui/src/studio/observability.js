@@ -1,7 +1,6 @@
 // NovaBase Studio: Observability overview. Stat cards + request chart +
 // service health grid computed from the real logs API (/api/logs/stats
-// hourly buckets and the latest request logs). Layout idea from the live
-// Supabase Observability overview; the metrics are NovaBase's own.
+// hourly buckets and the latest request logs).
 
 const RANGES = [
     { key: "1h", label: "Last hour", ms: 3600e3 },

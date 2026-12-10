@@ -1,4 +1,4 @@
-// NovaBase Studio: RLS policies slice. PocketBase API rules are the RLS
+// NovaBase Studio: RLS policies slice. Collection API rules are the RLS
 // equivalent - one panel per collection showing list/view/create/update/
 // delete rules with status badges and inline editing.
 
@@ -160,7 +160,7 @@ export function policiesEditor(route) {
             t.span({ className: "studio-toolbar-title" }, "RLS Policies"),
             t.span(
                 { className: "txt-hint" },
-                "PocketBase API rules - empty = public, locked = superuser only, otherwise a filter expression",
+                "NOVABASE API rules - empty = public, locked = superuser only, otherwise a filter expression",
             ),
         ),
         t.div(

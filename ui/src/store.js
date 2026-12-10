@@ -44,7 +44,7 @@ window.app.store = store({
     creditLinks: [
         {
             // optional: isActive
-            href: import.meta.env.PB_DOCS_URL,
+            href: import.meta.env.PB_NOVABASE_DOCS,
             icon: "ri-book-open-line",
             label: "Docs",
         },

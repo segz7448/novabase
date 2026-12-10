@@ -1,4 +1,4 @@
-// NovaBase Studio: storage slice. Supabase-style storage configuration:
+// NovaBase Studio: storage configuration:
 // local filesystem vs S3-compatible object storage (works with any
 // S3-compatible endpoint, incl. Cloudflare R2) for uploaded files and for
 // backups. Reads/writes /api/settings (same model as the classic

@@ -1,4 +1,4 @@
-/* NovaBase Studio - Supabase-class dark workbench.
+/* NovaBase Studio - dark workbench.
    The studio paints its own opaque dark surface over the app backdrop and
    re-themes the global header while a studio route is mounted (body:has(.studio-page)). */
 
@@ -594,7 +594,7 @@ body:has(.studio-page) .overlay {
 }
 
 /* ---------- full-surface dark consistency ---------- */
-/* PocketBase's base table.css paints every td/th with the light surface
+/* The base table.css paints every td/th with the light surface
    colors; override the vars and the grid cells while Studio is open. */
 body:has(.studio-page) {
     --surfaceColor: var(--studioSurface);
@@ -1277,7 +1277,7 @@ select.studio-input { width: auto; }
     gap: 8px;
     align-items: center;
 }
-/* Supabase-structure auth settings: tabs, toggle rows, switch */
+/* Auth settings: tabs, toggle rows, switch */
 .studio-auth-sub { margin: -6px 0 10px; }
 .studio-tabs {
     display: flex;
