@@ -1,3 +1,5 @@
+import { logMonitors } from "@/studio/logMonitors";
+
 // NovaBase Studio: Observability overview. Stat cards + request chart +
 // service health grid computed from the real logs API (/api/logs/stats
 // hourly buckets and the latest request logs).
@@ -228,5 +230,6 @@ export function observability() {
             statusEl,
         ),
         container,
+        logMonitors(),
     );
 }

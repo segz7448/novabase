@@ -53,6 +53,8 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Resumable uploads | tus 1.0.0 uploads for large files, resume after a drop, attach to a record | `plugins/uploads` | `POST /api/novabase/uploads`, `.../{id}/attach` |
 | Scheduled S3 backups | Cron backups to any S3-compatible bucket with pruning | Built in, Settings, Backups | Set cron and S3 in the admin UI |
 | Dashboard | Glass dashboard page with request, error and latency charts, row counts, database size, API keys, hooks, audit log and queues | `ui/src/novabase`, `plugins/stats` | Open `/_/#/novabase`, data from `GET /api/novabase/stats` |
+| Log monitors | Track when recorded HTTP 5xx counts or rates cross thresholds and recover | `plugins/logmonitors` | [Studio → Observability](docs/log-monitors.md) |
+| Local integration tests | Repeatable owner/peer/guest rules and SSE recovery check against an isolated test server | `examples/local-testing` | [Run the example](examples/local-testing/README.md) |
 | One-command deploy | Docker, Compose, Fly.io, Render, Koyeb and a VM installer | `Dockerfile`, `deploy/` | `deploy/install.sh` or `docker compose up` |
 | Glass admin UI | Frosted glass dashboard, light and dark, phone friendly | `ui/src/css/novaglass.css` | Open `/_/` |
 
