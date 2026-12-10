@@ -1,0 +1,9 @@
+# Presence authorization
+
+The legacy global roster (`GET /api/novabase/presence`, realtime topic `novabase/presence`) is superuser-only. Existing non-admin clients should migrate to a named room rather than subscribing to the global topic. Clients cannot subscribe as guests.
+
+Create a record in the `_nb_presence_rooms` system collection as a superuser. Set `name` and `access_rule` using the usual collection filter syntax. For example, use `@request.auth.id = "USER_RECORD_ID"` for one account, or `@request.auth.role = "staff"` if `role` is a trusted, server-managed field on your authentication records. `@request.auth.id != ""` explicitly allows signed-in users. A blank or invalid rule denies regular users. Superusers can inspect any configured room. The rule runs with realtime context and `GET`, without client headers, query, or body, for both roster reads and SSE. A single rule gates viewing and joining: anyone you allow can see the roster and be visible to other members.
+
+Subscribe on the authenticated realtime client to `novabase/presence/ROOM` to join and get `join` and `leave` events. Fetch the current roster with `GET /api/novabase/presence/ROOM`. Reading the roster does not join the room. Multiple live subscriptions from the same account count as one user. Payloads do not use email addresses as display names and omit fields marked hidden. If using `name` or `username` for private data, mark it hidden or do not grant room access to other parties.
+
+Rosters are process-local and backed by live SSE connections, not a database history. Reconnect and fetch a fresh roster after interruption. A changed room rule is checked on subscription, roster reads, and event delivery. Membership rules that depend on separate application records are checked on reads and delivery; the next subscription or disconnect also reconciles join/leave changes.

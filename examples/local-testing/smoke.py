@@ -52,6 +52,16 @@ class Instance:
         })["token"]
 
     def attach(self, topic):
+        conn, stream, client_id = self.open_realtime()
+        try:
+            self.request("POST", "/api/realtime", {"clientId": client_id, "subscriptions": [topic]}, status=204)
+        except BaseException:
+            stream.close()
+            conn.close()
+            raise
+        return conn, stream
+
+    def open_realtime(self):
         conn = http.client.HTTPConnection(HOST, self.port, timeout=6)
         try:
             conn.request("GET", "/api/realtime")
@@ -59,11 +69,10 @@ class Instance:
             expect(stream.status == 200, "SSE did not open")
             event, data = read_event(stream)
             expect(event == "PB_CONNECT", "SSE connection handshake missing")
-            self.request("POST", "/api/realtime", {"clientId": data["clientId"], "subscriptions": [topic]}, status=204)
         except BaseException:
             conn.close()
             raise
-        return conn, stream
+        return conn, stream, data["clientId"]
 
 
 def read_event(stream):
@@ -115,6 +124,65 @@ def verify_rules(server, admin):
     server.request("PATCH", record, {"text": "Updated by owner"}, token=owner_token)
     print("PASS rules: owner can create/read/update; peer and guest cannot access the private record")
     return accounts
+
+
+def verify_presence(server, admin, accounts):
+    (owner, owner_token), (peer, peer_token) = accounts
+    path = "/api/novabase/presence"
+    room_path = "/api/collections/_nb_presence_rooms/records"
+    topic = "novabase/presence/local-room"
+    rule = f'@request.auth.id = "{owner}" || @request.auth.id = "{peer}"'
+    room = server.request("POST", room_path, {"name": "local-room", "access_rule": rule}, token=admin)
+    server.request("POST", room_path, {"name": "private"}, token=admin)
+    server.request("POST", room_path, {"name": "invalid", "access_rule": "x ==== y"}, token=admin)
+    server.request("GET", path, status=401)
+    server.request("GET", path, token=owner_token, status=403)
+    server.request("GET", path, token=admin)
+    server.request("GET", path + "/local-room", status=401)
+    for room_name in ("private", "invalid", "missing"):
+        server.request("GET", path + "/" + room_name, token=owner_token, status=403)
+
+    connections = []
+
+    def connect():
+        conn, stream, cid = server.open_realtime()
+        connections.append((conn, stream))
+        return stream, cid
+
+    def subscribe(cid, subscriptions, token=None, status=204):
+        server.request("POST", "/api/realtime", {"clientId": cid, "subscriptions": subscriptions}, token=token, status=status)
+
+    try:
+        _, guest = connect()
+        for denied in ("novabase/presence", topic + "?options={}"):
+            subscribe(guest, [denied], status=403)
+        observer, observer_id = connect()
+        subscribe(observer_id, ["novabase/presence"], token=owner_token, status=403)
+        subscribe(observer_id, ["novabase/presence/private"], token=owner_token, status=403)
+        subscribe(observer_id, [topic], token=owner_token)
+        self_join = read_event(observer)[1]
+        expect(self_join["type"] == "join" and self_join["user"]["id"] == owner, "room self-join missing")
+        peer_stream, peer_connection = connect()
+        subscribe(peer_connection, [topic], token=peer_token)
+        peer_join = read_event(observer)[1]
+        expect(peer_join["type"] == "join" and peer_join["user"]["id"] == peer and peer_join["online"] == 2, "room peer join missing")
+        read_event(peer_stream)
+        _, second = connect()
+        subscribe(second, [topic], token=peer_token)
+        roster = server.request("GET", path + "/local-room", token=owner_token)
+        expect(roster["online"] == 2, "presence counts user tabs separately")
+        entry = next(u for u in roster["users"] if u["id"] == peer)
+        expect(entry["connections"] == 2 and not entry.get("name"), "private email fallback leaked or wrong tab count")
+        server.request("PATCH", room_path + "/" + room["id"], {"access_rule": f'@request.auth.id = "{owner}"'}, token=admin)
+        leave = read_event(observer)[1]
+        expect(leave["type"] == "leave" and leave["user"]["id"] == peer and leave["online"] == 1, "policy revocation did not update roster")
+        server.request("GET", path + "/local-room", token=peer_token, status=403)
+        subscribe(peer_connection, [topic], token=peer_token, status=403)
+    finally:
+        for conn, stream in connections:
+            stream.close()
+            conn.close()
+    print("PASS presence: guests and nonmembers denied, fail-closed rules, one user across tabs, private email omitted, live policy revocation")
 
 
 def verify_reconnect(server, admin):
@@ -312,6 +380,7 @@ def main():
                     raise RuntimeError("temporary server did not become healthy")
                 admin = server.auth("_superusers", email, password)
                 accounts = verify_rules(server, admin)
+                verify_presence(server, admin, accounts)
                 verify_reconnect(server, admin)
                 verify_retry_publish(server, admin)
                 verify_flags(server, admin, accounts)
