@@ -27,12 +27,18 @@ func TestSyncBroadcastsJoinAndLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := &plugin{app: app, known: map[key]*User{}}
+	p := &plugin{app: app, known: map[string]map[key]*User{}}
 
 	watcher := subscriptions.NewDefaultClient()
 	watcher.Subscribe(Topic)
+	superusers, err := app.FindCollectionByNameOrId(core.CollectionNameSuperusers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watcher.Set(apis.RealtimeClientAuthKey, core.NewRecord(superusers))
 	app.SubscriptionsBroker().Register(watcher)
 
+	p.known[""] = p.snapshot(nil, app.SubscriptionsBroker().Clients(), nil) // prime the observer
 	next := func() Event {
 		select {
 		case m := <-watcher.Channel():
@@ -49,7 +55,7 @@ func TestSyncBroadcastsJoinAndLeave(t *testing.T) {
 	c1.Set(apis.RealtimeClientAuthKey, u)
 	app.SubscriptionsBroker().Register(c1)
 	p.sync()
-	if ev := next(); ev.Type != "join" || ev.User.Name != "Ann" || ev.Online != 1 {
+	if ev := next(); ev.Type != "join" || ev.User.Name != "Ann" || ev.Online != 2 {
 		t.Fatalf("bad join: %+v", ev)
 	}
 
@@ -63,7 +69,7 @@ func TestSyncBroadcastsJoinAndLeave(t *testing.T) {
 		t.Fatalf("unexpected event for second connection: %s", m.Data)
 	case <-time.After(50 * time.Millisecond):
 	}
-	if got := online(app)[key{"users", u.Id}].Connections; got != 2 {
+	if got := p.snapshot(nil, app.SubscriptionsBroker().Clients(), nil)[key{"users", u.Id}].Connections; got != 2 {
 		t.Fatalf("expected 2 connections, got %d", got)
 	}
 
@@ -71,7 +77,7 @@ func TestSyncBroadcastsJoinAndLeave(t *testing.T) {
 	p.sync() // still online through c2
 	app.SubscriptionsBroker().Unregister(c2.Id())
 	p.sync()
-	if ev := next(); ev.Type != "leave" || ev.Online != 0 {
+	if ev := next(); ev.Type != "leave" || ev.Online != 1 {
 		t.Fatalf("bad leave: %+v", ev)
 	}
 }
