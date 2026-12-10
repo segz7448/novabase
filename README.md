@@ -34,6 +34,8 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Agent action policy | Per API key policy on every MCP tool call: allow, deny or require human approval per tool and collection, hourly call cap, single-use approvals, every decision in the audit log | `plugins/agentpolicy`, `policy` field of `_nb_api_keys` | `/api/novabase/approvals` |
 | Tamper-evident audit | Every audit entry carries a sequence number and a hash over its content and the previous hash (HMAC with `NB_AUDIT_KEY`), verified on demand | `plugins/audit` | `GET /api/novabase/audit/verify` |
 | Passwordless sign-in | Opt-in [email magic links and SMS login](docs/passwordless-sign-in.md), plus built-in Slack OAuth | `plugins/passwordless`, `tools/auth` | `/api/novabase/passwordless/{collection}` |
+| SQLite replica and extensions | [Read-only snapshot CLI](docs/sqlite-replica.md) and [embedded SQLite functions](docs/sqlite-extensions.md) | `plugins/sqlitereplica`, `core` | `novabase replica`, `nb_sha256`, `nb_lower` |
+| Vector buckets | Separate, owner-scoped [vector storage and search](docs/vector-buckets.md) | `plugins/vectorbuckets` | `/api/novabase/vector-buckets` |
 | Policy templates and roles | [Reviewable collection rules and managed role assignments](docs/policy-templates.md) | `plugins/policies` | `/api/novabase/policy-templates`, `_nb_roles` |
 | Presence | Authenticated who-is-online with [room access rules](docs/presence.md) | `plugins/presence` | `GET /api/novabase/presence/{room}`, subscribe to `novabase/presence/{room}` |
 | Full-text search | Ranked SQLite FTS5 search that respects list rules and hidden fields | `plugins/fts` | `GET /api/novabase/search/{collection}?q=term` |

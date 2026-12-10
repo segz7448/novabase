@@ -29,3 +29,5 @@ Not covered yet: realtime subscriptions, file upload helpers, the resumable uplo
 For missed broadcast messages, use `broadcast_history(channel, after=last_id)`
 with either client. See the [broadcast recovery guide](../../docs/broadcast-recovery.md)
 for pagination and what to do on a retention gap.
+
+The synchronous and asynchronous clients also provide typed `presence`, `evaluate_flag`, `vector_buckets`, `create_vector_bucket`, `put_bucket_vector`, `search_vector_bucket`, `request_passwordless`, and `verify_passwordless` helpers. A successful passwordless verification updates the client token. The email-link callback and SMS enrollment are described in `docs/passwordless-sign-in.md` in the repository. Upstream JS/Dart compatibility is unchanged; these new typed helpers are Python only.

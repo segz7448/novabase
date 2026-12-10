@@ -1,13 +1,15 @@
 """NovaBase Python client: ``NovaBase`` (sync) and ``AsyncNovaBase`` (async). Generated from one template."""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from typing import Any, Dict, List, Optional
 
 import httpx
 
 from ._core import build_headers, check, list_params
 from .errors import NovaBaseError
-from .models import AuthResult, BroadcastHistory, ChatResult, FeedResult, Job, ListResult, Record, RenderedPrompt
+from .models import AuthResult, BroadcastHistory, ChatResult, FeedResult, FlagEvaluation, Job, ListResult, PasswordlessChallenge, PresenceRoster, Record, RenderedPrompt, VectorBucket, VectorBucketHit
 
 class NovaBase:
     """Synchronous NovaBase client.
@@ -42,6 +44,48 @@ class NovaBase:
         res = AuthResult(**self._req("POST", f"/api/collections/{collection}/auth-with-password", json_body={"identity": identity, "password": password}))
         self.token = res.token
         return res
+
+    # -- server features
+    def presence(self, room: Optional[str] = None) -> PresenceRoster:
+        path = "/api/novabase/presence" + ("/" + quote(room, safe="") if room else "")
+        return PresenceRoster.model_validate(self._req("GET", path))
+
+    def evaluate_flag(self, key: str) -> FlagEvaluation:
+        path = f"/api/novabase/flags/{quote(key, safe='')}/evaluate"
+        return FlagEvaluation.model_validate(self._req("GET", path))
+
+    def vector_buckets(self) -> List[VectorBucket]:
+        result = self._req("GET", "/api/novabase/vector-buckets")
+        return [VectorBucket.model_validate(b) for b in result]
+
+    def create_vector_bucket(self, name: str, *, dimensions: int, metric: str = "cosine") -> VectorBucket:
+        path = f"/api/novabase/vector-buckets/{quote(name, safe='')}"
+        return VectorBucket.model_validate(self._req("POST", path, json_body={"dimensions": dimensions, "metric": metric}))
+
+    def put_bucket_vector(self, bucket: str, key: str, vector: List[float]) -> None:
+        path = f"/api/novabase/vector-buckets/{quote(bucket, safe='')}/items/{quote(key, safe='')}"
+        self._req("PUT", path, json_body={"vector": vector})
+
+    def search_vector_bucket(self, name: str, vector: List[float], *, limit: int = 10) -> List[VectorBucketHit]:
+        path = f"/api/novabase/vector-buckets/{quote(name, safe='')}/search"
+        result = self._req("POST", path, json_body={"vector": vector, "limit": limit})
+        return [VectorBucketHit.model_validate(h) for h in result["items"]]
+
+    def request_passwordless(self, collection: str, address: str, *, method: str = "magic") -> PasswordlessChallenge:
+        if method not in ("magic", "sms"):
+            raise ValueError("method must be magic or sms")
+        path = f"/api/novabase/passwordless/{quote(collection, safe='')}/{method}/request"
+        return PasswordlessChallenge.model_validate(self._req("POST", path, json_body={"address": address}))
+
+    def verify_passwordless(self, collection: str, challenge_id: str, secret: str, *, phone: Optional[str] = None) -> AuthResult:
+        method = "sms" if phone is not None else "magic"
+        path = f"/api/novabase/passwordless/{quote(collection, safe='')}/{method}/verify"
+        payload = {"challengeId": challenge_id, "secret": secret}
+        if phone is not None:
+            payload["phone"] = phone
+        result = AuthResult.model_validate(self._req("POST", path, json_body=payload))
+        self.token = result.token
+        return result
 
     # -- records
     def list(self, collection: str, *, page: int = 1, per_page: int = 30, filter: Optional[str] = None, sort: Optional[str] = None, expand: Optional[str] = None, fields: Optional[str] = None) -> ListResult:
@@ -169,6 +213,48 @@ class AsyncNovaBase:
         res = AuthResult(**await self._req("POST", f"/api/collections/{collection}/auth-with-password", json_body={"identity": identity, "password": password}))
         self.token = res.token
         return res
+
+    # -- server features
+    async def presence(self, room: Optional[str] = None) -> PresenceRoster:
+        path = "/api/novabase/presence" + ("/" + quote(room, safe="") if room else "")
+        return PresenceRoster.model_validate(await self._req("GET", path))
+
+    async def evaluate_flag(self, key: str) -> FlagEvaluation:
+        path = f"/api/novabase/flags/{quote(key, safe='')}/evaluate"
+        return FlagEvaluation.model_validate(await self._req("GET", path))
+
+    async def vector_buckets(self) -> List[VectorBucket]:
+        result = await self._req("GET", "/api/novabase/vector-buckets")
+        return [VectorBucket.model_validate(b) for b in result]
+
+    async def create_vector_bucket(self, name: str, *, dimensions: int, metric: str = "cosine") -> VectorBucket:
+        path = f"/api/novabase/vector-buckets/{quote(name, safe='')}"
+        return VectorBucket.model_validate(await self._req("POST", path, json_body={"dimensions": dimensions, "metric": metric}))
+
+    async def put_bucket_vector(self, bucket: str, key: str, vector: List[float]) -> None:
+        path = f"/api/novabase/vector-buckets/{quote(bucket, safe='')}/items/{quote(key, safe='')}"
+        await self._req("PUT", path, json_body={"vector": vector})
+
+    async def search_vector_bucket(self, name: str, vector: List[float], *, limit: int = 10) -> List[VectorBucketHit]:
+        path = f"/api/novabase/vector-buckets/{quote(name, safe='')}/search"
+        result = await self._req("POST", path, json_body={"vector": vector, "limit": limit})
+        return [VectorBucketHit.model_validate(h) for h in result["items"]]
+
+    async def request_passwordless(self, collection: str, address: str, *, method: str = "magic") -> PasswordlessChallenge:
+        if method not in ("magic", "sms"):
+            raise ValueError("method must be magic or sms")
+        path = f"/api/novabase/passwordless/{quote(collection, safe='')}/{method}/request"
+        return PasswordlessChallenge.model_validate(await self._req("POST", path, json_body={"address": address}))
+
+    async def verify_passwordless(self, collection: str, challenge_id: str, secret: str, *, phone: Optional[str] = None) -> AuthResult:
+        method = "sms" if phone is not None else "magic"
+        path = f"/api/novabase/passwordless/{quote(collection, safe='')}/{method}/verify"
+        payload = {"challengeId": challenge_id, "secret": secret}
+        if phone is not None:
+            payload["phone"] = phone
+        result = AuthResult.model_validate(await self._req("POST", path, json_body=payload))
+        self.token = result.token
+        return result
 
     # -- records
     async def list(self, collection: str, *, page: int = 1, per_page: int = 30, filter: Optional[str] = None, sort: Optional[str] = None, expand: Optional[str] = None, fields: Optional[str] = None) -> ListResult:
