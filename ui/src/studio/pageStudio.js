@@ -6,6 +6,7 @@ import { authUsers } from "@/studio/authUsers";
 import { backupsPage } from "@/studio/backupsPage";
 import { featureFlags } from "@/studio/featureFlags";
 import { functionsEditor } from "@/studio/functionsEditor";
+import { inboxAdmin } from "@/studio/inboxAdmin";
 import { logsViewer } from "@/studio/logsViewer";
 import { novaFeatures } from "@/studio/novaFeatures";
 import { observability } from "@/studio/observability";
@@ -31,6 +32,7 @@ const SECTIONS = [
     { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
     { id: "workspaces", label: "Workspaces", icon: "ri-team-line", hint: "Teams, tenant records and private files" },
+    { id: "app-inbox", label: "App inbox", icon: "ri-inbox-line", hint: "Publish private in-app notifications" },
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
     { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
     { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
@@ -82,7 +84,10 @@ const SECTIONS = [
 
 const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "api"] },
-    { name: "Access", ids: ["auth", "auth-settings", "policies", "policy-tests", "workspaces", "storage"] },
+    {
+        name: "Access",
+        ids: ["auth", "auth-settings", "policies", "policy-tests", "workspaces", "app-inbox", "storage"],
+    },
     {
         name: "Operate",
         ids: ["observability", "request-traces", "sqlite-advisor", "feature-flags", "logs", "realtime", "backups"],
@@ -116,7 +121,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "prompt-tests"
+    const content = section.id == "app-inbox"
+        ? inboxAdmin()
+        : section.id == "prompt-tests"
         ? promptRegressions()
         : section.id == "request-traces"
         ? requestTraces()
