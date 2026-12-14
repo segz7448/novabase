@@ -224,6 +224,24 @@ export function authSettings() {
             "Add provider",
         );
 
+        const passkeyStatus = t.p({
+            className: "txt-hint",
+            ariaLive: "polite",
+            onmount: async (element) => {
+                try {
+                    const cfg = await app.pb.send("/api/novabase/passkeys/settings", {
+                        method: "GET",
+                        requestKey: null,
+                    });
+                    element.textContent = cfg.enabled && cfg.collections?.[c.name]
+                        ? `Passkey sign-in enabled for ${c.name}. Browser origin: ${cfg.origin}. Existing sign-in methods are unchanged.`
+                        : `Passkeys are off for ${c.name}. Set NOVABASE_PASSKEY_ORIGIN and NOVABASE_PASSKEY_COLLECTIONS on the server to opt in.`;
+                } catch (e) {
+                    element.textContent = e?.response?.message || "Could not read passkey configuration.";
+                }
+            },
+        }, "Checking passkey configuration...");
+
         container.replaceChildren(
             card(
                 "Sign In / Up",
@@ -263,6 +281,11 @@ export function authSettings() {
                     textInput("exceptEmailDomains", (c.exceptEmailDomains || []).join(",")),
                     "Block these domains at sign-up, comma separated.",
                 ),
+            ),
+            card(
+                "Passkeys",
+                "Discoverable WebAuthn sign-in for app users. Keep the normal password or MFA fallback.",
+                passkeyStatus,
             ),
             card(
                 "Auth Providers",
@@ -530,11 +553,41 @@ export function authSettings() {
     // --- tab: Email templates (per auth collection) --------------------------
 
     const EMAIL_TEMPLATES = [
-        { key: "verificationTemplate", label: "Confirm sign up", desc: "Sent to verify a new user's email.", get: (c) => c.verificationTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"] },
-        { key: "resetPasswordTemplate", label: "Reset password", desc: "Sent when a user asks to reset their password.", get: (c) => c.resetPasswordTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"] },
-        { key: "confirmEmailChangeTemplate", label: "Change email", desc: "Sent to confirm a new email address.", get: (c) => c.confirmEmailChangeTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"] },
-        { key: "otp", label: "One-time password", desc: "Sent with the OTP login code.", get: (c) => c.otp?.emailTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{OTP}", "{OTP_ID}"] },
-        { key: "authAlert", label: "Login alert", desc: "Sent when a login from a new device is detected.", get: (c) => c.authAlert?.emailTemplate, ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{ALERT_INFO}"] },
+        {
+            key: "verificationTemplate",
+            label: "Confirm sign up",
+            desc: "Sent to verify a new user's email.",
+            get: (c) => c.verificationTemplate,
+            ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"],
+        },
+        {
+            key: "resetPasswordTemplate",
+            label: "Reset password",
+            desc: "Sent when a user asks to reset their password.",
+            get: (c) => c.resetPasswordTemplate,
+            ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"],
+        },
+        {
+            key: "confirmEmailChangeTemplate",
+            label: "Change email",
+            desc: "Sent to confirm a new email address.",
+            get: (c) => c.confirmEmailChangeTemplate,
+            ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{TOKEN}"],
+        },
+        {
+            key: "otp",
+            label: "One-time password",
+            desc: "Sent with the OTP login code.",
+            get: (c) => c.otp?.emailTemplate,
+            ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{OTP}", "{OTP_ID}"],
+        },
+        {
+            key: "authAlert",
+            label: "Login alert",
+            desc: "Sent when a login from a new device is detected.",
+            get: (c) => c.authAlert?.emailTemplate,
+            ph: ["{APP_NAME}", "{APP_URL}", "{RECORD:email}", "{ALERT_INFO}"],
+        },
     ];
     const SAMPLE = {
         "{APP_NAME}": "NovaBase",

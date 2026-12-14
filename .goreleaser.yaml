@@ -52,6 +52,7 @@ archives:
     files:
       - LICENSE.md
       - third_party/licenses/litestream-Apache-2.0.txt
+      - third_party/licenses/go-webauthn-BSD-3-Clause.txt
       - CHANGELOG.md
 
 checksum:
