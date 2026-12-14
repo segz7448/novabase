@@ -16,6 +16,7 @@ import { schemaVisualizer } from "@/studio/schemaVisualizer";
 import { sqlEditor } from "@/studio/sqlEditor";
 import { storageSettings } from "@/studio/storageSettings";
 import { tableEditor } from "@/studio/tableEditor";
+import { workflows } from "@/studio/workflows";
 
 const SECTIONS = [
     { id: "table", label: "Table editor", icon: "ri-table-2", hint: "Spreadsheet-style row editing" },
@@ -32,7 +33,13 @@ const SECTIONS = [
     { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
     { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
     { id: "backups", label: "Backups", icon: "ri-archive-line", hint: "Create, restore and schedule backups" },
-    { id: "platform", label: "Platform", icon: "ri-apps-2-line", hint: "Every feature, its status, keys, hooks, AI guardrails" },
+    {
+        id: "platform",
+        label: "Platform",
+        icon: "ri-apps-2-line",
+        hint: "Every feature, its status, keys, hooks, AI guardrails",
+    },
+    { id: "workflows", label: "Workflows", icon: "ri-flow-chart", hint: "Durable steps, timers and approvals" },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
 ];
 
@@ -40,7 +47,7 @@ const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "api"] },
     { name: "Access", ids: ["auth", "auth-settings", "policies", "storage"] },
     { name: "Operate", ids: ["observability", "feature-flags", "logs", "realtime", "backups"] },
-    { name: "Extend", ids: ["platform", "functions", "novabase"] },
+    { name: "Extend", ids: ["platform", "functions", "workflows", "novabase"] },
 ];
 
 export function pageStudio(route) {
@@ -69,7 +76,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "sql"
+    const content = section.id == "workflows"
+        ? workflows()
+        : section.id == "sql"
         ? sqlEditor(route)
         : section.id == "realtime"
         ? realtimeViewer(route)

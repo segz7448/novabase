@@ -314,6 +314,15 @@ var instances sync.Map // core.App -> *plugin
 // Invoke runs a NovaFunction from Go code (for example a queue worker) as the
 // system, skipping the @auth check. body is exposed as ctx.body.
 func Invoke(app core.App, name string, body any) (any, error) {
+	return invoke(app, name, body, false)
+}
+
+// InvokeChecked additionally rejects explicit non-success HTTP status returns.
+func InvokeChecked(app core.App, name string, body any) (any, error) {
+	return invoke(app, name, body, true)
+}
+
+func invoke(app core.App, name string, body any, checked bool) (any, error) {
 	v, ok := instances.Load(app)
 	if !ok {
 		return nil, errors.New("functions plugin is not registered")
@@ -329,6 +338,20 @@ func Invoke(app core.App, name string, body any) (any, error) {
 	ctx := map[string]any{"method": "POST", "path": "/api/novabase/fn/" + name, "query": map[string]any{}, "headers": map[string]string{}, "body": body, "auth": nil, "secrets": p.secretsFor(f), "system": true}
 	res, err := p.run(f, ctx)
 	if m, ok := res.(map[string]any); ok {
+		if status, exists := m["status"]; checked && exists {
+			var code int64
+			switch v := status.(type) {
+			case int64:
+				code = v
+			case int:
+				code = int64(v)
+			case float64:
+				code = int64(v)
+			}
+			if code < 200 || code >= 300 {
+				return nil, errors.New("function returned a non-success status")
+			}
+		}
 		if _, has := m["body"]; has {
 			res = m["body"]
 		}
