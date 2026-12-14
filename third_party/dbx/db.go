@@ -35,6 +35,10 @@ type (
 	// while rows and err are the result of the query.
 	QueryLogFunc func(ctx context.Context, t time.Duration, sql string, rows *sql.Rows, err error)
 
+	// QueryObserveFunc receives the SQL template (never expanded parameters) and
+	// elapsed time of a completed dbx materialization (One, All, Row or Column).
+	QueryObserveFunc func(t time.Duration, template string, err error)
+
 	// ExecLogFunc is called each time when a SQL statement is executed.
 	// The "t" parameter gives the time that the SQL statement takes to execute,
 	// while result and err refer to the result of the execution.
@@ -58,7 +62,8 @@ type (
 		// Deprecated: Please use QueryLogFunc and ExecLogFunc instead.
 		PerfFunc PerfFunc
 		// QueryLogFunc is called each time when performing a SQL query that returns data.
-		QueryLogFunc QueryLogFunc
+		QueryLogFunc     QueryLogFunc
+		QueryObserveFunc QueryObserveFunc
 		// ExecLogFunc is called each time when a SQL statement is executed.
 		ExecLogFunc ExecLogFunc
 
@@ -125,14 +130,15 @@ func MustOpen(driverName, dsn string) (*DB, error) {
 // Clone makes a shallow copy of DB.
 func (db *DB) Clone() *DB {
 	db2 := &DB{
-		driverName:   db.driverName,
-		sqlDB:        db.sqlDB,
-		FieldMapper:  db.FieldMapper,
-		TableMapper:  db.TableMapper,
-		PerfFunc:     db.PerfFunc,
-		LogFunc:      db.LogFunc,
-		QueryLogFunc: db.QueryLogFunc,
-		ExecLogFunc:  db.ExecLogFunc,
+		driverName:       db.driverName,
+		sqlDB:            db.sqlDB,
+		FieldMapper:      db.FieldMapper,
+		TableMapper:      db.TableMapper,
+		PerfFunc:         db.PerfFunc,
+		LogFunc:          db.LogFunc,
+		QueryLogFunc:     db.QueryLogFunc,
+		QueryObserveFunc: db.QueryObserveFunc,
+		ExecLogFunc:      db.ExecLogFunc,
 	}
 	db2.Builder = db2.newBuilder(db.sqlDB)
 	return db2

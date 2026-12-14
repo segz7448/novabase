@@ -69,7 +69,8 @@ type Query struct {
 	// Deprecated: Please use QueryLogFunc and ExecLogFunc instead.
 	PerfFunc PerfFunc
 	// QueryLogFunc is called each time when performing a SQL query that returns data.
-	QueryLogFunc QueryLogFunc
+	QueryLogFunc     QueryLogFunc
+	QueryObserveFunc QueryObserveFunc
 	// ExecLogFunc is called each time when a SQL statement is executed.
 	ExecLogFunc ExecLogFunc
 }
@@ -78,17 +79,18 @@ type Query struct {
 func NewQuery(db *DB, executor Executor, sql string) *Query {
 	rawSQL, placeholders := db.processSQL(sql)
 	return &Query{
-		executor:     executor,
-		sql:          sql,
-		rawSQL:       rawSQL,
-		placeholders: placeholders,
-		params:       Params{},
-		ctx:          db.ctx,
-		FieldMapper:  db.FieldMapper,
-		LogFunc:      db.LogFunc,
-		PerfFunc:     db.PerfFunc,
-		QueryLogFunc: db.QueryLogFunc,
-		ExecLogFunc:  db.ExecLogFunc,
+		executor:         executor,
+		sql:              sql,
+		rawSQL:           rawSQL,
+		placeholders:     placeholders,
+		params:           Params{},
+		ctx:              db.ctx,
+		FieldMapper:      db.FieldMapper,
+		LogFunc:          db.LogFunc,
+		PerfFunc:         db.PerfFunc,
+		QueryLogFunc:     db.QueryLogFunc,
+		QueryObserveFunc: db.QueryObserveFunc,
+		ExecLogFunc:      db.ExecLogFunc,
 	}
 }
 
@@ -257,7 +259,7 @@ func (q *Query) execute() (result sql.Result, err error) {
 // the variable to be populated.
 // Note that when the query has no rows in the result set, an sql.ErrNoRows will be returned.
 func (q *Query) One(a interface{}) error {
-	return q.execWrap(func() error {
+	return q.observeMaterialization(func() error {
 		rows, err := q.Rows()
 		if err != nil {
 			return err
@@ -276,7 +278,7 @@ func (q *Query) One(a interface{}) error {
 // Refer to Rows.ScanStruct() and Rows.ScanMap() for more details on how each slice element can be.
 // If the query returns no row, the slice will be an empty slice (not nil).
 func (q *Query) All(slice interface{}) error {
-	return q.execWrap(func() error {
+	return q.observeMaterialization(func() error {
 		rows, err := q.Rows()
 		if err != nil {
 			return err
@@ -294,7 +296,7 @@ func (q *Query) All(slice interface{}) error {
 // Note that the number of the variables should match to that of the columns in the query result.
 // Note that when the query has no rows in the result set, an sql.ErrNoRows will be returned.
 func (q *Query) Row(a ...interface{}) error {
-	return q.execWrap(func() error {
+	return q.observeMaterialization(func() error {
 		rows, err := q.Rows()
 		if err != nil {
 			return err
@@ -306,7 +308,7 @@ func (q *Query) Row(a ...interface{}) error {
 // Column executes the SQL statement and populates the first column of the result into a slice.
 // Note that the parameter must be a pointer to a slice.
 func (q *Query) Column(a interface{}) error {
-	return q.execWrap(func() error {
+	return q.observeMaterialization(func() error {
 		rows, err := q.Rows()
 		if err != nil {
 			return err
@@ -357,6 +359,16 @@ func (q *Query) Rows() (rows *Rows, err error) {
 		q.PerfFunc(time.Now().Sub(start).Nanoseconds(), q.logSQL(), false)
 	}
 	return
+}
+
+func (q *Query) observeMaterialization(op func() error) error {
+	if q.QueryObserveFunc == nil {
+		return q.execWrap(op)
+	}
+	start := time.Now()
+	err := q.execWrap(op)
+	q.QueryObserveFunc(time.Since(start), q.rawSQL, err)
+	return err
 }
 
 func (q *Query) execWrap(op func() error) error {
