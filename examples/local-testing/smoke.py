@@ -25,8 +25,8 @@ class Instance:
     def __init__(self, port):
         self.port = port
 
-    def request(self, method, path, data=None, token=None, status=200, key=None):
-        headers = {"Content-Type": "application/json"}
+    def request(self, method, path, data=None, token=None, status=200, key=None, extra_headers=None):
+        headers = {"Content-Type": "application/json", **(extra_headers or {})}
         if token:
             headers["Authorization"] = token
         if key is not None:
@@ -43,7 +43,7 @@ class Instance:
             response = error
         with response:
             raw = response.read()
-            expect(response.status == status, f"{method} {path}: expected {status}, got {response.status}")
+            expect(response.status == status, f"{method} {path}: expected {status}, got {response.status}: {raw[:300]!r}")
             return json.loads(raw) if raw else None
 
     def auth(self, collection, email, password):

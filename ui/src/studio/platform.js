@@ -627,15 +627,15 @@ function versioningStatus(c) {
             `${c.file_versions} must point to an existing, visible, single-file field in a non-system collection.`,
         ];
     const sync = !c.offline_sync
-        ? ["setup", "Set NOVABASE_OFFLINE_SYNC=collection:field1,field2 and restart."]
+        ? ["setup", "Set NOVABASE_OFFLINE_SYNC=notes:title,body;tasks:title and restart."]
         : c.offline_sync_ready
         ? [
             "ready",
-            `Enabled for ${c.offline_sync}. Clients can pull revisions, submit offline edits and detect conflicts.`,
+            `Enabled for ${c.offline_sync}. Clients can list and queue creates, edits and deletes. Conflicts require review.`,
         ]
         : [
             "setup",
-            `${c.offline_sync} must name an existing base collection and visible text, boolean, number, select or date fields.`,
+            `${c.offline_sync} must name existing base collections and visible text, boolean, number, select or date fields.`,
         ];
     return { files, sync };
 }
@@ -647,6 +647,32 @@ async function versioningTab(box, setStatus) {
         t.input({ className: "studio-input", ariaLabel: label, placeholder: "Record ID", required: true });
     const recId = recordInput("File history record ID");
     const syncId = recordInput("Offline sync record ID");
+    const collection = t.select(
+        { className: "studio-input", ariaLabel: "Offline sync collection" },
+        ...String(c.offline_sync || "").split(";").filter(Boolean).map((x) => {
+            const name = x.trim().split(":")[0];
+            return t.option({ value: name }, name);
+        }),
+    );
+    const syncList = t.div({ ariaLive: "polite" });
+    const listButton = btn("Check first page", async () => {
+        listButton.disabled = true;
+        try {
+            const page = await api(`/api/novabase/sync/${encodeURIComponent(collection.value)}`);
+            const count = page.items.length;
+            syncList.replaceChildren(
+                hint(
+                    `${count} ${count === 1 ? "record" : "records"} on the first page${
+                        page.nextCursor ? " (more available)" : ""
+                    }. This preview uses Studio administrator access.`,
+                ),
+            );
+        } catch (e) {
+            syncList.replaceChildren(hint(errText(e)));
+        } finally {
+            listButton.disabled = false;
+        }
+    });
     const out = t.div({ ariaLive: "polite" });
     const syncOut = t.pre({ className: "studio-nova-out", ariaLive: "polite", textContent: "No revision loaded." });
     const historyButton = t.button({ type: "submit", className: "btn btn-primary" }, "Show history");
@@ -726,7 +752,9 @@ async function versioningTab(box, setStatus) {
         syncButton.disabled = true;
         syncOut.textContent = "Loading revision...";
         try {
-            const res = await api(`/api/novabase/offline-sync/${encodeURIComponent(id)}`);
+            const res = await api(
+                `/api/novabase/sync/${encodeURIComponent(collection.value)}/${encodeURIComponent(id)}`,
+            );
             if (seq == syncSeq) syncOut.textContent = JSON.stringify(res, null, 2);
         } catch (e) {
             if (seq == syncSeq) {
@@ -766,10 +794,13 @@ async function versioningTab(box, setStatus) {
                         pull();
                     },
                 },
+                collection,
                 syncId,
                 syncButton,
+                listButton,
             )
             : "",
+        syncList,
         sync[0] == "ready" ? syncOut : "",
         t.h3({}, "Command line tools"),
         t.pre({

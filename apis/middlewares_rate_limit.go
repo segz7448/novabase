@@ -77,10 +77,14 @@ func collectionPathRateLimit(collectionPathParam string, baseTags ...string) *ho
 // CheckRecordActionRateLimit applies the same collection action bucket used by
 // the standard record endpoints, including for equivalent plugin routes.
 func CheckRecordActionRateLimit(e *core.RequestEvent, collection *core.Collection, action string) error {
-	if action != "view" && action != "update" {
+	switch action {
+	case "view", "update":
+		return collectionRateLimit(e, collection, "record:"+action, false, action)
+	case "list":
+		return collectionRateLimit(e, collection, "record:list", true, action)
+	default:
 		return errors.New("unsupported record action for plugin rate limiting")
 	}
-	return collectionRateLimit(e, collection, "record:"+action, false, action)
 }
 
 // checkCollectionRateLimit checks whether the current request satisfy the
@@ -89,7 +93,7 @@ func CheckRecordActionRateLimit(e *core.RequestEvent, collection *core.Collectio
 // Each baseTags entry will be prefixed with the collection name and its wildcard variant.
 func checkCollectionRateLimit(e *core.RequestEvent, collection *core.Collection, baseTags ...string) error {
 	id := e.Request.Pattern
-	if len(baseTags) == 1 && (baseTags[0] == "view" || baseTags[0] == "update") {
+	if len(baseTags) == 1 && (baseTags[0] == "view" || baseTags[0] == "update" || baseTags[0] == "list") {
 		id = "record:" + baseTags[0]
 	}
 	return collectionRateLimit(e, collection, id, true, baseTags...)

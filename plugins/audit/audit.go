@@ -61,9 +61,17 @@ func Register(app core.App, config Config) error {
 			a.id = e.Auth.Id
 			a.collection = e.Auth.Collection().Name
 		}
-		p.actors.Store(e.Record, a)
-		defer p.actors.Delete(e.Record)
-		return e.Next()
+		record := e.Record
+		p.actors.Store(record, a)
+		err := e.Next()
+		// A caller-owned transaction commits after the handler returns. Keep the
+		// actor until earlier registered after-success callbacks write their log.
+		if tx := e.App.TxInfo(); tx != nil {
+			tx.OnComplete(func(error) error { p.actors.Delete(record); return nil })
+		} else {
+			p.actors.Delete(record)
+		}
+		return err
 	}
 	app.OnRecordCreateRequest().Bind(&hook.Handler[*core.RecordRequestEvent]{Func: stash, Priority: -9999})
 	app.OnRecordUpdateRequest().Bind(&hook.Handler[*core.RecordRequestEvent]{Func: stash, Priority: -9999})

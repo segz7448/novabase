@@ -1,9 +1,10 @@
-// Package offlinesync provides revision-checked edits to one opt-in collection.
+// Package offlinesync provides revision-checked offline sync for opt-in collections.
 package offlinesync
 
 import (
 	"database/sql"
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/pocketbase/dbx"
@@ -25,9 +26,11 @@ type snapshot struct {
 	Values   map[string]any `json:"values"`
 }
 
+var collectionName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,99}$`)
+
 func parseSelection(selection string) (*plugin, error) {
 	name, fieldList, ok := strings.Cut(selection, ":")
-	if !ok || name == "" || strings.HasPrefix(name, "_") || fieldList == "" {
+	if !ok || !collectionName.MatchString(name) || fieldList == "" {
 		return nil, errors.New("offline sync needs collection:field,field")
 	}
 	p := &plugin{collection: name, fields: map[string]bool{}}
@@ -43,19 +46,42 @@ func parseSelection(selection string) (*plugin, error) {
 	return p, nil
 }
 
+func parseSelections(selection string) ([]*plugin, error) {
+	parts := strings.Split(selection, ";")
+	if len(parts) > 16 {
+		return nil, errors.New("offline sync supports at most 16 collections")
+	}
+	out := make([]*plugin, 0, len(parts))
+	seen := map[string]bool{}
+	for _, part := range parts {
+		p, err := parseSelection(strings.TrimSpace(part))
+		if err != nil {
+			return nil, err
+		}
+		if seen[p.collection] {
+			return nil, errors.New("duplicate offline sync collection")
+		}
+		seen[p.collection] = true
+		out = append(out, p)
+	}
+	return out, nil
+}
+
 // ConfigurationReady checks that every selected field can be synced.
 func ConfigurationReady(app core.App, selection string) bool {
-	p, err := parseSelection(selection)
+	ps, err := parseSelections(selection)
 	if err != nil {
 		return false
 	}
-	c, err := app.FindCachedCollectionByNameOrId(p.collection)
-	if err != nil || !p.eligible(c) {
-		return false
-	}
-	for field := range p.fields {
-		if !p.writable(c, field) {
+	for _, p := range ps {
+		c, err := app.FindCachedCollectionByNameOrId(p.collection)
+		if err != nil || !p.eligible(c) {
 			return false
+		}
+		for field := range p.fields {
+			if !p.writable(c, field) {
+				return false
+			}
 		}
 	}
 	return true
@@ -66,11 +92,10 @@ func Register(app core.App, selection string) error {
 	if selection == "" {
 		return nil
 	}
-	p, err := parseSelection(selection)
+	ps, err := parseSelections(selection)
 	if err != nil {
 		return err
 	}
-	name := p.collection
 	core.EnableAtomicRecordWrites(app)
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
@@ -79,8 +104,41 @@ func Register(app core.App, selection string) error {
 		_, err := e.App.DB().NewQuery(`CREATE TABLE IF NOT EXISTS _nb_sync_revision(
   collection_id TEXT NOT NULL, record_id TEXT NOT NULL, revision TEXT NOT NULL,
   PRIMARY KEY(collection_id, record_id))`).Execute()
+		if err != nil {
+			return err
+		}
+		_, err = e.App.DB().NewQuery(`CREATE TABLE IF NOT EXISTS _nb_sync_create_receipt (
+			collection_id TEXT NOT NULL, record_id TEXT NOT NULL, actor TEXT NOT NULL,
+			digest TEXT NOT NULL, expires_at INTEGER NOT NULL,
+			PRIMARY KEY(collection_id, record_id))`).Execute()
+		if err != nil {
+			return err
+		}
+		_, err = e.App.DB().NewQuery(`CREATE INDEX IF NOT EXISTS _nb_sync_create_expires ON _nb_sync_create_receipt(expires_at)`).Execute()
 		return err
 	})
+	for _, p := range ps {
+		p.track(app)
+	}
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		legacy := e.Router.Group("/api/novabase/offline-sync/{record}").Bind(apis.RequireAuth())
+		legacy.GET("", ps[0].pull)
+		legacy.PATCH("", ps[0].patch).Bind(apis.BodyLimit(64 << 10))
+		for _, p := range ps {
+			g := e.Router.Group("/api/novabase/sync/" + p.collection).Bind(apis.RequireAuth())
+			g.GET("", p.list)
+			g.POST("", p.create).Bind(apis.BodyLimit(64 << 10))
+			g.GET("/{record}", p.pull)
+			g.PATCH("/{record}", p.patch).Bind(apis.BodyLimit(64 << 10))
+			g.DELETE("/{record}", p.remove)
+		}
+		return e.Next()
+	})
+	return nil
+}
+
+func (p *plugin) track(app core.App) {
+	name := p.collection
 	for _, pair := range []struct {
 		h       *hook.TaggedHook[*core.RecordEvent]
 		deleted bool
@@ -107,13 +165,6 @@ func Register(app core.App, selection string) error {
 			return err
 		}})
 	}
-	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		g := e.Router.Group("/api/novabase/offline-sync/{record}").Bind(apis.RequireAuth())
-		g.GET("", p.pull)
-		g.PATCH("", p.patch).Bind(apis.BodyLimit(64 << 10))
-		return e.Next()
-	})
-	return nil
 }
 
 func keys(r *core.Record) dbx.Params { return dbx.Params{"col": r.Collection().Id, "rec": r.Id} }
@@ -158,7 +209,19 @@ func (p *plugin) readable(app core.App, e *core.RequestEvent, action string) (*c
 	}
 	return r, info, nil
 }
-func (p *plugin) pack(app core.App, r *core.Record) (snapshot, error) {
+func (p *plugin) pack(app core.App, e *core.RequestEvent, r *core.Record) (snapshot, error) {
+	view := &core.RequestEvent{}
+	view.App, view.Auth, view.Request = app, e.Auth, e.Request.Clone(e.Request.Context())
+	view.SetAll(e.GetAll())
+	view.Request.Method = "GET"
+	view.Request.Body = nil
+	view.Request.ContentLength = 0
+	view.Request.TransferEncoding = nil
+	view.Request.URL.RawQuery = ""
+	view.Request.Header.Del("Content-Type")
+	if err := apis.EnrichRecord(view, r); err != nil {
+		return snapshot{}, err
+	}
 	out := snapshot{ID: r.Id, Values: map[string]any{}}
 	err := app.DB().NewQuery(`SELECT revision FROM _nb_sync_revision WHERE collection_id={:col} AND record_id={:rec}`).Bind(keys(r)).Row(&out.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -185,7 +248,7 @@ func (p *plugin) pull(e *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		out, err = p.pack(tx, r)
+		out, err = p.pack(tx, e, r)
 		return err
 	})
 	if err != nil {
@@ -220,7 +283,7 @@ func (p *plugin) patch(e *core.RequestEvent) error {
 		if ok, _ := tx.CanAccessRecord(r, &patch, r.Collection().UpdateRule); !ok {
 			return e.NotFoundError("", nil)
 		}
-		out, err = p.pack(tx, r)
+		out, err = p.pack(tx, e, r)
 		if err != nil {
 			return err
 		}
@@ -255,7 +318,7 @@ func (p *plugin) patch(e *core.RequestEvent) error {
 			out = snapshot{ID: r.Id}
 			return nil
 		}
-		out, err = p.pack(tx, re.Record)
+		out, err = p.pack(tx, e, re.Record)
 		return err
 	})
 	if err != nil {
