@@ -43,6 +43,9 @@ jobs:
       # - name: Generate jsvm types
       #   run: go run ./plugins/jsvm/internal/types/types.go
 
+      - name: Install pinned TypeScript checker
+        run: npm install --prefix "$RUNNER_TEMP/novabase-sdk-check" --no-audit --no-fund --no-save typescript@7.0.2
+
       - name: Run tests
         run: go test ./...
 
@@ -59,6 +62,7 @@ jobs:
           python3 examples/local-testing/pitr_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/workspaces_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/policy_matrix_smoke.py "$RUNNER_TEMP/novabase-integration"
+          TSC_BIN="$RUNNER_TEMP/novabase-sdk-check/node_modules/.bin/tsc" python3 examples/local-testing/typed_sdk_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/ai_guardrails_smoke.py "$RUNNER_TEMP/novabase-integration"
 
       - name: Run GoReleaser

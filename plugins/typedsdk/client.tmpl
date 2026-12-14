@@ -1,0 +1,37 @@
+export type Name = keyof Collections;
+export type Row<K extends Name> = Collections[K]["record"];
+export type Create<K extends Name> = Collections[K]["create"];
+export type Update<K extends Name> = Collections[K]["update"];
+export type ReadQuery = { page?: number; perPage?: number; filter?: string; sort?: string };
+export type Page<T> = { page: number; perPage: number; totalItems: number; totalPages: number; items: T[] };
+export class NovaBaseSDKError extends Error {
+    constructor(readonly status: number) { super(`NovaBase request failed (${status})`); this.name = "NovaBaseSDKError"; }
+}
+type Fetch = typeof globalThis.fetch;
+export function novaBaseClient(baseURL: string, options: { token?: () => string | undefined; fetch?: Fetch } = {}) {
+    const base = new URL(baseURL);
+    if (base.username || base.password || base.search || base.hash || !(
+        base.protocol === "https:" || (base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))
+    )) throw new Error("Use an HTTPS NovaBase URL (HTTP is allowed for loopback tests only).");
+    const root = base.href.replace(/\/$/, "");
+    const send = options.fetch ?? globalThis.fetch.bind(globalThis);
+    async function request<T>(method: string, collection: Name, id?: string, body?: unknown, query?: ReadQuery): Promise<T> {
+        const url = new URL(`${root}/api/collections/${encodeURIComponent(collection)}/records${id === undefined ? "" : "/" + encodeURIComponent(id)}`);
+        for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
+        const headers = new Headers();
+        const token = options.token?.();
+        if (token) headers.set("Authorization", token);
+        if (body !== undefined) headers.set("Content-Type", "application/json");
+        const response = await send(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+            credentials: "omit", cache: "no-store", redirect: "error" });
+        if (!response.ok) throw new NovaBaseSDKError(response.status);
+        return (response.status === 204 ? undefined : await response.json()) as T;
+    }
+    return {
+        list<K extends Name>(collection: K, query?: ReadQuery): Promise<Page<Row<K>>> { return request("GET", collection, undefined, undefined, query); },
+        get<K extends Name>(collection: K, id: string): Promise<Row<K>> { return request("GET", collection, id); },
+        create<K extends WritableName>(collection: K, data: NoInfer<Create<K>>): Promise<Row<K>> { return request("POST", collection, undefined, data); },
+        update<K extends WritableName>(collection: K, id: string, data: NoInfer<Update<K>>): Promise<Row<K>> { return request("PATCH", collection, id, data); },
+        remove<K extends DeletableName>(collection: K, id: string): Promise<void> { return request("DELETE", collection, id); },
+    };
+}
