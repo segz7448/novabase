@@ -39,6 +39,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Point-in-time recovery | [Embedded local SQLite WAL archive and verified offline copy](docs/point-in-time-recovery.md) | `plugins/pitr` | Studio → Backups → Point-in-time recovery |
 | SQLite recovery checks | [Migration rehearsal and backup verification](docs/sqlite-recovery.md) | `plugins/recovery` | `novabase rehearse-migrations`, `novabase verify-backup` |
 | Durable record webhooks | [SQLite transactional deliveries](docs/sqlite-record-webhooks.md) | `plugins/agenthooks`, `plugins/queues` | Stable signed delivery IDs |
+| Schema change plans | [Review Git-to-live differences without applying them](docs/schema-change-plans.md) | `plugins/schemaplan` | Studio → Schema change plan, `novabase schema-plan` |
 | Typed SDK generation | [TypeScript models and CRUD client from a NovaBase collection export](docs/typed-sdk.md) | `plugins/typedsdk` | Studio → API reference or `novabase sdk-ts` |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |
 | File version history | [Local single-file history and restore](docs/local-file-versions.md) | `plugins/fileversions` | Opt-in and retains up to ten previous versions |

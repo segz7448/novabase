@@ -13,6 +13,7 @@ import { platform } from "@/studio/platform";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { policyTests } from "@/studio/policyTests";
 import { realtimeViewer } from "@/studio/realtimeViewer";
+import { schemaPlan } from "@/studio/schemaPlan";
 import { schemaVisualizer } from "@/studio/schemaVisualizer";
 import { sqlEditor } from "@/studio/sqlEditor";
 import { storageSettings } from "@/studio/storageSettings";
@@ -38,6 +39,12 @@ const SECTIONS = [
     },
     { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
     { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
+    {
+        id: "schema-plan",
+        label: "Schema change plan",
+        icon: "ri-git-pull-request-line",
+        hint: "Review desired schema differences before changes",
+    },
     { id: "schema", label: "Schema visualizer", icon: "ri-node-tree", hint: "Collections and their relations" },
     { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
     { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
@@ -53,7 +60,7 @@ const SECTIONS = [
 ];
 
 const GROUPS = [
-    { name: "Build", ids: ["table", "sql", "schema", "api"] },
+    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "api"] },
     { name: "Access", ids: ["auth", "auth-settings", "policies", "policy-tests", "workspaces", "storage"] },
     { name: "Operate", ids: ["observability", "feature-flags", "logs", "realtime", "backups"] },
     { name: "Extend", ids: ["platform", "functions", "workflows", "novabase"] },
@@ -85,7 +92,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "policy-tests"
+    const content = section.id == "schema-plan"
+        ? schemaPlan()
+        : section.id == "policy-tests"
         ? policyTests()
         : section.id == "workspaces"
         ? workspaces()
