@@ -33,6 +33,7 @@ import (
 	"github.com/segz7448/novabase/plugins/offlinesync"
 	"github.com/segz7448/novabase/plugins/openapispec"
 	"github.com/segz7448/novabase/plugins/passwordless"
+	"github.com/segz7448/novabase/plugins/pitr"
 	"github.com/segz7448/novabase/plugins/policies"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/prompts"
@@ -206,6 +207,7 @@ func main() {
 	vectorbuckets.Register(app)
 	sqlitereplica.Register(app, app.RootCmd)
 	recovery.Register(app, app.RootCmd)
+	pitr.Register(app, app.RootCmd, os.Getenv("NOVABASE_PITR_DIR"))
 	openapispec.Register(app.RootCmd)
 	if err := offlinesync.Register(app, os.Getenv("NOVABASE_OFFLINE_SYNC")); err != nil {
 		log.Fatal(err)

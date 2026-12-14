@@ -35,6 +35,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Tamper-evident audit | Every audit entry carries a sequence number and a hash over its content and the previous hash (HMAC with `NB_AUDIT_KEY`), verified on demand | `plugins/audit` | `GET /api/novabase/audit/verify` |
 | Passwordless sign-in | Opt-in [email magic links and SMS login](docs/passwordless-sign-in.md), plus built-in Slack OAuth | `plugins/passwordless`, `tools/auth` | `/api/novabase/passwordless/{collection}` |
 | SQLite replica and extensions | [Read-only snapshot CLI](docs/sqlite-replica.md) and [embedded SQLite functions](docs/sqlite-extensions.md) | `plugins/sqlitereplica`, `core` | `novabase replica`, `nb_sha256`, `nb_lower` |
+| Point-in-time recovery | [Embedded local SQLite WAL archive and verified offline copy](docs/point-in-time-recovery.md) | `plugins/pitr` | Studio → Backups → Point-in-time recovery |
 | SQLite recovery checks | [Migration rehearsal and backup verification](docs/sqlite-recovery.md) | `plugins/recovery` | `novabase rehearse-migrations`, `novabase verify-backup` |
 | Durable record webhooks | [SQLite transactional deliveries](docs/sqlite-record-webhooks.md) | `plugins/agenthooks`, `plugins/queues` | Stable signed delivery IDs |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |

@@ -51,6 +51,7 @@ archives:
     format: zip
     files:
       - LICENSE.md
+      - third_party/licenses/litestream-Apache-2.0.txt
       - CHANGELOG.md
 
 checksum:

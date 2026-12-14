@@ -112,10 +112,17 @@ return ctx.body.input.flag && ctx.body.stepId && (ctx.body.step !== 'finish' || 
 
 
 def screenshot(root,port,token,record,run,path):
+    capture_studio(root, port, token, record, path, '#/studio/workflows',
+        "[...document.querySelectorAll('button')].find(b=>b.textContent.includes('restart-proof'))?.click()",
+        "document.body.innerText.includes('function_completed') && document.body.innerText.includes('queue_completed')")
+    print('PASS Studio workflow history read and screenshot captured')
+
+
+def capture_studio(root,port,token,record,path,route,act,ready):
     from websocket import create_connection
     cp=free_port()
     origin=f'http://{HOST}:{port}'
-    base=origin+'/_/#/studio/workflows'
+    base=origin+'/_/'+route
     proc=subprocess.Popen([os.environ.get('CHROME_BIN','google-chrome'),'--headless','--disable-dev-shm-usage','--disable-background-networking',f'--user-data-dir={root}/chrome',f'--remote-debugging-port={cp}','--window-size=940,880',base],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     ws=None
     try:
@@ -143,18 +150,13 @@ def screenshot(root,port,token,record,run,path):
         time.sleep(.35)
         js('localStorage.setItem("__pb_superusers__/_",'+json.dumps(json.dumps({'token':token,'record':record}))+')')
         cmd('Page.navigate',{'url':base}); time.sleep(.7)
-        for _ in range(50):
-            if js("Boolean([...document.querySelectorAll('button')].find(b=>b.textContent.includes('restart-proof'))?.click() ?? document.body.innerText.includes('function_completed'))"):
-                break
-            time.sleep(.1)
         for _ in range(60):
-            if js("document.body.innerText.includes('function_completed') && document.body.innerText.includes('queue_completed')"):
-                break
-            time.sleep(.1)
-        else: raise RuntimeError('Studio did not display the completed workflow')
+            if js(ready): break
+            js(act)
+            time.sleep(.12)
+        else: raise RuntimeError('Studio did not display the verified result')
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(base64.b64decode(cmd('Page.captureScreenshot',{'format':'png'})['data']))
-        print('PASS Studio workflow history read and screenshot captured')
     finally:
         if ws: ws.close()
         proc.terminate(); proc.wait(timeout=5)
