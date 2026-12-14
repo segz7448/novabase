@@ -1,0 +1,23 @@
+{
+  "schema": [{
+    "name": "matrix_notes", "type": "base",
+    "listRule": "@request.auth.id != '' && owner = @request.auth.id",
+    "viewRule": "@request.auth.id != '' && owner = @request.auth.id",
+    "createRule": "@request.auth.id != '' && @request.body.owner = @request.auth.id",
+    "updateRule": "@request.auth.id != '' && owner = @request.auth.id && @request.body.owner:changed = false",
+    "deleteRule": "@request.auth.id != '' && owner = @request.auth.id",
+    "fields": [{"name":"owner","type":"text","required":true},{"name":"title","type":"text","required":true},{"name":"internal","type":"text","hidden":true}]
+  }],
+  "subjects": [{"name":"owner","collection":"users","id":"testowner000001"},{"name":"other","collection":"users","id":"testother000001"}],
+  "fixtures": [{"collection":"matrix_notes","id":"testnote0000001","values":{"owner":"testowner000001","title":"Private note","internal":"synthetic private field"}}],
+  "cases": [
+    {"name":"Owner sees their note","as":"owner","collection":"matrix_notes","method":"GET","status":200,"ids":["testnote0000001"]},
+    {"name":"Guest sees no records","as":"guest","collection":"matrix_notes","method":"GET","status":200,"ids":[]},
+    {"name":"Other user cannot open note","as":"other","collection":"matrix_notes","method":"GET","id":"testnote0000001","status":404},
+    {"name":"Owner can read, but hidden field stays hidden","as":"owner","collection":"matrix_notes","method":"GET","id":"testnote0000001","status":200,"fields":{"title":"Private note"},"absent":["internal"]},
+    {"name":"Other user cannot assign ownership to owner","as":"other","collection":"matrix_notes","method":"POST","body":{"owner":"testowner000001","title":"Denied"},"status":400},
+    {"name":"Owner can edit their note","as":"owner","collection":"matrix_notes","method":"PATCH","id":"testnote0000001","body":{"title":"Revised"},"status":200,"fields":{"title":"Revised"}},
+    {"name":"Other user cannot delete note","as":"other","collection":"matrix_notes","method":"DELETE","id":"testnote0000001","status":404},
+    {"name":"Owner can delete note","as":"owner","collection":"matrix_notes","method":"DELETE","id":"testnote0000001","status":204}
+  ]
+}

@@ -43,6 +43,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Offline sync | [Opt-in offline lists and revision-checked creates, edits and deletes](docs/offline-sync.md) | `plugins/offlinesync`, browser SDK | Configure up to 16 base collections |
 | Vector buckets | Separate, owner-scoped [vector storage and search](docs/vector-buckets.md) | `plugins/vectorbuckets` | `/api/novabase/vector-buckets` |
 | Teams and workspaces | [Tenant-scoped JSON documents, private files and team roles](docs/workspaces.md) | `plugins/workspaces` | Studio → Workspaces |
+| Policy test matrix | [Test access rules against real CRUD routes with synthetic fixtures](docs/policy-test-matrix.md) | `plugins/policytest` | Studio → Policy tests, `novabase policy-test MATRIX` |
 | Policy templates and roles | [Reviewable collection rules and managed role assignments](docs/policy-templates.md) | `plugins/policies` | `/api/novabase/policy-templates`, `_nb_roles` |
 | Presence | Authenticated who-is-online with [room access rules](docs/presence.md) | `plugins/presence` | `GET /api/novabase/presence/{room}`, subscribe to `novabase/presence/{room}` |
 | Full-text search | Ranked SQLite FTS5 search that respects list rules and hidden fields | `plugins/fts` | `GET /api/novabase/search/{collection}?q=term` |

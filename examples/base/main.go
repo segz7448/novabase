@@ -35,6 +35,7 @@ import (
 	"github.com/segz7448/novabase/plugins/passwordless"
 	"github.com/segz7448/novabase/plugins/pitr"
 	"github.com/segz7448/novabase/plugins/policies"
+	"github.com/segz7448/novabase/plugins/policytest"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/queues"
@@ -151,6 +152,7 @@ func main() {
 	// who is online (realtime presence)
 	presence.MustRegister(app)
 	policies.MustRegister(app)
+	policytest.Register(app, app.RootCmd)
 	passwordlessConfig, err := passwordless.ConfigFromEnvironment(os.Getenv)
 	if err != nil {
 		log.Fatal(err)

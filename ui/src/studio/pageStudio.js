@@ -11,6 +11,7 @@ import { novaFeatures } from "@/studio/novaFeatures";
 import { observability } from "@/studio/observability";
 import { platform } from "@/studio/platform";
 import { policiesEditor } from "@/studio/policiesEditor";
+import { policyTests } from "@/studio/policyTests";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { schemaVisualizer } from "@/studio/schemaVisualizer";
 import { sqlEditor } from "@/studio/sqlEditor";
@@ -29,6 +30,12 @@ const SECTIONS = [
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
     { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
     { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
+    {
+        id: "policy-tests",
+        label: "Policy tests",
+        icon: "ri-list-check-3",
+        hint: "Run saved CRUD rules using synthetic fixtures",
+    },
     { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
     { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
     { id: "schema", label: "Schema visualizer", icon: "ri-node-tree", hint: "Collections and their relations" },
@@ -47,7 +54,7 @@ const SECTIONS = [
 
 const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "api"] },
-    { name: "Access", ids: ["auth", "auth-settings", "policies", "workspaces", "storage"] },
+    { name: "Access", ids: ["auth", "auth-settings", "policies", "policy-tests", "workspaces", "storage"] },
     { name: "Operate", ids: ["observability", "feature-flags", "logs", "realtime", "backups"] },
     { name: "Extend", ids: ["platform", "functions", "workflows", "novabase"] },
 ];
@@ -78,7 +85,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "workspaces"
+    const content = section.id == "policy-tests"
+        ? policyTests()
+        : section.id == "workspaces"
         ? workspaces()
         : section.id == "workflows"
         ? workflows()
