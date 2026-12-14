@@ -17,6 +17,7 @@ import { sqlEditor } from "@/studio/sqlEditor";
 import { storageSettings } from "@/studio/storageSettings";
 import { tableEditor } from "@/studio/tableEditor";
 import { workflows } from "@/studio/workflows";
+import { workspaces } from "@/studio/workspaces";
 
 const SECTIONS = [
     { id: "table", label: "Table editor", icon: "ri-table-2", hint: "Spreadsheet-style row editing" },
@@ -24,6 +25,7 @@ const SECTIONS = [
     { id: "realtime", label: "Realtime", icon: "ri-broadcast-line", hint: "Watch live record events" },
     { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
+    { id: "workspaces", label: "Workspaces", icon: "ri-team-line", hint: "Teams, tenant records and private files" },
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
     { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
     { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
@@ -45,7 +47,7 @@ const SECTIONS = [
 
 const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "api"] },
-    { name: "Access", ids: ["auth", "auth-settings", "policies", "storage"] },
+    { name: "Access", ids: ["auth", "auth-settings", "policies", "workspaces", "storage"] },
     { name: "Operate", ids: ["observability", "feature-flags", "logs", "realtime", "backups"] },
     { name: "Extend", ids: ["platform", "functions", "workflows", "novabase"] },
 ];
@@ -76,7 +78,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "workflows"
+    const content = section.id == "workspaces"
+        ? workspaces()
+        : section.id == "workflows"
         ? workflows()
         : section.id == "sql"
         ? sqlEditor(route)
