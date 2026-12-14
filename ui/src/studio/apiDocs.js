@@ -5,6 +5,8 @@
 // Rendered as a page, not a modal: collection picker on top, operations
 // nav on the left, doc content on the right.
 
+import { aggregatePreview } from "@/studio/aggregatePreview";
+
 function buildDocs(collection, setTab) {
     const docs = {
         "List/Search": async (c) => {
@@ -16,6 +18,8 @@ function buildDocs(collection, setTab) {
             return docsView(c);
         },
     };
+
+    if (collection.type == "base") docs["Aggregates"] = aggregatePreview;
 
     if (collection.type != "view") {
         docs["Create"] = async (c) => {

@@ -207,6 +207,12 @@ func main() {
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
 	stats.MustRegister(app)
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		if err := apis.BindRecordAggregates(e.Router, os.Getenv("NOVABASE_AGGREGATES")); err != nil {
+			return err
+		}
+		return e.Next()
+	})
 	traceRate := 0
 	if raw := os.Getenv("NOVABASE_TRACE_PERCENT"); raw != "" {
 		n, parseErr := strconv.Atoi(raw)
