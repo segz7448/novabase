@@ -16,6 +16,7 @@ import { realtimeViewer } from "@/studio/realtimeViewer";
 import { schemaPlan } from "@/studio/schemaPlan";
 import { schemaVisualizer } from "@/studio/schemaVisualizer";
 import { sqlEditor } from "@/studio/sqlEditor";
+import { sqliteAdvisor } from "@/studio/sqliteAdvisor";
 import { storageSettings } from "@/studio/storageSettings";
 import { tableEditor } from "@/studio/tableEditor";
 import { workflows } from "@/studio/workflows";
@@ -47,6 +48,12 @@ const SECTIONS = [
     },
     { id: "schema", label: "Schema visualizer", icon: "ri-node-tree", hint: "Collections and their relations" },
     { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
+    {
+        id: "sqlite-advisor",
+        label: "SQLite advisor",
+        icon: "ri-speed-up-line",
+        hint: "Observed read latency and index candidates",
+    },
     { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
     { id: "backups", label: "Backups", icon: "ri-archive-line", hint: "Create, restore and schedule backups" },
     {
@@ -62,7 +69,7 @@ const SECTIONS = [
 const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "api"] },
     { name: "Access", ids: ["auth", "auth-settings", "policies", "policy-tests", "workspaces", "storage"] },
-    { name: "Operate", ids: ["observability", "feature-flags", "logs", "realtime", "backups"] },
+    { name: "Operate", ids: ["observability", "sqlite-advisor", "feature-flags", "logs", "realtime", "backups"] },
     { name: "Extend", ids: ["platform", "functions", "workflows", "novabase"] },
 ];
 
@@ -92,7 +99,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "schema-plan"
+    const content = section.id == "sqlite-advisor"
+        ? sqliteAdvisor()
+        : section.id == "schema-plan"
         ? schemaPlan()
         : section.id == "policy-tests"
         ? policyTests()

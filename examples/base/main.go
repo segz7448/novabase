@@ -43,6 +43,7 @@ import (
 	"github.com/segz7448/novabase/plugins/recovery"
 	"github.com/segz7448/novabase/plugins/sandbox"
 	"github.com/segz7448/novabase/plugins/schemaplan"
+	"github.com/segz7448/novabase/plugins/sqliteadvisor"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
 	"github.com/segz7448/novabase/plugins/stats"
 	"github.com/segz7448/novabase/plugins/turbo"
@@ -60,7 +61,9 @@ import (
 func main() {
 	// keep more warm database connections: under many concurrent requests the
 	// default of 15 idle connections makes the pool open and close connections
+	advisor := sqliteadvisor.New(os.Getenv("NOVABASE_SQLITE_ADVISOR") == "1")
 	app := novabase.NewWithConfig(novabase.Config{
+		DBConnect:        advisor.Connect,
 		DefaultDev:       strings.HasPrefix(os.Args[0], os.TempDir()+"/go-build"),
 		DataMaxIdleConns: 64,
 		AuxMaxIdleConns:  8,
@@ -221,6 +224,7 @@ func main() {
 	openapispec.Register(app.RootCmd)
 	typedsdk.Register(app, app.RootCmd)
 	schemaplan.Register(app, app.RootCmd)
+	advisor.Register(app)
 	if err := offlinesync.Register(app, os.Getenv("NOVABASE_OFFLINE_SYNC")); err != nil {
 		log.Fatal(err)
 	}

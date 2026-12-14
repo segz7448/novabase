@@ -1,0 +1,7 @@
+# SQLite performance advisor
+
+Set `NOVABASE_SQLITE_ADVISOR=1` before starting NovaBase. Open **Studio > Operate > SQLite advisor**, or call `GET /api/novabase/sqlite-advisor` with a superuser token. It is off by default. It uses the existing primary SQLite database and requires no accounts or services.
+
+The advisor measures completed database reads (including row materialization, excluding response serialization and HTTP cache hits). It groups simple, parameterized, single-field equality filters by collection and field. It does not store SQL text, bound values, usernames, or raw SQLite plan text. It does not make suggestions about views, hidden/system fields, joins, permission predicates, sorts, complex filters, or unrecognized query shapes. The report shows up to 20 recognized patterns, once each has at least five observed reads. Groups are bounded to 256 per process; p95 uses each group's most recent 128 timings. A restart clears the samples. The report counts recognized reads it had to skip after reaching the group limit.
+
+Plans are recalculated on refresh with SQLite's read-only `EXPLAIN QUERY PLAN`, using a representative equality probe. This is not a replay of the original query or parameter. A full scan on the probe produces a candidate `CREATE INDEX` statement; a probe already using an index produces no candidate. Review the write and storage tradeoff, benchmark with representative data, and apply any chosen change as a reviewed migration so your schema history stays accurate. The advisor never applies a change.

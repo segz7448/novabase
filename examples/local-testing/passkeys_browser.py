@@ -2,10 +2,13 @@
 """Exercise real Chromium WebAuthn with an isolated virtual CTAP2 authenticator."""
 import argparse
 import base64
+from contextlib import contextmanager
+import errno
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -17,8 +20,44 @@ from workflows_smoke import free_port,capture_studio
 from websocket import create_connection
 
 
+@contextmanager
+def temporary_fixture():
+ # Chrome helpers can still finish a filesystem operation after the main
+ # process exits. Retry only that specific removal race, without swallowing
+ # a real cleanup error or marking an uncompleted test as passing.
+ root=tempfile.mkdtemp(prefix='novabase-webauthn-')
+ try:
+  yield root
+ finally:
+  deadline=time.monotonic()+4
+  while True:
+   try:
+    shutil.rmtree(root)
+    break
+   except FileNotFoundError:
+    if not os.path.exists(root):break
+    if time.monotonic()>=deadline:raise
+   except OSError as failure:
+    if failure.errno!=errno.ENOTEMPTY or time.monotonic()>=deadline:raise
+   time.sleep(.08)
+
+
+def stop_chrome(chrome,ws):
+ if ws:
+  try:
+   ws.send(json.dumps({'id':2147483647,'method':'Browser.close'}))
+  except OSError:pass
+  finally:ws.close()
+ if chrome:
+  try:chrome.wait(timeout=2 if ws else 0)
+  except subprocess.TimeoutExpired:
+   chrome.terminate()
+   try:chrome.wait(timeout=4)
+   except subprocess.TimeoutExpired:chrome.kill();chrome.wait(timeout=4)
+
+
 def run(binary,shot):
- with tempfile.TemporaryDirectory() as tmp:
+ with temporary_fixture() as tmp:
   root=Path(tmp);port=free_port();cp=free_port();api=Instance(port);origin=f'http://localhost:{port}';prefix='/api/novabase/passkeys/users'
   password=secrets.token_hex(20);mail='passkey-admin@example.test'; usermail='passkey-user@example.test'
   env={**os.environ,'NOVABASE_PASSKEY_ORIGIN':origin,'NOVABASE_PASSKEY_COLLECTIONS':'users'}
@@ -52,7 +91,7 @@ def run(binary,shot):
    req('POST',prefix+'/login/begin',{},403,at='https://wrong.example.test')
    req('POST','/api/novabase/passkeys/_superusers/login/begin',{},404)
    req('POST','/api/novabase/passkeys/not_enabled/login/begin',{},404)
-   chrome=subprocess.Popen([os.environ.get('CHROME_BIN','google-chrome'),'--headless','--disable-dev-shm-usage','--disable-background-networking',f'--user-data-dir={root}/chrome',f'--remote-debugging-port={cp}','--window-size=780,790',origin+'/passkeys-test.html'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+   chrome=subprocess.Popen([os.environ.get('CHROME_BIN','google-chrome'),'--headless','--disable-dev-shm-usage','--disable-background-networking',f'--user-data-dir={root}/webauthn-chrome',f'--remote-debugging-port={cp}','--window-size=780,790',origin+'/passkeys-test.html'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
    for _ in range(100):
     try:
      with urlopen(f'http://{HOST}:{cp}/json/list',timeout=1) as res: tab=next(x for x in json.load(res) if x['type']=='page');break
@@ -116,17 +155,16 @@ def run(binary,shot):
    if shot:
     shot.parent.mkdir(parents=True,exist_ok=True);shot.write_bytes(base64.b64decode(call('Page.captureScreenshot',{'format':'png'})['data']))
     who=api.request('GET','/api/collections/_superusers/records',token=admin)['items'][0]
-    ws.close();ws=None;chrome.terminate();chrome.wait(timeout=6);chrome=None
+    stop_chrome(chrome,ws);ws=None;chrome=None
     capture_studio(root,port,admin,who,shot.with_name('nova-passkey-studio.png'),'#/studio/auth-settings',
       "const s=document.querySelector('select'); if(s){const o=[...s.options].find(x=>x.text.includes('users')&&!x.text.includes('super'));if(o&&s.value!==o.value){s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}));}}",
       "(()=>{const e=[...document.querySelectorAll('p')].find(x=>x.textContent.includes('Passkey sign-in enabled for users'));if(e)e.scrollIntoView({block:'center'});return !!e;})()")
-   print('PASS passkeys: browser CTAP2 enrollment/login; wrong password, origin, replay, missing user verification and expiry denied; shared lockout; AuthRule; distinct MFA; revocation and password fallback')
   except BaseException:
    log.flush(); print((root/'server.log').read_text()[-1400:]);raise
   finally:
-   if ws:ws.close()
-   if chrome:chrome.terminate();chrome.wait(timeout=6)
-   proc.terminate();proc.wait(timeout=7);log.close()
+   try:stop_chrome(chrome,ws)
+   finally:proc.terminate();proc.wait(timeout=7);log.close()
+ print('PASS passkeys: browser CTAP2 enrollment/login; wrong password, origin, replay, missing user verification and expiry denied; shared lockout; AuthRule; distinct MFA; revocation and password fallback')
 
 if __name__=='__main__':
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('binary');p.add_argument('--screenshot',type=Path);a=p.parse_args();run(Path(a.binary).resolve(strict=True),a.screenshot)
