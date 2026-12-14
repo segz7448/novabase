@@ -9,6 +9,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/requesttrace"
 	"github.com/segz7448/novabase/tools/types"
 )
 
@@ -68,6 +69,8 @@ func (p *plugin) pumpInternal() {
 			defer func() { p.mu.Lock(); p.running[name]--; p.mu.Unlock() }()
 			ctx, cancel := context.WithTimeout(context.Background(), conf.Timeout)
 			defer cancel()
+			ctx = requesttrace.Attach(ctx, p.app, jobToken(job))
+			ctx, done := requesttrace.Start(ctx, "queue", job.GetInt("attempts"))
 			var result any
 			var err error
 			func() {
@@ -79,6 +82,11 @@ func (p *plugin) pumpInternal() {
 				result, err = conf.Handler(ctx, job)
 			}()
 			p.finish(job, result, err)
+			if err != nil {
+				done(500)
+			} else {
+				done(200)
+			}
 		}()
 	}
 }

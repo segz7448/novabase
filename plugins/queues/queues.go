@@ -31,6 +31,7 @@ package queues
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +46,7 @@ import (
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/functions"
+	"github.com/segz7448/novabase/plugins/requesttrace"
 	"github.com/segz7448/novabase/tools/types"
 )
 
@@ -68,6 +70,7 @@ type Options struct {
 	Priority    float64
 	MaxAttempts int
 	DedupeKey   string
+	Trace       requesttrace.Token
 }
 
 var instances sync.Map
@@ -142,6 +145,8 @@ func (p *plugin) ensureCollections() error {
 			&core.DateField{Name: "run_at"},
 			&core.DateField{Name: "locked_until"},
 			&core.TextField{Name: "dedupe_key"},
+			&core.TextField{Name: "trace_id", Hidden: true, Max: 32},
+			&core.TextField{Name: "trace_parent", Hidden: true, Max: 32},
 			&core.TextField{Name: "last_error"},
 			&core.JSONField{Name: "result", MaxSize: 2 << 20},
 			&core.AutodateField{Name: "created", OnCreate: true},
@@ -150,6 +155,21 @@ func (p *plugin) ensureCollections() error {
 		c.AddIndex("idx_nb_jobs_pick", false, "queue, status, run_at", "")
 		if err := p.app.Save(c); err != nil {
 			return err
+		}
+	} else {
+		c, err := p.app.FindCollectionByNameOrId(JobsCollection)
+		if err != nil {
+			return err
+		}
+		if c.Fields.GetByName("trace_id") == nil || c.Fields.GetByName("trace_parent") == nil {
+			for _, name := range []string{"trace_id", "trace_parent"} {
+				if c.Fields.GetByName(name) == nil {
+					c.Fields.Add(&core.TextField{Name: name, Hidden: true, Max: 32})
+				}
+			}
+			if err := p.app.Save(c); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -224,6 +244,8 @@ func enqueue(app core.App, queue string, payload any, o Options, config *core.Re
 	r.Set("max_attempts", max)
 	r.Set("run_at", types.NowDateTime().Add(o.Delay))
 	r.Set("dedupe_key", o.DedupeKey)
+	r.Set("trace_id", o.Trace.Trace)
+	r.Set("trace_parent", o.Trace.Span)
 	if err := app.Save(r); err != nil {
 		return nil, err
 	}
@@ -343,7 +365,20 @@ func (p *plugin) loop() {
 	}
 }
 
+func jobToken(job *core.Record) requesttrace.Token {
+	return requesttrace.Token{Trace: job.GetString("trace_id"), Span: job.GetString("trace_parent")}
+}
+
 func (p *plugin) runHandler(job *core.Record, ht, target string, timeout time.Duration) (res any, err error) {
+	ctx := requesttrace.Attach(context.Background(), p.app, jobToken(job))
+	ctx, done := requesttrace.Start(ctx, "queue", job.GetInt("attempts"))
+	defer func() {
+		if err != nil {
+			done(500)
+		} else {
+			done(200)
+		}
+	}()
 	var payload any
 	if raw := job.GetString("payload"); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &payload)
@@ -355,10 +390,13 @@ func (p *plugin) runHandler(job *core.Record, ht, target string, timeout time.Du
 	}()
 	switch ht {
 	case "function":
-		return functions.Invoke(p.app, target, payload)
+		return functions.InvokeWithContext(ctx, p.app, target, payload)
 	case "webhook":
+		ctx, finish := requesttrace.Start(ctx, "queue-webhook", job.GetInt("attempts"))
+		status := 0
+		defer func() { finish(status) }()
 		body, _ := json.Marshal(payload)
-		req, err := http.NewRequest("POST", target, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, "POST", target, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
@@ -371,6 +409,7 @@ func (p *plugin) runHandler(job *core.Record, ht, target string, timeout time.Du
 			return nil, err
 		}
 		defer resp.Body.Close()
+		status = resp.StatusCode
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
 			return nil, fmt.Errorf("webhook returned %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
@@ -407,7 +446,7 @@ func (p *plugin) enqueueHTTP(e *core.RequestEvent) error {
 		return e.BadRequestError("Invalid body.", err)
 	}
 	r, err := p.enqueue(e.Request.PathValue("queue"), in.Payload, Options{
-		Delay: time.Duration(in.Delay * float64(time.Second)), Priority: in.Priority, MaxAttempts: in.MaxAttempts, DedupeKey: in.DedupeKey,
+		Delay: time.Duration(in.Delay * float64(time.Second)), Priority: in.Priority, MaxAttempts: in.MaxAttempts, DedupeKey: in.DedupeKey, Trace: requesttrace.TokenFrom(e.Request.Context()),
 	})
 	if err != nil {
 		return e.BadRequestError(err.Error(), nil)

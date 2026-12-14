@@ -28,6 +28,7 @@
 package functions
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +52,7 @@ import (
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/jsvm"
+	"github.com/segz7448/novabase/plugins/requesttrace"
 )
 
 // Config is the plugin configuration.
@@ -242,9 +244,15 @@ func (p *plugin) list(e *core.RequestEvent) error {
 }
 
 // run executes the function with the given ctx and returns its raw result.
-func (p *plugin) run(f *fn, ctx map[string]any) (result any, err error) {
+func (p *plugin) run(f *fn, execution context.Context, ctx map[string]any) (result any, err error) {
 	vm := p.vms.Get().(*goja.Runtime)
 	defer p.vms.Put(vm)
+	if requesttrace.TokenFrom(execution).Trace != "" {
+		prior := vm.Get("$app")
+		// Scope writes to this execution without changing app behavior for other calls.
+		vm.Set("$app", &traceApp{App: p.app, ctx: context.WithoutCancel(execution)})
+		defer vm.Set("$app", prior)
+	}
 	if f.egress != nil {
 		if ho, ok := vm.Get("$http").(*goja.Object); ok {
 			orig := ho.Get("send")
@@ -314,15 +322,20 @@ var instances sync.Map // core.App -> *plugin
 // Invoke runs a NovaFunction from Go code (for example a queue worker) as the
 // system, skipping the @auth check. body is exposed as ctx.body.
 func Invoke(app core.App, name string, body any) (any, error) {
-	return invoke(app, name, body, false)
+	return invoke(context.Background(), app, name, body, false)
 }
 
 // InvokeChecked additionally rejects explicit non-success HTTP status returns.
 func InvokeChecked(app core.App, name string, body any) (any, error) {
-	return invoke(app, name, body, true)
+	return invoke(context.Background(), app, name, body, true)
 }
 
-func invoke(app core.App, name string, body any, checked bool) (any, error) {
+// InvokeWithContext associates a queue execution with its parent trace, when sampled.
+func InvokeWithContext(ctx context.Context, app core.App, name string, body any) (any, error) {
+	return invoke(ctx, app, name, body, false)
+}
+
+func invoke(execution context.Context, app core.App, name string, body any, checked bool) (any, error) {
 	v, ok := instances.Load(app)
 	if !ok {
 		return nil, errors.New("functions plugin is not registered")
@@ -336,11 +349,17 @@ func invoke(app core.App, name string, body any, checked bool) (any, error) {
 		return nil, err
 	}
 	ctx := map[string]any{"method": "POST", "path": "/api/novabase/fn/" + name, "query": map[string]any{}, "headers": map[string]string{}, "body": body, "auth": nil, "secrets": p.secretsFor(f), "system": true}
-	res, err := p.run(f, ctx)
+	execution, stop := requesttrace.Start(execution, "function", 0)
+	status := 200
+	defer func() { stop(status) }()
+	res, err := p.run(f, execution, ctx)
+	if err != nil {
+		status = 500
+	}
 	if m, ok := res.(map[string]any); ok {
-		if status, exists := m["status"]; checked && exists {
+		if reported, exists := m["status"]; exists {
 			var code int64
-			switch v := status.(type) {
+			switch v := reported.(type) {
 			case int64:
 				code = v
 			case int:
@@ -348,7 +367,10 @@ func invoke(app core.App, name string, body any, checked bool) (any, error) {
 			case float64:
 				code = int64(v)
 			}
-			if code < 200 || code >= 300 {
+			if err == nil && code >= 100 && code <= 599 {
+				status = int(code)
+			}
+			if checked && (code < 200 || code >= 300) {
 				return nil, errors.New("function returned a non-success status")
 			}
 		}
@@ -434,7 +456,10 @@ func (p *plugin) call(e *core.RequestEvent) error {
 	}
 
 	started := time.Now()
-	result, err := p.run(f, ctx)
+	execution, stop := requesttrace.Start(e.Request.Context(), "function", 0)
+	traceStatus := 500
+	defer func() { stop(traceStatus) }()
+	result, err := p.run(f, execution, ctx)
 	took := time.Since(started)
 	e.Response.Header().Set("X-NovaBase-Fn-Time", took.Round(time.Millisecond).String())
 	if err != nil {
@@ -458,7 +483,9 @@ func (p *plugin) call(e *core.RequestEvent) error {
 				}
 				if h, ok := m["headers"].(map[string]any); ok {
 					for k, v := range h {
-						e.Response.Header().Set(k, fmt.Sprint(v))
+						if !strings.EqualFold(k, requesttrace.Header) {
+							e.Response.Header().Set(k, fmt.Sprint(v))
+						}
 					}
 				}
 				result = m["body"]
@@ -469,8 +496,10 @@ func (p *plugin) call(e *core.RequestEvent) error {
 		status = http.StatusOK
 	}
 	if result == nil {
+		traceStatus = http.StatusNoContent
 		return e.NoContent(http.StatusNoContent)
 	}
+	traceStatus = status
 	return e.JSON(status, result)
 }
 
@@ -488,4 +517,20 @@ func egressAllowed(allowed []string, rawURL string) error {
 		}
 	}
 	return fmt.Errorf("egress blocked: host %q is not in this function's @egress allowlist", h)
+}
+
+// traceApp preserves the application API while passing the function span through
+// direct synchronous record writes performed by an existing JavaScript function.
+type traceApp struct {
+	core.App
+	ctx context.Context
+}
+
+func (a *traceApp) Save(m core.Model) error { return a.App.SaveWithContext(a.ctx, m) }
+func (a *traceApp) SaveNoValidate(m core.Model) error {
+	return a.App.SaveNoValidateWithContext(a.ctx, m)
+}
+func (a *traceApp) Delete(m core.Model) error { return a.App.DeleteWithContext(a.ctx, m) }
+func (a *traceApp) RunInTransaction(f func(core.App) error) error {
+	return a.App.RunInTransaction(func(tx core.App) error { return f(&traceApp{App: tx, ctx: a.ctx}) })
 }

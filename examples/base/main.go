@@ -6,6 +6,7 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ import (
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/recovery"
+	"github.com/segz7448/novabase/plugins/requesttrace"
 	"github.com/segz7448/novabase/plugins/sandbox"
 	"github.com/segz7448/novabase/plugins/schemaplan"
 	"github.com/segz7448/novabase/plugins/sqliteadvisor"
@@ -205,6 +207,17 @@ func main() {
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
 	stats.MustRegister(app)
+	traceRate := 0
+	if raw := os.Getenv("NOVABASE_TRACE_PERCENT"); raw != "" {
+		n, parseErr := strconv.Atoi(raw)
+		if parseErr != nil {
+			log.Fatal("NOVABASE_TRACE_PERCENT must be 0-100")
+		}
+		traceRate = n
+	}
+	if err := requesttrace.Register(app, traceRate); err != nil {
+		log.Fatal(err)
+	}
 	logmonitors.MustRegister(app)
 
 	// per-IP login throttling (no captcha)
