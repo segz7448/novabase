@@ -74,6 +74,7 @@ jobs:
           python3 examples/local-testing/sqlite_advisor_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/request_traces_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/aggregates_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/prompt_regressions_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/ai_guardrails_smoke.py "$RUNNER_TEMP/novabase-integration"
 
       - name: Run GoReleaser

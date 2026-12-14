@@ -79,6 +79,9 @@ func MustRegister(app core.App) {
 		e.Router.POST("/api/novabase/prompts/{name}", p.add)
 		e.Router.GET("/api/novabase/prompts/{name}", p.get)
 		e.Router.POST("/api/novabase/prompts/{name}/render", p.render)
+		if err := p.registerRegression(e); err != nil {
+			return err
+		}
 		return e.Next()
 	})
 }
