@@ -89,6 +89,51 @@ function buildDocs(collection, setTab) {
     return docs;
 }
 
+function typedSDKAction() {
+    const panel = t.div({ ariaLive: "polite" });
+    const generate = t.button({
+        type: "button",
+        className: "btn outline",
+        onclick: async () => {
+            generate.disabled = true;
+            panel.replaceChildren(t.p({ className: "txt-hint" }, "Generating SDK from current collections..."));
+            try {
+                const response = await fetch(app.pb.buildURL("/api/novabase/sdk/typescript"), {
+                    credentials: "omit",
+                    redirect: "error",
+                    cache: "no-store",
+                    headers: { Authorization: app.pb.authStore.token },
+                });
+                if (!response.ok) throw new Error(`SDK generation failed (${response.status}).`);
+                const source = await response.text();
+                const save = t.button({
+                    type: "button",
+                    className: "btn btn-primary",
+                    onclick: () => {
+                        const url = URL.createObjectURL(new Blob([source], { type: "text/plain" }));
+                        t.a({ href: url, download: "novabase.generated.ts" }).click();
+                        setTimeout(() => URL.revokeObjectURL(url), 3000);
+                    },
+                }, "Download TypeScript");
+                panel.replaceChildren(
+                    t.h3({}, "Generated TypeScript SDK"),
+                    t.p(
+                        { className: "txt-hint" },
+                        "App collection records, create/update contracts and JSON CRUD client. Access rules still apply.",
+                    ),
+                    save,
+                    t.pre({ className: "studio-nova-out", textContent: source.split("\n").slice(0, 40).join("\n") }),
+                );
+            } catch (e) {
+                panel.replaceChildren(t.p({ className: "txt-hint" }, e?.response?.message || e.message));
+            } finally {
+                generate.disabled = false;
+            }
+        },
+    }, "Generate TypeScript SDK");
+    return t.section({ className: "studio-settings-card" }, generate, panel);
+}
+
 export function apiDocs() {
     const state = {
         collections: [],
@@ -198,6 +243,7 @@ export function apiDocs() {
             t.span({ className: "txt-hint" }, "Collection:"),
             selectEl,
         ),
+        typedSDKAction(),
         t.div(
             { className: "studio-apidocs-body" },
             t.aside({ className: "api-preview-sidebar studio-apidocs-sidebar" }, navEl),
