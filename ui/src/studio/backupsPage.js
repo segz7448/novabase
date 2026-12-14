@@ -16,6 +16,7 @@ const TABS = [
     { key: "list", label: "Backups" },
     { key: "scheduled", label: "Scheduled" },
     { key: "s3", label: "S3 offloading" },
+    { key: "pitr", label: "Point-in-time recovery" },
 ];
 
 function formatBytes(n) {
@@ -125,7 +126,7 @@ export function backupsPage() {
 
     async function createBackup(btn) {
         if (state.busy) return;
-        const nameEl = container.querySelector('[name="backup_name"]');
+        const nameEl = container.querySelector("[name=\"backup_name\"]");
         const name = (nameEl ? nameEl.value : "").trim();
         if (name && !/^[a-z0-9_-]+\.zip$/.test(name)) {
             setStatus("Invalid name: lowercase letters, numbers, - and _ only, ending in .zip", "err");
@@ -285,10 +286,10 @@ export function backupsPage() {
             {},
             !state.canBackup
                 ? t.div(
-                      { className: "studio-banner studio-banner-warn" },
-                      t.i({ className: "ri-error-warning-line", ariaHidden: true }),
-                      " Backups storage is not ready. If you use S3 offloading, check the S3 offloading tab; otherwise the server needs a writable backups dir.",
-                  )
+                    { className: "studio-banner studio-banner-warn" },
+                    t.i({ className: "ri-error-warning-line", ariaHidden: true }),
+                    " Backups storage is not ready. If you use S3 offloading, check the S3 offloading tab; otherwise the server needs a writable backups dir.",
+                )
                 : null,
             t.div(
                 { className: "studio-toolbar studio-backups-bar" },
@@ -310,20 +311,29 @@ export function backupsPage() {
                 t.div(
                     { className: "studio-row studio-backup-row studio-backup-head" },
                     t.div({ className: "studio-cell readonly" }, t.span({ className: "studio-cell-text" }, "NAME")),
-                    t.div({ className: "studio-cell readonly studio-col-meta" }, t.span({ className: "studio-cell-text" }, "SIZE")),
-                    t.div({ className: "studio-cell readonly studio-col-meta" }, t.span({ className: "studio-cell-text" }, "MODIFIED")),
-                    t.div({ className: "studio-cell readonly studio-backup-actions" }, t.span({ className: "studio-cell-text" }, "ACTIONS")),
+                    t.div(
+                        { className: "studio-cell readonly studio-col-meta" },
+                        t.span({ className: "studio-cell-text" }, "SIZE"),
+                    ),
+                    t.div(
+                        { className: "studio-cell readonly studio-col-meta" },
+                        t.span({ className: "studio-cell-text" }, "MODIFIED"),
+                    ),
+                    t.div(
+                        { className: "studio-cell readonly studio-backup-actions" },
+                        t.span({ className: "studio-cell-text" }, "ACTIONS"),
+                    ),
                 ),
                 rows.length
                     ? rows
                     : t.div(
-                          { className: "studio-empty" },
-                          t.p({}, "No backups yet"),
-                          t.p(
-                              { className: "txt-hint" },
-                              "Create one now, upload an existing .zip, or set up a schedule in the Scheduled tab.",
-                          ),
-                      ),
+                        { className: "studio-empty" },
+                        t.p({}, "No backups yet"),
+                        t.p(
+                            { className: "txt-hint" },
+                            "Create one now, upload an existing .zip, or set up a schedule in the Scheduled tab.",
+                        ),
+                    ),
             ),
         );
     }
@@ -338,8 +348,8 @@ export function backupsPage() {
                 className: "studio-input studio-settings-select",
                 name: "cron_preset",
                 onchange: (e) => {
-                    const cronEl = container.querySelector('[name="bk_cron"]');
-                    const enEl = container.querySelector('[name="bk_cron_enabled"]');
+                    const cronEl = container.querySelector("[name=\"bk_cron\"]");
+                    const enEl = container.querySelector("[name=\"bk_cron_enabled\"]");
                     if (cronEl && e.target.value) cronEl.value = e.target.value;
                     if (enEl && e.target.value) enEl.checked = true;
                 },
@@ -422,10 +432,16 @@ export function backupsPage() {
                 cfg.enabled,
             ),
             fieldRow("Bucket", textInput("bk_s3_bucket", cfg.bucket)),
-            fieldRow("Region", textInput("bk_s3_region", cfg.region, { placeholder: "auto" }), "Cloudflare R2 uses \"auto\"."),
+            fieldRow(
+                "Region",
+                textInput("bk_s3_region", cfg.region, { placeholder: "auto" }),
+                "Cloudflare R2 uses \"auto\".",
+            ),
             fieldRow(
                 "Endpoint",
-                textInput("bk_s3_endpoint", cfg.endpoint, { placeholder: "https://<accountid>.r2.cloudflarestorage.com" }),
+                textInput("bk_s3_endpoint", cfg.endpoint, {
+                    placeholder: "https://<accountid>.r2.cloudflarestorage.com",
+                }),
                 "Any S3-compatible endpoint works, incl. Cloudflare R2.",
             ),
             fieldRow("Access key", textInput("bk_s3_accessKey", cfg.accessKey)),
@@ -521,6 +537,83 @@ export function backupsPage() {
         }
     }
 
+    function renderPITR() {
+        const endpoint = "/api/novabase/pitr";
+        const summary = t.div({ ariaLive: "polite" }, "Checking local archive...");
+        const time = t.input({
+            className: "studio-input",
+            ariaLabel: "Recovery time",
+            placeholder: "2026-12-14T21:00:00Z",
+            required: true,
+        });
+        const result = t.p({ className: "studio-settings-status", role: "status" });
+        const submit = t.button({ type: "submit", className: "btn btn-primary" }, "Check recovery plan");
+        const send = (p = "", method = "GET", body) => app.pb.send(endpoint + p, { method, body, requestKey: null });
+        const error = (e) => e?.response?.message || e?.message || "Recovery request failed.";
+        const date = (v) => v && !v.startsWith("0001") ? new Date(v).toISOString() : "Not recorded yet";
+        async function load() {
+            try {
+                const value = await send();
+                summary.replaceChildren(
+                    t.p({}, value.status),
+                    value.enabled
+                        ? t.dl(
+                            {},
+                            t.dt({}, "Earliest archived checkpoint"),
+                            t.dd({}, date(value.earliest)),
+                            t.dt({}, "Latest archived checkpoint"),
+                            t.dd({}, date(value.latest)),
+                            t.dt({}, "Last successful sync"),
+                            t.dd({}, date(value.archivedThrough)),
+                        )
+                        : t.p(
+                            {},
+                            "Set NOVABASE_PITR_DIR to a private local directory outside the data directory, then restart.",
+                        ),
+                    value.archivePressure ? t.p({}, "Archive storage is above 4 GiB. Review disk capacity.") : "",
+                );
+                if (value.enabled && value.latest && !value.latest.startsWith("0001") && !time.value) {
+                    time.value = value.latest;
+                }
+                submit.disabled = !value.enabled;
+            } catch (e) {
+                summary.textContent = error(e);
+                submit.disabled = true;
+            }
+        }
+        submit.disabled = true;
+        return card(
+            "Point-in-time recovery",
+            "Check archived primary SQLite changes. This screen never replaces or downloads the live database.",
+            summary,
+            t.button({ type: "button", className: "btn transparent", onclick: load }, "Refresh archive"),
+            t.form(
+                {
+                    onsubmit: async (ev) => {
+                        ev.preventDefault();
+                        if (submit.disabled) return;
+                        submit.disabled = true;
+                        try {
+                            const p = await send("/check", "POST", { at: time.value.trim() });
+                            result.textContent = `${p.message} ${p.segments} ${
+                                p.segments === 1 ? "segment" : "segments"
+                            }. Checkpoint: ${date(p.checkpoint)}.`;
+                        } catch (e) {
+                            result.textContent = error(e);
+                        } finally {
+                            submit.disabled = false;
+                        }
+                    },
+                },
+                time,
+                submit,
+            ),
+            result,
+            t.pre({ className: "studio-nova-out" }, "novabase pitr restore /private/recovered.sqlite --at <timestamp>"),
+            t.div({ onmount: load }),
+        );
+    }
+
     // ---------- shell ------------------------------------------------------
 
     function renderTab() {
@@ -534,6 +627,8 @@ export function backupsPage() {
             container.replaceChildren(renderScheduled());
         } else if (state.tab == "s3") {
             container.replaceChildren(renderS3());
+        } else if (state.tab == "pitr") {
+            container.replaceChildren(renderPITR());
         } else {
             container.replaceChildren(renderList());
         }

@@ -96,7 +96,7 @@ func MustRegister(app core.App) {
 	// (never blocks writers) and a TRUNCATE one when the WAL is large and idle.
 	// durability is unchanged: WAL + synchronous=NORMAL stay as they were.
 	// NB_WAL_BG=0 restores the SQLite default.
-	if os.Getenv("NB_WAL_BG") != "0" {
+	if os.Getenv("NB_WAL_BG") != "0" && strings.TrimSpace(os.Getenv("NOVABASE_PITR_DIR")) == "" {
 		core.WALAutoCheckpoint = 0
 		app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 			go walLoop(e.App)
