@@ -130,6 +130,14 @@ func kind(r *http.Request) string {
 		return ""
 	}
 	p := r.URL.Path
+	if strings.HasPrefix(p, "/api/novabase/passkeys/") {
+		if strings.HasSuffix(p, "/login/finish") {
+			return "login"
+		}
+		if strings.HasSuffix(p, "/login/begin") {
+			return "login-start"
+		}
+	}
 	if !strings.HasPrefix(p, "/api/collections/") {
 		return ""
 	}
@@ -175,10 +183,16 @@ func (g *guard) middleware(e *core.RequestEvent) error {
 		return e.Next()
 	}
 	g.mu.Unlock()
+	if k == "login-start" {
+		return e.Next()
+	}
 
 	err := e.Next()
 
 	failed := err != nil
+	if errors.Is(err, apis.ErrMFA) {
+		failed = false
+	}
 	if failed {
 		var ae *router.ApiError
 		if errors.As(err, &ae) && (ae.Status >= 500 || ae.Status == http.StatusTooManyRequests) {

@@ -32,6 +32,7 @@ import (
 	"github.com/segz7448/novabase/plugins/migratecmd"
 	"github.com/segz7448/novabase/plugins/offlinesync"
 	"github.com/segz7448/novabase/plugins/openapispec"
+	"github.com/segz7448/novabase/plugins/passkeys"
 	"github.com/segz7448/novabase/plugins/passwordless"
 	"github.com/segz7448/novabase/plugins/pitr"
 	"github.com/segz7448/novabase/plugins/policies"
@@ -175,6 +176,9 @@ func main() {
 	functions.MustRegister(app, functions.Config{DirVar: &functionsDir})
 	workflows.Register(app)
 	workspaces.Register(app, os.Getenv("NOVABASE_WORKSPACE_SELF_CREATE") == "1")
+	if err := passkeys.Register(app, os.Getenv("NOVABASE_PASSKEY_ORIGIN"), os.Getenv("NOVABASE_PASSKEY_COLLECTIONS")); err != nil {
+		log.Fatal(err)
+	}
 	hub.MustRegister(app, hub.Config{FunctionsDir: func() string { return functionsDir }})
 
 	// MCP server (HTTP and "novabase mcp" over stdio)
