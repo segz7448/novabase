@@ -48,6 +48,7 @@ import (
 	"github.com/segz7448/novabase/plugins/vector"
 	"github.com/segz7448/novabase/plugins/vectorbuckets"
 	"github.com/segz7448/novabase/plugins/workflows"
+	"github.com/segz7448/novabase/plugins/workspaces"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/osutils"
 )
@@ -170,6 +171,7 @@ func main() {
 	)
 	functions.MustRegister(app, functions.Config{DirVar: &functionsDir})
 	workflows.Register(app)
+	workspaces.Register(app, os.Getenv("NOVABASE_WORKSPACE_SELF_CREATE") == "1")
 	hub.MustRegister(app, hub.Config{FunctionsDir: func() string { return functionsDir }})
 
 	// MCP server (HTTP and "novabase mcp" over stdio)
