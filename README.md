@@ -42,6 +42,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | SQLite performance advisor | [Measure SQLite filter reads and review index candidates](docs/sqlite-advisor.md) | `plugins/sqliteadvisor` | Studio → Operate → SQLite advisor |
 | Request traces | [Follow sampled HTTP, functions and durable webhook attempts locally](docs/request-traces.md) | `plugins/requesttrace` | Studio → Operate → Request traces |
 | Collection aggregates | [Compute app-facing counts and numeric metrics within list rules](docs/aggregates.md) | `apis/record_aggregate.go` | API reference → Aggregates |
+| Prompt regression tests | [Compare pinned prompt versions with saved render and JSON replay checks](docs/prompt-regressions.md) | `plugins/prompts` | Studio → Extend → Prompt tests |
 | Schema change plans | [Review Git-to-live differences without applying them](docs/schema-change-plans.md) | `plugins/schemaplan` | Studio → Schema change plan, `novabase schema-plan` |
 | Typed SDK generation | [TypeScript models and CRUD client from a NovaBase collection export](docs/typed-sdk.md) | `plugins/typedsdk` | Studio → API reference or `novabase sdk-ts` |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |

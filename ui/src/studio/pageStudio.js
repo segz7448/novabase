@@ -12,6 +12,7 @@ import { observability } from "@/studio/observability";
 import { platform } from "@/studio/platform";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { policyTests } from "@/studio/policyTests";
+import { promptRegressions } from "@/studio/promptRegressions";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { requestTraces } from "@/studio/requestTraces";
 import { schemaPlan } from "@/studio/schemaPlan";
@@ -69,6 +70,12 @@ const SECTIONS = [
         icon: "ri-apps-2-line",
         hint: "Every feature, its status, keys, hooks, AI guardrails",
     },
+    {
+        id: "prompt-tests",
+        label: "Prompt tests",
+        icon: "ri-test-tube-line",
+        hint: "Compare pinned prompt versions against saved test cases",
+    },
     { id: "workflows", label: "Workflows", icon: "ri-flow-chart", hint: "Durable steps, timers and approvals" },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
 ];
@@ -80,7 +87,7 @@ const GROUPS = [
         name: "Operate",
         ids: ["observability", "request-traces", "sqlite-advisor", "feature-flags", "logs", "realtime", "backups"],
     },
-    { name: "Extend", ids: ["platform", "functions", "workflows", "novabase"] },
+    { name: "Extend", ids: ["platform", "functions", "workflows", "prompt-tests", "novabase"] },
 ];
 
 export function pageStudio(route) {
@@ -109,7 +116,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "request-traces"
+    const content = section.id == "prompt-tests"
+        ? promptRegressions()
+        : section.id == "request-traces"
         ? requestTraces()
         : section.id == "sqlite-advisor"
         ? sqliteAdvisor()
