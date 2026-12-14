@@ -72,6 +72,7 @@ jobs:
           "$RUNNER_TEMP/novabase-browser/bin/python" examples/local-testing/passkeys_browser.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/schema_plan_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/sqlite_advisor_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/request_traces_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/ai_guardrails_smoke.py "$RUNNER_TEMP/novabase-integration"
 
       - name: Run GoReleaser

@@ -13,6 +13,7 @@ import (
 
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/plugins/requesttrace"
 	"github.com/segz7448/novabase/tools/hook"
 )
 
@@ -52,7 +53,7 @@ func (p *plugin) bindDurable() error {
 				if len(body) > 1<<20 {
 					return errors.New("record webhook event exceeds 1 MiB")
 				}
-				_, err = queues.EnqueueInternal(e.App, outboxQueue, queuedDelivery{HookID: h.Id, RecordID: e.Record.Id, URL: h.GetString("url"), Body: body}, queues.Options{MaxAttempts: p.config.Retries + 1})
+				_, err = queues.EnqueueInternal(e.App, outboxQueue, queuedDelivery{HookID: h.Id, RecordID: e.Record.Id, URL: h.GetString("url"), Body: body}, queues.Options{MaxAttempts: p.config.Retries + 1, Trace: requesttrace.TokenFrom(e.Context)})
 				return err
 			})
 		}})
@@ -76,6 +77,9 @@ func (p *plugin) runDelivery(ctx context.Context, job *core.Record) (any, error)
 	if !h.GetBool("enabled") || h.GetString("url") != data.URL {
 		return map[string]any{"skipped": "hook disabled or destination changed"}, nil
 	}
+	ctx, finish := requesttrace.Start(ctx, "record-webhook", job.GetInt("attempts"))
+	status := 0
+	defer func() { finish(status) }()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, data.URL, bytes.NewReader(data.Body))
 	if err != nil {
 		return nil, errors.New("invalid hook destination")
@@ -96,7 +100,6 @@ func (p *plugin) runDelivery(ctx context.Context, job *core.Record) (any, error)
 	// Never forward credentials, signing headers or payload via redirects.
 	client := *p.config.Client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	status := 0
 	var deliveryErr error
 	resp, err := client.Do(req)
 	if err != nil {
