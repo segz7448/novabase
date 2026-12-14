@@ -58,6 +58,7 @@ jobs:
           python3 examples/local-testing/workflows_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/pitr_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/workspaces_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/policy_matrix_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/ai_guardrails_smoke.py "$RUNNER_TEMP/novabase-integration"
 
       - name: Run GoReleaser
