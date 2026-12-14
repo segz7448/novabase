@@ -42,6 +42,7 @@ import (
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/recovery"
 	"github.com/segz7448/novabase/plugins/sandbox"
+	"github.com/segz7448/novabase/plugins/schemaplan"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
 	"github.com/segz7448/novabase/plugins/stats"
 	"github.com/segz7448/novabase/plugins/turbo"
@@ -219,6 +220,7 @@ func main() {
 	pitr.Register(app, app.RootCmd, os.Getenv("NOVABASE_PITR_DIR"))
 	openapispec.Register(app.RootCmd)
 	typedsdk.Register(app, app.RootCmd)
+	schemaplan.Register(app, app.RootCmd)
 	if err := offlinesync.Register(app, os.Getenv("NOVABASE_OFFLINE_SYNC")); err != nil {
 		log.Fatal(err)
 	}

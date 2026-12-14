@@ -147,7 +147,11 @@ def capture_studio(root,port,token,record,path,route,act,ready):
             result=cmd('Runtime.evaluate',{'expression':expr,'returnByValue':True})
             if 'exceptionDetails' in result: raise RuntimeError(result['exceptionDetails'])
             return result['result'].get('value')
-        time.sleep(.35)
+        cmd('Page.navigate',{'url':base})
+        for _ in range(50):
+            if js(f'location.origin === {json.dumps(origin)} && document.readyState !== \"loading\"'): break
+            time.sleep(.10)
+        else: raise RuntimeError('Studio origin did not load')
         js('localStorage.setItem("__pb_superusers__/_",'+json.dumps(json.dumps({'token':token,'record':record}))+')')
         cmd('Page.navigate',{'url':base}); time.sleep(.7)
         for _ in range(60):

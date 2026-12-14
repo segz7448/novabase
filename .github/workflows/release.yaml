@@ -70,6 +70,7 @@ jobs:
           python3 examples/local-testing/policy_matrix_smoke.py "$RUNNER_TEMP/novabase-integration"
           TSC_BIN="$RUNNER_TEMP/novabase-sdk-check/node_modules/.bin/tsc" python3 examples/local-testing/typed_sdk_smoke.py "$RUNNER_TEMP/novabase-integration"
           "$RUNNER_TEMP/novabase-browser/bin/python" examples/local-testing/passkeys_browser.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/schema_plan_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/ai_guardrails_smoke.py "$RUNNER_TEMP/novabase-integration"
 
       - name: Run GoReleaser
