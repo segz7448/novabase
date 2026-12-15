@@ -7,8 +7,13 @@
 NovaBase is an open source Go backend in a single executable: embedded SQLite database with realtime subscriptions, built-in auth and file storage, an admin dashboard UI and a REST-ish API.
 
 ## License and attribution
+![Nova Inc. animated logo](https://raw.githubusercontent.com/segz7448/NASL/main/assets/nova-inc-logo.svg)
 
-NovaBase is distributed under the MIT License, unchanged. See [LICENSE.md](LICENSE.md): `Copyright (c) 2022 - present, Gani Georgiev`. The original project is [PocketBase](https://ganigeorgiev.com/pocketbase/pocketbase) (v0.40.6 lineage). Its README and changelogs are preserved for attribution and release history.
+Licensed under the Nova All-purpose Software License (NASL), Version 1.0
+
+NASL 1.0 applies to NovaBase's original code. The downloads include the original notices for inherited code and third-party components.
+
+See [LICENSE](LICENSE) for NASL 1.0, [LICENSE.md](LICENSE.md) for the inherited license, and [NOTICE](NOTICE) for how they apply. The inherited notices, documentation and history are retained.
 
 ## What is in the box
 
