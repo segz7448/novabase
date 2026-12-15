@@ -54,6 +54,7 @@ import (
 	"github.com/segz7448/novabase/plugins/sqliteadvisor"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
 	"github.com/segz7448/novabase/plugins/stats"
+	"github.com/segz7448/novabase/plugins/ttl"
 	"github.com/segz7448/novabase/plugins/turbo"
 	"github.com/segz7448/novabase/plugins/typedsdk"
 	"github.com/segz7448/novabase/plugins/update"
@@ -215,6 +216,7 @@ func main() {
 	analytics.Register(app)
 	s3.Register(app)
 	imports.Register(app)
+	ttl.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
