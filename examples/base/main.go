@@ -28,6 +28,7 @@ import (
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/hub"
+	"github.com/segz7448/novabase/plugins/imports"
 	"github.com/segz7448/novabase/plugins/hybrid"
 	"github.com/segz7448/novabase/plugins/inbox"
 	"github.com/segz7448/novabase/plugins/jsvm"
@@ -213,6 +214,7 @@ func main() {
 	crash.Register(app)
 	analytics.Register(app)
 	s3.Register(app)
+	imports.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
