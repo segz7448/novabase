@@ -181,3 +181,35 @@ func TestNearbyLimit(t *testing.T) {
 		t.Fatalf("expected limit to cap results at 3, got %v", len(items))
 	}
 }
+
+func TestNearbyHonorsLockedCollection(t *testing.T) {
+	f := setup(t)
+	col, err := f.app.FindCollectionByNameOrId("places")
+	if err != nil {
+		t.Fatal(err)
+	}
+	col.ListRule = nil
+	if err := f.app.Save(col); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := f.get(t, Base+"/nearby/places?field=loc&lat=10&lon=10")
+	if res.Code != 403 {
+		t.Fatalf("locked list: got %d, want 403", res.Code)
+	}
+}
+
+func TestNearbyHonorsHiddenField(t *testing.T) {
+	f := setup(t)
+	col, err := f.app.FindCollectionByNameOrId("places")
+	if err != nil {
+		t.Fatal(err)
+	}
+	col.Fields.GetByName("loc").(*core.GeoPointField).Hidden = true
+	if err := f.app.Save(col); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := f.get(t, Base+"/nearby/places?field=loc&lat=10&lon=10")
+	if res.Code != 400 {
+		t.Fatalf("unavailable field: got %d, want 400", res.Code)
+	}
+}

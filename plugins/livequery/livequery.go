@@ -92,70 +92,60 @@ func Register(app core.App) {
 		return e.Next()
 	}})
 
-	app.OnRecordCreate().BindFunc(func(e *core.RecordEvent) error {
+	app.OnRecordAfterCreateSuccess().BindFunc(func(e *core.RecordEvent) error {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		dispatch(e.App, e.Record, "create")
+		notify(e.App, e.Record, "create", nil)
 		return nil
 	})
-	app.OnRecordUpdate().BindFunc(func(e *core.RecordEvent) error {
-		if err := e.Next(); err != nil {
-			return err
+	for _, op := range []string{"update", "delete"} {
+		h := app.OnRecordUpdate()
+		if op == "delete" {
+			h = app.OnRecordDelete()
 		}
-		dispatch(e.App, e.Record, "update")
-		return nil
-	})
-	app.OnRecordDelete().BindFunc(func(e *core.RecordEvent) error {
-		// evaluate matches before the row disappears
-		type target struct {
-			client subscriptions.Client
-			topic  string
-		}
-		var targets []target
-		for _, client := range e.App.SubscriptionsBroker().Clients() {
-			if client.IsDiscarded() {
-				continue
+		h.BindFunc(func(e *core.RecordEvent) error {
+			before := matchingTargets(e.App, e.Record)
+			if err := e.Next(); err != nil {
+				return err
 			}
-			for sub := range client.Subscriptions(TopicPrefix + e.Record.Collection().Name) {
-				parsed, ok := parseTopic(sub)
-				if !ok || parsed.collection != e.Record.Collection().Name {
-					continue
-				}
-				auth, _ := client.Get(apis.RealtimeClientAuthKey).(*core.Record)
-				if matches(e.App, e.Record.Collection(), auth, parsed.filter, e.Record.Id) {
-					targets = append(targets, target{client: client, topic: sub})
-				}
+			rec := e.Record.Fresh()
+			if tx := e.App.TxInfo(); tx != nil {
+				tx.OnComplete(func(txErr error) error {
+					if txErr == nil {
+						notify(app, rec, op, before)
+					}
+					return nil
+				})
+			} else {
+				notify(e.App, rec, op, before)
 			}
-		}
-		if err := e.Next(); err != nil {
-			return err
-		}
-		for _, tg := range targets {
-			send(e.App, tg.client, tg.topic, "delete", e.Record)
-		}
-		return nil
-	})
+			return nil
+		})
+	}
 }
 
 // matchQuery builds the list query for one caller: the collection list rule
 // plus the client filter, optionally narrowed to one record id.
 func matchQuery(app core.App, col *core.Collection, auth *core.Record, filter, id string) (*dbx.SelectQuery, error) {
-	requestInfo := &core.RequestInfo{}
-	if auth != nil {
-		requestInfo.Auth = auth
+	if auth == nil || (col.ListRule == nil && !auth.IsSuperuser()) {
+		return nil, errInput
 	}
+	requestInfo := &core.RequestInfo{Auth: auth, Method: "GET"}
 	resolver := core.NewRecordFieldResolver(app, col, requestInfo, true)
-	resolver.SetAllowHiddenFields(requestInfo.HasSuperuserAuth())
 	query := app.RecordQuery(col)
-	if !requestInfo.HasSuperuserAuth() && col.ListRule != nil && *col.ListRule != "" {
+	if !auth.IsSuperuser() && *col.ListRule != "" {
 		expr, err := search.FilterData(*col.ListRule).BuildExpr(resolver)
 		if err != nil {
 			return nil, err
 		}
 		query.AndWhere(expr)
 	}
+	resolver.SetAllowHiddenFields(auth.IsSuperuser())
 	if filter != "" {
+		if !auth.IsSuperuser() && (strings.Contains(filter, "@request.") || strings.Contains(filter, "@collection.")) {
+			return nil, errInput
+		}
 		expr, err := search.FilterData(filter).BuildExpr(resolver)
 		if err != nil {
 			return nil, err
@@ -163,25 +153,35 @@ func matchQuery(app core.App, col *core.Collection, auth *core.Record, filter, i
 		query.AndWhere(expr)
 	}
 	if id != "" {
-		query.AndWhere(dbx.HashExp{"id": id})
+		query.AndWhere(dbx.HashExp{col.Name + ".id": id})
+	}
+	if err := resolver.UpdateQuery(query); err != nil {
+		return nil, err
 	}
 	return query, nil
 }
 
-// matches reports whether the caller's list query contains the record.
-func matches(app core.App, col *core.Collection, auth *core.Record, filter, id string) bool {
+// matchingRecord loads an authorized row in the same query that checks access.
+func matchingRecord(app core.App, col *core.Collection, auth *core.Record, filter, id string) (*core.Record, error) {
 	q, err := matchQuery(app, col, auth, filter, id)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	var count int64
-	if err := q.Select("count(*)").Row(&count); err != nil {
-		return false
+	record := core.NewRecord(col)
+	if err := q.Limit(1).One(record); err != nil {
+		return nil, err
 	}
-	return count > 0
+	return record, nil
 }
 
-func dispatch(app core.App, rec *core.Record, op string) {
+type target struct {
+	clientID     string
+	topic        string
+	collectionID string
+	recordID     string
+}
+
+func eachTarget(app core.App, rec *core.Record, fn func(target, subscriptions.Client, *core.Record, string)) {
 	col := rec.Collection()
 	if !col.IsBase() {
 		return
@@ -190,30 +190,55 @@ func dispatch(app core.App, rec *core.Record, op string) {
 		if client.IsDiscarded() {
 			continue
 		}
+		auth, _ := client.Get(apis.RealtimeClientAuthKey).(*core.Record)
+		if auth == nil {
+			continue
+		}
 		for sub := range client.Subscriptions(TopicPrefix + col.Name) {
 			parsed, ok := parseTopic(sub)
-			if !ok || parsed.collection != col.Name {
-				continue
+			if ok && parsed.collection == col.Name {
+				fn(target{client.Id(), sub, auth.Collection().Id, auth.Id}, client, auth, parsed.filter)
 			}
-			auth, _ := client.Get(apis.RealtimeClientAuthKey).(*core.Record)
-			action := op
-			if op == "update" && !matches(app, col, auth, parsed.filter, rec.Id) {
-				// the record left the result set: tell the client to drop it
-				action = "delete"
-			}
-			if action != "delete" && !matches(app, col, auth, parsed.filter, rec.Id) {
-				continue
-			}
-			send(app, client, sub, action, rec)
 		}
 	}
 }
 
-func send(app core.App, client subscriptions.Client, topic, action string, rec *core.Record) {
-	data, err := json.Marshal(map[string]any{
-		"action": action,
-		"record": rec.PublicExport(),
+func matchingTargets(app core.App, rec *core.Record) map[target]bool {
+	out := map[target]bool{}
+	eachTarget(app, rec, func(t target, _ subscriptions.Client, auth *core.Record, filter string) {
+		if _, err := matchingRecord(app, rec.Collection(), auth, filter, rec.Id); err == nil {
+			out[t] = true
+		}
 	})
+	return out
+}
+
+func notify(app core.App, rec *core.Record, op string, before map[target]bool) {
+	col, err := app.FindCachedCollectionByNameOrId(rec.Collection().Id)
+	if err != nil {
+		return
+	}
+	eachTarget(app, rec, func(t target, client subscriptions.Client, auth *core.Record, filter string) {
+		var clean *core.Record
+		if op != "delete" {
+			clean, _ = matchingRecord(app, col, auth, filter, rec.Id)
+		}
+		if clean != nil {
+			info := &core.RequestInfo{Auth: auth, Method: "GET"}
+			if info.HasSuperuserAuth() {
+				clean.Unhide(col.Fields.FieldNames()...)
+			}
+			if err := app.OnRecordEnrich().Trigger(&core.RecordEnrichEvent{App: app, RequestInfo: info, Record: clean}); err == nil {
+				send(client, t.topic, op, clean.PublicExport())
+			}
+		} else if before[t] {
+			send(client, t.topic, "delete", map[string]any{"id": rec.Id})
+		}
+	})
+}
+
+func send(client subscriptions.Client, topic, action string, dataRecord map[string]any) {
+	data, err := json.Marshal(map[string]any{"action": action, "record": dataRecord})
 	if err != nil {
 		return
 	}

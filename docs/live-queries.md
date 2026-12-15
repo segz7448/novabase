@@ -10,7 +10,7 @@ Events:
 - `update`: a matching record changed, or a record changed INTO the filter (upsert it).
 - `delete`: a record was deleted or changed OUT of the filter (remove it; removal is idempotent).
 
-The payload is `{"action": "...", "record": {...public fields}}` on the subscription topic.
+Create and update carry the visible record fields. Delete carries only `{"action":"delete","record":{"id":"..."}}` on the subscription topic, and is sent only if the row matched before the change.
 
 ## Client
 
