@@ -166,6 +166,15 @@ function featureRows(f) {
                 : ["setup", "Crash plugin not registered"],
         ],
         [
+            "Record auto-expiry",
+            "data",
+            has("ttl_rules")
+                ? (cnt("ttl_rules")
+                    ? ["ready", `${cnt("ttl_rules")} TTL rule(s), sweeping every minute`]
+                    : ["idle", "No TTL rules. Add one in the Auto-expiry screen."])
+                : ["setup", "TTL plugin not registered"],
+        ],
+        [
             "S3 endpoint",
             "access",
             has("s3_keys")

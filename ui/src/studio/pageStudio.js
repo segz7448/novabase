@@ -27,6 +27,7 @@ import { sqlEditor } from "@/studio/sqlEditor";
 import { sqliteAdvisor } from "@/studio/sqliteAdvisor";
 import { storageSettings } from "@/studio/storageSettings";
 import { tableEditor } from "@/studio/tableEditor";
+import { ttlRules } from "@/studio/ttlRules";
 import { workflows } from "@/studio/workflows";
 import { workspaces } from "@/studio/workspaces";
 
@@ -66,6 +67,12 @@ const SECTIONS = [
     },
     { id: "schema", label: "Schema visualizer", icon: "ri-node-tree", hint: "Collections and their relations" },
     { id: "import", label: "Import", icon: "ri-upload-2-line", hint: "CSV/JSON import with column mapping" },
+    {
+        id: "auto-expiry",
+        label: "Auto-expiry",
+        icon: "ri-timer-line",
+        hint: "TTL rules delete rows when a date passes",
+    },
     { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
     {
         id: "request-traces",
@@ -98,7 +105,7 @@ const SECTIONS = [
 ];
 
 const GROUPS = [
-    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "import", "api"] },
+    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "import", "auto-expiry", "api"] },
     {
         name: "Access",
         ids: [
@@ -156,7 +163,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "import"
+    const content = section.id == "auto-expiry"
+        ? ttlRules()
+        : section.id == "import"
         ? dataImport()
         : section.id == "s3-storage"
         ? s3Storage()
