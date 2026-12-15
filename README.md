@@ -50,6 +50,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | S3 endpoint | [S3-compatible object storage (SigV4, multipart, ranges)](docs/s3-endpoint.md) | `plugins/s3` | Studio → Access → S3 endpoint |
 | CSV/JSON import | [Import files with column mapping, dry run and rollback](docs/data-import.md) | `plugins/imports` | Studio → Build → Import |
 | Record auto-expiry | [TTL rules delete rows when a date field passes](docs/record-ttl.md) | `plugins/ttl` | Studio → Build → Auto-expiry |
+| Remote config + A/B tests | [Versioned JSON config and sticky experiments with metrics](docs/remote-config.md) | `plugins/remoteconfig`, browser module | Studio → Operate → Remote config |
 | Schema change plans | [Review Git-to-live differences without applying them](docs/schema-change-plans.md) | `plugins/schemaplan` | Studio → Schema change plan, `novabase schema-plan` |
 | Typed SDK generation | [TypeScript models and CRUD client from a NovaBase collection export](docs/typed-sdk.md) | `plugins/typedsdk` | Studio → API reference or `novabase sdk-ts` |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |

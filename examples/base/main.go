@@ -47,6 +47,7 @@ import (
 	"github.com/segz7448/novabase/plugins/push"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/recovery"
+	"github.com/segz7448/novabase/plugins/remoteconfig"
 	"github.com/segz7448/novabase/plugins/requesttrace"
 	"github.com/segz7448/novabase/plugins/s3"
 	"github.com/segz7448/novabase/plugins/sandbox"
@@ -217,6 +218,7 @@ func main() {
 	s3.Register(app)
 	imports.Register(app)
 	ttl.Register(app)
+	remoteconfig.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)

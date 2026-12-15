@@ -19,6 +19,7 @@ import { policyTests } from "@/studio/policyTests";
 import { promptRegressions } from "@/studio/promptRegressions";
 import { pushAdmin } from "@/studio/pushAdmin";
 import { realtimeViewer } from "@/studio/realtimeViewer";
+import { remoteConfig } from "@/studio/remoteConfig";
 import { requestTraces } from "@/studio/requestTraces";
 import { s3Storage } from "@/studio/s3Storage";
 import { schemaPlan } from "@/studio/schemaPlan";
@@ -75,6 +76,12 @@ const SECTIONS = [
     },
     { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
     {
+        id: "remote-config",
+        label: "Remote config",
+        icon: "ri-sliders-line",
+        hint: "Versioned JSON config and A/B experiments",
+    },
+    {
         id: "request-traces",
         label: "Request traces",
         icon: "ri-route-line",
@@ -129,6 +136,7 @@ const GROUPS = [
             "request-traces",
             "sqlite-advisor",
             "feature-flags",
+            "remote-config",
             "logs",
             "realtime",
             "backups",
@@ -163,7 +171,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "auto-expiry"
+    const content = section.id == "remote-config"
+        ? remoteConfig()
+        : section.id == "auto-expiry"
         ? ttlRules()
         : section.id == "import"
         ? dataImport()

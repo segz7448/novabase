@@ -166,6 +166,16 @@ function featureRows(f) {
                 : ["setup", "Crash plugin not registered"],
         ],
         [
+            "Remote config and experiments",
+            "data",
+            has("rc_configs")
+                ? [
+                    "ready",
+                    `${cnt("rc_configs")} config(s), ${cnt("rc_experiments")} experiment(s). Screen: Remote config.`,
+                ]
+                : ["setup", "Remote config plugin not registered"],
+        ],
+        [
             "Record auto-expiry",
             "data",
             has("ttl_rules")
