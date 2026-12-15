@@ -14,26 +14,26 @@ import (
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/agenthooks"
-	"github.com/segz7448/novabase/plugins/analytics"
 	"github.com/segz7448/novabase/plugins/agentpolicy"
 	"github.com/segz7448/novabase/plugins/aiproxy"
+	"github.com/segz7448/novabase/plugins/analytics"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
 	"github.com/segz7448/novabase/plugins/broadcast"
 	"github.com/segz7448/novabase/plugins/crash"
 	"github.com/segz7448/novabase/plugins/featureflags"
-	"github.com/segz7448/novabase/plugins/fieldcrypt"
 	"github.com/segz7448/novabase/plugins/feeds"
+	"github.com/segz7448/novabase/plugins/fieldcrypt"
 	"github.com/segz7448/novabase/plugins/fileversions"
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
+	"github.com/segz7448/novabase/plugins/geo"
 	"github.com/segz7448/novabase/plugins/hub"
-	"github.com/segz7448/novabase/plugins/imports"
 	"github.com/segz7448/novabase/plugins/hybrid"
+	"github.com/segz7448/novabase/plugins/imports"
 	"github.com/segz7448/novabase/plugins/inbox"
 	"github.com/segz7448/novabase/plugins/jsvm"
-	"github.com/segz7448/novabase/plugins/geo"
 	"github.com/segz7448/novabase/plugins/livequery"
 	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/mcp"
@@ -56,6 +56,7 @@ import (
 	"github.com/segz7448/novabase/plugins/s3"
 	"github.com/segz7448/novabase/plugins/sandbox"
 	"github.com/segz7448/novabase/plugins/schemaplan"
+	"github.com/segz7448/novabase/plugins/sessions"
 	"github.com/segz7448/novabase/plugins/sqliteadvisor"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
 	"github.com/segz7448/novabase/plugins/stats"
@@ -227,6 +228,7 @@ func main() {
 	revisions.Register(app)
 	livequery.Register(app)
 	geo.Register(app)
+	sessions.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
