@@ -6,6 +6,7 @@ import { authSettings } from "@/studio/authSettings";
 import { authUsers } from "@/studio/authUsers";
 import { backupsPage } from "@/studio/backupsPage";
 import { crashReports } from "@/studio/crashReports";
+import { dataImport } from "@/studio/dataImport";
 import { featureFlags } from "@/studio/featureFlags";
 import { functionsEditor } from "@/studio/functionsEditor";
 import { inboxAdmin } from "@/studio/inboxAdmin";
@@ -64,6 +65,7 @@ const SECTIONS = [
         hint: "Review desired schema differences before changes",
     },
     { id: "schema", label: "Schema visualizer", icon: "ri-node-tree", hint: "Collections and their relations" },
+    { id: "import", label: "Import", icon: "ri-upload-2-line", hint: "CSV/JSON import with column mapping" },
     { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
     {
         id: "request-traces",
@@ -96,7 +98,7 @@ const SECTIONS = [
 ];
 
 const GROUPS = [
-    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "api"] },
+    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "import", "api"] },
     {
         name: "Access",
         ids: [
@@ -154,7 +156,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "s3-storage"
+    const content = section.id == "import"
+        ? dataImport()
+        : section.id == "s3-storage"
         ? s3Storage()
         : section.id == "analytics"
         ? analytics()
