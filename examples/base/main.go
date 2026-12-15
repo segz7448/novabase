@@ -47,6 +47,7 @@ import (
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/recovery"
 	"github.com/segz7448/novabase/plugins/requesttrace"
+	"github.com/segz7448/novabase/plugins/s3"
 	"github.com/segz7448/novabase/plugins/sandbox"
 	"github.com/segz7448/novabase/plugins/schemaplan"
 	"github.com/segz7448/novabase/plugins/sqliteadvisor"
@@ -211,6 +212,7 @@ func main() {
 	push.Register(app)
 	crash.Register(app)
 	analytics.Register(app)
+	s3.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
