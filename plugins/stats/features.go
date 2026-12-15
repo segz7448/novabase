@@ -21,6 +21,7 @@ var featureCollections = map[string]string{
 	"broadcast_routes": "_nb_broadcast_routes", "presence_rooms": "_nb_presence_rooms",
 	"hub_installed": "_nb_hub_installed",
 	"push_subscriptions": "_nb_push_subscriptions", "push_deliveries": "_nb_push_deliveries",
+	"crash_groups": "_nb_crash_groups", "crash_events": "_nb_crash_events",
 }
 
 // featureStatus reports which optional features are configured and how much
