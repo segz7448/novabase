@@ -256,7 +256,7 @@ func Run(app core.App, col *core.Collection, rows []map[string]string, opt impor
 	return res, nil
 }
 
-// trimErr flattens PocketBase validation errors to a readable line.
+// trimErr flattens NovaBase validation errors to a readable line.
 func trimErr(err error) string {
 	msg := err.Error()
 	if len(msg) > 300 {

@@ -1,6 +1,6 @@
 // Crash and error reporting client. Captures window errors and unhandled
 // promise rejections and reports them to NovaBase. Optionally pass an
-// authenticated NovaBase/PocketBase client so reports carry the user id.
+// authenticated NovaBase client so reports carry the user id.
 export function novaBaseCrash(client, { app = "", version = "", auto = true, platform = "" } = {}) {
     const base = "/api/novabase/crash/report";
     let lastKey = "";

@@ -1,4 +1,4 @@
-// Minimal browser SDK. Pass an authenticated NovaBase/PocketBase client.
+// Minimal browser SDK. Pass an authenticated NovaBase client.
 export function novaBaseInbox(client) {
     const base = "/api/novabase/inbox";
     const send = (path, options = {}) => client.send(base + path, { ...options, requestKey: null });

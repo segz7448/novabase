@@ -52,7 +52,7 @@ func TestRecordAuthWithOAuth2(t *testing.T) {
 	}))
 	defer localServer.Close()
 
-	externalImageURL := "https://pocketbase.io/images/logo.svg"
+	externalImageURL := "https://raw.githubusercontent.com/segz7448/novabase/novabase/ui/public/images/logo.svg"
 
 	scenarios := []tests.ApiScenario{
 		{
