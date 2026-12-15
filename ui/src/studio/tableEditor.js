@@ -490,17 +490,29 @@ export function tableEditor(route) {
             },
         };
         if (f.type == "relation") {
-            return t.td({ className: "studio-cell" }, t.input({
-                ...common, type: "text", placeholder: f.maxSelect > 1 ? "Record IDs" : "Record ID",
-                ariaLabel: f.name, title: f.maxSelect > 1 ? "Enter comma-separated record IDs" : "Enter a record ID",
-                oninput: (e) => data.draft[f.name] = e.target.value.trim(),
-            }));
+            return t.td(
+                { className: "studio-cell" },
+                t.input({
+                    ...common,
+                    type: "text",
+                    placeholder: f.maxSelect > 1 ? "Record IDs" : "Record ID",
+                    ariaLabel: f.name,
+                    title: f.maxSelect > 1 ? "Enter comma-separated record IDs" : "Enter a record ID",
+                    oninput: (e) => data.draft[f.name] = e.target.value.trim(),
+                }),
+            );
         }
         if (f.type == "file") {
-            return t.td({ className: "studio-cell" }, t.input({
-                ...common, type: "file", multiple: f.maxSelect > 1, ariaLabel: f.name,
-                onchange: (e) => data.draft[f.name] = Array.from(e.target.files),
-            }));
+            return t.td(
+                { className: "studio-cell" },
+                t.input({
+                    ...common,
+                    type: "file",
+                    multiple: f.maxSelect > 1,
+                    ariaLabel: f.name,
+                    onchange: (e) => data.draft[f.name] = Array.from(e.target.files),
+                }),
+            );
         }
 
         if (f.type == "bool") {

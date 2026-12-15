@@ -12,7 +12,11 @@ const RANGES = [
 
 const SERVICES = [
     { key: "data", label: "Data API", test: (u) => /\/api\/collections\/(?!.*auth-)/.test(u) },
-    { key: "auth", label: "Auth", test: (u) => /\/api\/collections\/[^/]+\/(auth-|request-|confirm-|impersonate)/.test(u) },
+    {
+        key: "auth",
+        label: "Auth",
+        test: (u) => /\/api\/collections\/[^/]+\/(auth-|request-|confirm-|impersonate)/.test(u),
+    },
     { key: "storage", label: "Storage", test: (u) => /\/api\/files\//.test(u) },
     { key: "realtime", label: "Realtime", test: (u) => /\/api\/realtime/.test(u) },
     { key: "backups", label: "Backups", test: (u) => /\/api\/backups/.test(u) },
@@ -38,7 +42,9 @@ function chartSvg(series, color) {
     const area = `M${x(0)},${H - P} L${pts.join(" L")} L${x(n - 1)},${H - P} Z`;
     return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" role="img" aria-label="Requests over time">
 <defs><linearGradient id="obsg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".45"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
-<path d="${area}" fill="url(#obsg)"/><polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="1.6"/></svg>`;
+<path d="${area}" fill="url(#obsg)"/><polyline points="${
+        pts.join(" ")
+    }" fill="none" stroke="${color}" stroke-width="1.6"/></svg>`;
 }
 
 export function observability() {
@@ -68,7 +74,9 @@ export function observability() {
             if (id !== request) return;
             const hour = 3600000;
             const last = Math.floor(now / hour) * hour;
-            const totals = new Map((stats || []).map(({ date, total }) => [Date.parse(String(date).replace(" ", "T")), total]));
+            const totals = new Map(
+                (stats || []).map(({ date, total }) => [Date.parse(String(date).replace(" ", "T")), total]),
+            );
             state.stats = Array.from({ length: r.ms / hour + 1 }, (_, i) => {
                 const time = last - r.ms + i * hour;
                 return { date: new Date(time).toISOString(), total: totals.get(time) || 0 };
@@ -142,7 +150,13 @@ export function observability() {
         const fmt = (d) => String(d).replace("T", " ").replace(/\.\d+Z?$/, "").slice(5, 16);
         const st = state.stats;
         const xl = m.reqTotal
-            ? [...new Set([fmt(st[0].date), fmt(st[Math.floor((st.length - 1) / 2)].date), fmt(st[st.length - 1].date)])]
+            ? [
+                ...new Set([
+                    fmt(st[0].date),
+                    fmt(st[Math.floor((st.length - 1) / 2)].date),
+                    fmt(st[st.length - 1].date),
+                ]),
+            ]
             : [];
         const chartWrap = t.div(
             { className: "studio-obs-chart-wrap" },
@@ -178,7 +192,12 @@ export function observability() {
             t.div(
                 { className: "studio-obs-cards" },
                 statCard("Requests", String(m.reqTotal), "all logged in range"),
-                statCard("Errors", String(errTotal), `${m.e4} client (4xx), ${m.e5} server (5xx), latest ${m.sample}`, errTotal ? "warn" : ""),
+                statCard(
+                    "Errors",
+                    String(errTotal),
+                    `${m.e4} client (4xx), ${m.e5} server (5xx), latest ${m.sample}`,
+                    errTotal ? "warn" : "",
+                ),
                 statCard("Error rate", pct(errTotal, m.sample), `of latest ${m.sample} requests`),
                 statCard("Avg latency", m.avg.toFixed(1) + " ms", "mean exec time"),
                 statCard("p95 latency", m.p95.toFixed(1) + " ms", "95th percentile"),
@@ -224,7 +243,12 @@ export function observability() {
             t.h2({ className: "studio-heading" }, "Observability"),
             select,
             t.button(
-                { type: "button", className: "btn transparent studio-obs-refresh", title: "Refresh", onclick: () => load() },
+                {
+                    type: "button",
+                    className: "btn transparent studio-obs-refresh",
+                    title: "Refresh",
+                    onclick: () => load(),
+                },
                 t.i({ className: "ri-refresh-line", ariaHidden: true }),
             ),
             statusEl,

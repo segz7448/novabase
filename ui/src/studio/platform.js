@@ -149,6 +149,16 @@ function featureRows(f) {
                 : ["setup", "Broadcast plugin not registered"],
         ],
         [
+            "Web push",
+            "access",
+            has("push_subscriptions")
+                ? [
+                    "ready",
+                    `${cnt("push_subscriptions")} subscription(s), ${cnt("push_deliveries")} delivery record(s)`,
+                ]
+                : ["setup", "Push plugin not registered"],
+        ],
+        [
             "Log monitors",
             "observability",
             has("log_monitors")
