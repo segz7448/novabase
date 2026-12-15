@@ -10,6 +10,7 @@ import { dataImport } from "@/studio/dataImport";
 import { featureFlags } from "@/studio/featureFlags";
 import { fieldCrypt } from "@/studio/fieldCrypt";
 import { functionsEditor } from "@/studio/functionsEditor";
+import { geoSearch } from "@/studio/geoSearch";
 import { inboxAdmin } from "@/studio/inboxAdmin";
 import { liveQueries } from "@/studio/liveQueries";
 import { logsViewer } from "@/studio/logsViewer";
@@ -98,6 +99,12 @@ const SECTIONS = [
         hint: "Subscribe to filtered lists over realtime",
     },
     {
+        id: "geo-search",
+        label: "Geo search",
+        icon: "ri-map-pin-line",
+        hint: "Nearby search over geoPoint fields",
+    },
+    {
         id: "request-traces",
         label: "Request traces",
         icon: "ri-route-line",
@@ -155,6 +162,7 @@ const GROUPS = [
             "feature-flags",
             "remote-config",
             "live-queries",
+            "geo-search",
             "logs",
             "realtime",
             "backups",
@@ -191,6 +199,8 @@ export function pageStudio(route) {
     // editor's own store mutations don't rebuild the whole page
     const content = section.id == "live-queries"
         ? liveQueries()
+        : section.id == "geo-search"
+        ? geoSearch()
         : section.id == "history"
         ? revisions()
         : section.id == "field-encryption"
