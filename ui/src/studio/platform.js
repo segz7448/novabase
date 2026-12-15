@@ -166,6 +166,15 @@ function featureRows(f) {
                 : ["setup", "Crash plugin not registered"],
         ],
         [
+            "Field encryption",
+            "access",
+            has("crypt_rules")
+                ? (cnt("crypt_rules")
+                    ? ["ready", `${cnt("crypt_rules")} encrypted field(s). Screen: Field encryption.`]
+                    : ["idle", "No rules. Needs NB_CRYPT_KEY on the server."])
+                : ["setup", "Field encryption plugin not registered"],
+        ],
+        [
             "Remote config and experiments",
             "data",
             has("rc_configs")
