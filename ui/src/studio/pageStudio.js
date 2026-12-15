@@ -14,6 +14,7 @@ import { platform } from "@/studio/platform";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { policyTests } from "@/studio/policyTests";
 import { promptRegressions } from "@/studio/promptRegressions";
+import { pushAdmin } from "@/studio/pushAdmin";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { requestTraces } from "@/studio/requestTraces";
 import { schemaPlan } from "@/studio/schemaPlan";
@@ -33,6 +34,7 @@ const SECTIONS = [
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
     { id: "workspaces", label: "Workspaces", icon: "ri-team-line", hint: "Teams, tenant records and private files" },
     { id: "app-inbox", label: "App inbox", icon: "ri-inbox-line", hint: "Publish private in-app notifications" },
+    { id: "web-push", label: "Web push", icon: "ri-notification-3-line", hint: "VAPID push to browsers and PWAs" },
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
     { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
     { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
@@ -86,7 +88,7 @@ const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "api"] },
     {
         name: "Access",
-        ids: ["auth", "auth-settings", "policies", "policy-tests", "workspaces", "app-inbox", "storage"],
+        ids: ["auth", "auth-settings", "policies", "policy-tests", "workspaces", "app-inbox", "web-push", "storage"],
     },
     {
         name: "Operate",
@@ -121,7 +123,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "app-inbox"
+    const content = section.id == "web-push"
+        ? pushAdmin()
+        : section.id == "app-inbox"
         ? inboxAdmin()
         : section.id == "prompt-tests"
         ? promptRegressions()

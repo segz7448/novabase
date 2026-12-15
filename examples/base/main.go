@@ -41,6 +41,7 @@ import (
 	"github.com/segz7448/novabase/plugins/policytest"
 	"github.com/segz7448/novabase/plugins/presence"
 	"github.com/segz7448/novabase/plugins/prompts"
+	"github.com/segz7448/novabase/plugins/push"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/recovery"
 	"github.com/segz7448/novabase/plugins/requesttrace"
@@ -205,6 +206,7 @@ func main() {
 	sandbox.MustRegister(app)
 	prompts.MustRegister(app)
 	inbox.Register(app)
+	push.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)

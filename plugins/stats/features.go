@@ -20,6 +20,7 @@ var featureCollections = map[string]string{
 	"role_assignments": "_nb_role_assignments", "secrets": "_nb_secrets", "broadcast_channels": "_nb_channels",
 	"broadcast_routes": "_nb_broadcast_routes", "presence_rooms": "_nb_presence_rooms",
 	"hub_installed": "_nb_hub_installed",
+	"push_subscriptions": "_nb_push_subscriptions", "push_deliveries": "_nb_push_deliveries",
 }
 
 // featureStatus reports which optional features are configured and how much

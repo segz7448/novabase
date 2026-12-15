@@ -27,6 +27,11 @@ const Topic = "novabase-inbox"
 const endpoint = "/api/novabase/inbox"
 const table = "_nb_app_inbox"
 
+// OnNotice, when set, is invoked after a notice is durably stored, with the
+// recipient and the stored notice. The web push plugin uses it to reach the
+// recipient's devices; it must be fast and non-blocking.
+var OnNotice func(app core.App, collectionID, recipientID string, n Notice)
+
 var idShape = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var keyShape = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,80}$`)
 var kindShape = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,39}$`)
@@ -230,6 +235,9 @@ func Publish(app core.App, in PublishInput, key string) (id string, duplicate bo
 	})
 	if err == nil && !duplicate {
 		changed(app, who)
+		if OnNotice != nil {
+			OnNotice(app, who.collection, who.id, Notice{ID: id, Kind: in.Kind, Title: in.Title, Body: in.Body, Data: compact})
+		}
 	}
 	return
 }
