@@ -166,6 +166,13 @@ function featureRows(f) {
                 : ["setup", "Crash plugin not registered"],
         ],
         [
+            "Product analytics",
+            "observability",
+            has("analytics_events")
+                ? ["ready", `${cnt("analytics_events")} event(s) stored (90 day retention)`]
+                : ["setup", "Analytics plugin not registered"],
+        ],
+        [
             "Log monitors",
             "observability",
             has("log_monitors")
