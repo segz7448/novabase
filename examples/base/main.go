@@ -14,6 +14,7 @@ import (
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/agenthooks"
+	"github.com/segz7448/novabase/plugins/analytics"
 	"github.com/segz7448/novabase/plugins/agentpolicy"
 	"github.com/segz7448/novabase/plugins/aiproxy"
 	"github.com/segz7448/novabase/plugins/apikeys"
@@ -209,6 +210,7 @@ func main() {
 	inbox.Register(app)
 	push.Register(app)
 	crash.Register(app)
+	analytics.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)

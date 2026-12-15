@@ -46,6 +46,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | App inbox | [Private persistent notifications with unread state and realtime refresh](docs/app-inbox.md) | `plugins/inbox`, browser module | Studio → Access → App inbox |
 | Web push | [VAPID push to browsers and PWAs with delivery tracking](docs/web-push.md) | `plugins/push`, service worker and browser module | Studio → Access → Web push |
 | Crash reports | [Grouped client crash and error reporting](docs/crash-reports.md) | `plugins/crash`, browser module | Studio → Operate → Crash reports |
+| Product analytics | [Privacy-friendly events, funnels and weekly retention](docs/analytics.md) | `plugins/analytics`, browser module | Studio → Operate → Analytics |
 | Schema change plans | [Review Git-to-live differences without applying them](docs/schema-change-plans.md) | `plugins/schemaplan` | Studio → Schema change plan, `novabase schema-plan` |
 | Typed SDK generation | [TypeScript models and CRUD client from a NovaBase collection export](docs/typed-sdk.md) | `plugins/typedsdk` | Studio → API reference or `novabase sdk-ts` |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |

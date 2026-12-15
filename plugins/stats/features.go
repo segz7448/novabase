@@ -19,9 +19,10 @@ var featureCollections = map[string]string{
 	"log_monitors": "_nb_log_monitors", "approvals": "_nb_approvals", "roles": "_nb_roles",
 	"role_assignments": "_nb_role_assignments", "secrets": "_nb_secrets", "broadcast_channels": "_nb_channels",
 	"broadcast_routes": "_nb_broadcast_routes", "presence_rooms": "_nb_presence_rooms",
-	"hub_installed": "_nb_hub_installed",
+	"hub_installed":      "_nb_hub_installed",
 	"push_subscriptions": "_nb_push_subscriptions", "push_deliveries": "_nb_push_deliveries",
 	"crash_groups": "_nb_crash_groups", "crash_events": "_nb_crash_events",
+	"analytics_events": "_nb_analytics_events",
 }
 
 // featureStatus reports which optional features are configured and how much
