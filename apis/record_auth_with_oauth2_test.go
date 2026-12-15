@@ -52,7 +52,7 @@ func TestRecordAuthWithOAuth2(t *testing.T) {
 	}))
 	defer localServer.Close()
 
-	externalImageURL := "https://raw.githubusercontent.com/segz7448/novabase/novabase/ui/public/images/logo.svg"
+	externalImageURL := "https://raw.githubusercontent.com/segz7448/novabase/novabase/ui/public/images/novabase-logo.svg"
 
 	scenarios := []tests.ApiScenario{
 		{
@@ -1432,7 +1432,7 @@ func TestRecordAuthWithOAuth2(t *testing.T) {
 				`"username":"oauth2_username"`,
 				`"verified":true`,
 				`"rel":"0yxhwia2amd8gec"`,
-				`"avatar":"logo_`,
+				`"avatar":"novabase_logo_`,
 			},
 			NotExpectedContent: []string{
 				// hidden fields
