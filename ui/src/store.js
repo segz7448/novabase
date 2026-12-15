@@ -20,8 +20,8 @@ window.app.store = store({
         }
     }),
 
-    mainLogo: import.meta.env.BASE_URL + "images/logo.svg",
-    headerLogo: import.meta.env.BASE_URL + "images/logo_white.svg",
+    mainLogo: import.meta.env.BASE_URL + "images/novabase-logo.svg",
+    headerLogo: import.meta.env.BASE_URL + "images/novabase-logo-white.svg",
     favicon: "", // leave empty to fallback to the default one
 
     title: "",
