@@ -1,4 +1,5 @@
 import { anonymousAuth } from "@/studio/anonymousAuth";
+import { ipFirewall } from "@/studio/ipFirewall";
 // NovaBase Studio workbench shell.
 
 import { analytics } from "@/studio/analytics";
@@ -107,6 +108,12 @@ const SECTIONS = [
         hint: "Nearby search over geoPoint fields",
     },
     {
+        id: "ip-firewall",
+        label: "IP firewall",
+        icon: "ri-shield-check-line",
+        hint: "Allowed and blocked API and Studio networks",
+    },
+    {
         id: "anonymous-auth",
         label: "Anonymous auth",
         icon: "ri-user-add-line",
@@ -165,6 +172,7 @@ const GROUPS = [
             "field-encryption",
             "sessions",
             "anonymous-auth",
+            "ip-firewall",
         ],
     },
     {
@@ -221,6 +229,8 @@ export function pageStudio(route) {
         ? sessionsAdmin()
         : section.id == "anonymous-auth"
         ? anonymousAuth()
+        : section.id == "ip-firewall"
+        ? ipFirewall()
         : section.id == "history"
         ? revisions()
         : section.id == "field-encryption"
