@@ -149,9 +149,17 @@ func TestReporterRecordedWhenAuthed(t *testing.T) {
 	}
 	// guests report too, without a reporter
 	report(t, f, "", "guest crash", "at a (b.js:1:1)")
-	code, out = do(t, f, "GET", Base+"/groups?limit=1", f.adminToken, nil)
-	ev = nil
-	gid2 := out["items"].([]any)[0].(map[string]any)["id"].(string)
+	code, out = do(t, f, "GET", Base+"/groups?limit=10", f.adminToken, nil)
+	var gid2 string
+	for _, it := range out["items"].([]any) {
+		g := it.(map[string]any)
+		if g["message"] == "guest crash" {
+			gid2 = g["id"].(string)
+		}
+	}
+	if gid2 == "" {
+		t.Fatalf("guest group missing: %v", out)
+	}
 	_, out = do(t, f, "GET", Base+"/groups/"+gid2, f.adminToken, nil)
 	ev = out["events"].([]any)[0].(map[string]any)
 	if ev["reporter"] != "" {
