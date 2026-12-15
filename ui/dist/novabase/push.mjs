@@ -1,4 +1,4 @@
-// Web Push client. Pass an authenticated NovaBase/PocketBase client.
+// Web Push client. Pass an authenticated NovaBase client.
 // Registers the served service worker, subscribes with the server's VAPID
 // key, and stores the subscription against the signed-in app user.
 export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js" } = {}) {

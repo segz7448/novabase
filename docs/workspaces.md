@@ -7,7 +7,7 @@ app account to provision its own workspace, opt in on the server with
 `NOVABASE_WORKSPACE_SELF_CREATE=1`. An instance has up to 250 workspaces.
 
 A workspace's JSON documents and private files are a separate tenant store.
-Regular pocketbase-style collections, realtime, search and offline-sync
+Regular NovaBase collections, realtime, search and offline-sync
 endpoints do **not** automatically acquire tenancy. Store tenant content in
 this workspace API, or separately design and test access rules for your normal
 collections. Platform superusers can administer all workspaces and read data.

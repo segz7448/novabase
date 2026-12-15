@@ -1,5 +1,5 @@
 // Product analytics client. Anonymous by default: a random visitor id in
-// localStorage, no cookies. Pass an authenticated NovaBase/PocketBase client
+// localStorage, no cookies. Pass an authenticated NovaBase client
 // to attach the signed-in user to events.
 export function novaBaseAnalytics(client, { autoPageview = true } = {}) {
     const base = "/api/novabase/analytics/event";
