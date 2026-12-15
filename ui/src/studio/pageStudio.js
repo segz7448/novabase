@@ -8,6 +8,7 @@ import { backupsPage } from "@/studio/backupsPage";
 import { crashReports } from "@/studio/crashReports";
 import { dataImport } from "@/studio/dataImport";
 import { featureFlags } from "@/studio/featureFlags";
+import { fieldCrypt } from "@/studio/fieldCrypt";
 import { functionsEditor } from "@/studio/functionsEditor";
 import { inboxAdmin } from "@/studio/inboxAdmin";
 import { logsViewer } from "@/studio/logsViewer";
@@ -49,6 +50,12 @@ const SECTIONS = [
         label: "S3 endpoint",
         icon: "ri-cloud-line",
         hint: "S3-compatible object storage with access keys",
+    },
+    {
+        id: "field-encryption",
+        label: "Field encryption",
+        icon: "ri-shield-keyhole-line",
+        hint: "AES-256-GCM per-field at rest",
     },
     { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
     { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
@@ -125,6 +132,7 @@ const GROUPS = [
             "web-push",
             "storage",
             "s3-storage",
+            "field-encryption",
         ],
     },
     {
@@ -171,7 +179,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "remote-config"
+    const content = section.id == "field-encryption"
+        ? fieldCrypt()
+        : section.id == "remote-config"
         ? remoteConfig()
         : section.id == "auto-expiry"
         ? ttlRules()
