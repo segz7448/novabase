@@ -159,6 +159,13 @@ function featureRows(f) {
                 : ["setup", "Push plugin not registered"],
         ],
         [
+            "Crash reports",
+            "observability",
+            has("crash_groups")
+                ? ["ready", `${cnt("crash_groups")} group(s), ${cnt("crash_events")} stored report(s)`]
+                : ["setup", "Crash plugin not registered"],
+        ],
+        [
             "Log monitors",
             "observability",
             has("log_monitors")

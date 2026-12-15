@@ -20,6 +20,7 @@ import (
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
 	"github.com/segz7448/novabase/plugins/broadcast"
+	"github.com/segz7448/novabase/plugins/crash"
 	"github.com/segz7448/novabase/plugins/featureflags"
 	"github.com/segz7448/novabase/plugins/feeds"
 	"github.com/segz7448/novabase/plugins/fileversions"
@@ -207,6 +208,7 @@ func main() {
 	prompts.MustRegister(app)
 	inbox.Register(app)
 	push.Register(app)
+	crash.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)

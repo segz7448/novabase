@@ -4,6 +4,7 @@ import { apiDocs } from "@/studio/apiDocs";
 import { authSettings } from "@/studio/authSettings";
 import { authUsers } from "@/studio/authUsers";
 import { backupsPage } from "@/studio/backupsPage";
+import { crashReports } from "@/studio/crashReports";
 import { featureFlags } from "@/studio/featureFlags";
 import { functionsEditor } from "@/studio/functionsEditor";
 import { inboxAdmin } from "@/studio/inboxAdmin";
@@ -35,6 +36,7 @@ const SECTIONS = [
     { id: "workspaces", label: "Workspaces", icon: "ri-team-line", hint: "Teams, tenant records and private files" },
     { id: "app-inbox", label: "App inbox", icon: "ri-inbox-line", hint: "Publish private in-app notifications" },
     { id: "web-push", label: "Web push", icon: "ri-notification-3-line", hint: "VAPID push to browsers and PWAs" },
+    { id: "crash-reports", label: "Crash reports", icon: "ri-bug-line", hint: "Grouped app errors with stack traces" },
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
     { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
     { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
@@ -92,7 +94,16 @@ const GROUPS = [
     },
     {
         name: "Operate",
-        ids: ["observability", "request-traces", "sqlite-advisor", "feature-flags", "logs", "realtime", "backups"],
+        ids: [
+            "observability",
+            "crash-reports",
+            "request-traces",
+            "sqlite-advisor",
+            "feature-flags",
+            "logs",
+            "realtime",
+            "backups",
+        ],
     },
     { name: "Extend", ids: ["platform", "functions", "workflows", "prompt-tests", "novabase"] },
 ];
@@ -123,7 +134,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "web-push"
+    const content = section.id == "crash-reports"
+        ? crashReports()
+        : section.id == "web-push"
         ? pushAdmin()
         : section.id == "app-inbox"
         ? inboxAdmin()
