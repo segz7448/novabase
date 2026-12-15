@@ -50,6 +50,14 @@ func nearby(e *core.RequestEvent) error {
 		return e.NotFoundError("Collection not found.", nil)
 	}
 
+	requestInfo, err := e.RequestInfo()
+	if err != nil {
+		return err
+	}
+	if col.ListRule == nil && !requestInfo.HasSuperuserAuth() {
+		return e.ForbiddenError("Only superusers can perform this action.", nil)
+	}
+
 	q := e.Request.URL.Query()
 
 	fieldName := q.Get("field")
@@ -57,20 +65,20 @@ func nearby(e *core.RequestEvent) error {
 		return e.BadRequestError("Missing the geoPoint field name.", nil)
 	}
 	field := col.Fields.GetByName(fieldName)
-	if field == nil || field.Type() != core.FieldTypeGeoPoint {
+	if field == nil || field.Type() != core.FieldTypeGeoPoint || (field.GetHidden() && !requestInfo.HasSuperuserAuth()) {
 		return e.BadRequestError("Field is not a geoPoint field on this collection.", nil)
 	}
 
 	lat, errLat := strconv.ParseFloat(q.Get("lat"), 64)
 	lon, errLon := strconv.ParseFloat(q.Get("lon"), 64)
-	if errLat != nil || errLon != nil || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+	if errLat != nil || errLon != nil || math.IsNaN(lat) || math.IsNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
 		return e.BadRequestError("Invalid lat or lon.", nil)
 	}
 
 	radius := defaultRadius
 	if raw := q.Get("radius"); raw != "" {
 		v, err := strconv.ParseFloat(raw, 64)
-		if err != nil || v <= 0 {
+		if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			return e.BadRequestError("Invalid radius.", nil)
 		}
 		radius = math.Min(v, maxRadius)
@@ -86,19 +94,18 @@ func nearby(e *core.RequestEvent) error {
 	}
 
 	// build the list query with the caller's list rule enforced
-	requestInfo, err := e.RequestInfo()
-	if err != nil {
-		return err
-	}
-	resolver := core.NewRecordFieldResolver(e.App, col, requestInfo, true)
-	resolver.SetAllowHiddenFields(requestInfo.HasSuperuserAuth())
-	query := e.App.RecordQuery(col)
+	query := e.App.RecordQuery(col).WithContext(e.Request.Context())
 	if !requestInfo.HasSuperuserAuth() && col.ListRule != nil && *col.ListRule != "" {
+		resolver := core.NewRecordFieldResolver(e.App, col, requestInfo, true)
 		expr, err := search.FilterData(*col.ListRule).BuildExpr(resolver)
 		if err != nil {
 			return e.BadRequestError("Invalid collection list rule.", nil)
 		}
 		query.AndWhere(expr)
+		resolver.SetAllowHiddenFields(requestInfo.HasSuperuserAuth())
+		if err := resolver.UpdateQuery(query); err != nil {
+			return e.BadRequestError("Invalid collection list rule.", nil)
+		}
 	}
 
 	var records []*core.Record
@@ -157,5 +164,5 @@ func haversineMeters(lat1, lon1, lat2, lon2 float64) float64 {
 	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
 		math.Cos(toRad(lat1))*math.Cos(toRad(lat2))*
 			math.Sin(dLon/2)*math.Sin(dLon/2)
-	return 2 * earthRadius * math.Asin(math.Sqrt(a))
+	return 2 * earthRadius * math.Asin(math.Sqrt(min(1, max(0, a))))
 }

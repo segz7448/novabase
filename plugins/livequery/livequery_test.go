@@ -235,10 +235,29 @@ func TestListRuleIsolation(t *testing.T) {
 
 	c := watch(f, "orders", "", ann)
 	// ann's order reaches her
-	addOrder(t, f, "pending", ann.Id, 1)
+	order := addOrder(t, f, "pending", ann.Id, 1)
 	c.next(t)
-	// bob's order does not
-	addOrder(t, f, "pending", bob.Id, 1)
+	// Changes to another account's orders are not part of this result set.
+	other := addOrder(t, f, "pending", bob.Id, 1)
+	other.Set("total", 2)
+	if err := f.app.Save(other); err != nil {
+		t.Fatal(err)
+	}
+	c.none(t)
+	// A previously visible row leaving the list gets an id-only removal.
+	order.Set("owner", bob.Id)
+	if err := f.app.Save(order); err != nil {
+		t.Fatal(err)
+	}
+	removal := c.next(t)
+	if removal.Action != "delete" || removal.Record["id"] != order.Id || len(removal.Record) != 1 {
+		t.Fatalf("expected id-only removal, got %+v", removal)
+	}
+	// A later change to the same now-inaccessible row emits nothing.
+	order.Set("total", 3)
+	if err := f.app.Save(order); err != nil {
+		t.Fatal(err)
+	}
 	c.none(t)
 }
 
@@ -276,5 +295,21 @@ func TestFilterValidation(t *testing.T) {
 	}
 	if _, err := matchQuery(f.app, col, su, "(((", ""); err == nil {
 		t.Fatal("accepted broken filter")
+	}
+}
+
+func TestMatchQueryHonorsLockedCollection(t *testing.T) {
+	f := setup(t)
+	col, err := f.app.FindCollectionByNameOrId("orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, err := f.app.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := core.NewRecord(users)
+	if _, err := matchQuery(f.app, col, auth, "", ""); err == nil {
+		t.Fatal("expected locked lists to be unavailable")
 	}
 }
