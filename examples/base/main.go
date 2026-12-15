@@ -34,6 +34,7 @@ import (
 	"github.com/segz7448/novabase/plugins/hybrid"
 	"github.com/segz7448/novabase/plugins/imports"
 	"github.com/segz7448/novabase/plugins/inbox"
+	"github.com/segz7448/novabase/plugins/ipfirewall"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/livequery"
 	"github.com/segz7448/novabase/plugins/logmonitors"
@@ -230,6 +231,9 @@ func main() {
 	livequery.Register(app)
 	geo.Register(app)
 	sessions.Register(app)
+	if err := ipfirewall.Register(app, ipfirewall.Config{Allow: os.Getenv("NOVABASE_IP_ALLOW"), Deny: os.Getenv("NOVABASE_IP_DENY"), TrustedProxies: os.Getenv("NOVABASE_IP_TRUSTED_PROXIES")}); err != nil {
+		log.Fatal(err)
+	}
 	anonymousauth.Register(app, strings.TrimSpace(os.Getenv("NOVABASE_ANONYMOUS_COLLECTION")))
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
