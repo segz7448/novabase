@@ -54,6 +54,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Field encryption | [AES-256-GCM per-field encryption at rest](docs/field-encryption.md) | `plugins/fieldcrypt` | Studio → Access → Field encryption |
 | Record history + drafts | [Version snapshots with restore and draft/publish](docs/record-history.md) | `plugins/revisions` | Studio → Build → History |
 | Live queries | [Subscribe to filtered lists, pushed as records change](docs/live-queries.md) | `plugins/livequery`, browser module | Studio → Operate → Live queries |
+| Geo search | [Nearby search over geoPoint fields with distances](docs/geo.md) | `plugins/geo`, browser module | Studio → Operate → Geo search |
 | Schema change plans | [Review Git-to-live differences without applying them](docs/schema-change-plans.md) | `plugins/schemaplan` | Studio → Schema change plan, `novabase schema-plan` |
 | Typed SDK generation | [TypeScript models and CRUD client from a NovaBase collection export](docs/typed-sdk.md) | `plugins/typedsdk` | Studio → API reference or `novabase sdk-ts` |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |

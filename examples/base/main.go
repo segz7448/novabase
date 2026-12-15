@@ -33,6 +33,7 @@ import (
 	"github.com/segz7448/novabase/plugins/hybrid"
 	"github.com/segz7448/novabase/plugins/inbox"
 	"github.com/segz7448/novabase/plugins/jsvm"
+	"github.com/segz7448/novabase/plugins/geo"
 	"github.com/segz7448/novabase/plugins/livequery"
 	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/mcp"
@@ -225,6 +226,7 @@ func main() {
 	fieldcrypt.Register(app)
 	revisions.Register(app)
 	livequery.Register(app)
+	geo.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
