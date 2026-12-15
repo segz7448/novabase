@@ -17,6 +17,7 @@ import (
 	"github.com/segz7448/novabase/plugins/agentpolicy"
 	"github.com/segz7448/novabase/plugins/aiproxy"
 	"github.com/segz7448/novabase/plugins/analytics"
+	"github.com/segz7448/novabase/plugins/anonymousauth"
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
@@ -229,6 +230,7 @@ func main() {
 	livequery.Register(app)
 	geo.Register(app)
 	sessions.Register(app)
+	anonymousauth.Register(app, strings.TrimSpace(os.Getenv("NOVABASE_ANONYMOUS_COLLECTION")))
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
