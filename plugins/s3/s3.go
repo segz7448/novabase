@@ -70,9 +70,17 @@ func Register(app core.App) {
 		e.Router.GET(Base+"-admin/keys", listKeys).Bind(apis.RequireSuperuserAuth())
 		e.Router.DELETE(Base+"-admin/keys/{id}", deleteKey).Bind(apis.RequireSuperuserAuth())
 		e.Router.GET(Base+"-admin/buckets", listBucketsAdmin).Bind(apis.RequireSuperuserAuth())
-		// the S3 endpoint itself: one catch-all, SigV4 checked inside
-		e.Router.Any(Base+"/{path...}", serveS3(app))
-		e.Router.Any(Base, serveS3(app))
+		// the S3 endpoint itself: SigV4 checked inside. Register explicit
+		// methods: an Any wildcard would conflict with the static file
+		// catch-all that main.go registers at GET /{path...}.
+		e.Router.GET(Base+"/{path...}", serveS3(app))
+		e.Router.PUT(Base+"/{path...}", serveS3(app))
+		e.Router.POST(Base+"/{path...}", serveS3(app))
+		e.Router.DELETE(Base+"/{path...}", serveS3(app))
+		e.Router.GET(Base, serveS3(app))
+		e.Router.PUT(Base, serveS3(app))
+		e.Router.POST(Base, serveS3(app))
+		e.Router.DELETE(Base, serveS3(app))
 		return e.Next()
 	})
 }
@@ -584,16 +592,52 @@ func handleGetObject(e *core.RequestEvent, bucket, key string, headOnly bool) er
 	defer f.Close()
 	w := e.Response
 	w.Header().Set("ETag", `"`+o.Etag+`"`)
-	w.Header().Set("Content-Length", strconv.FormatInt(o.Size, 10))
 	w.Header().Set("Last-Modified", time.UnixMilli(o.Mod).UTC().Format(http.TimeFormat))
 	if o.Content != "" {
 		w.Header().Set("Content-Type", o.Content)
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
-	w.WriteHeader(200)
+	// single-range reads (bytes=start-end, bytes=start-, bytes=-suffix)
+	start, end := int64(0), o.Size-1
+	if rng := e.Request.Header.Get("Range"); strings.HasPrefix(rng, "bytes=") {
+		spec := strings.TrimPrefix(rng, "bytes=")
+		if lo, hi, ok := strings.Cut(spec, "-"); ok && !strings.Contains(hi, "-") {
+			if lo == "" {
+				if n, err := strconv.ParseInt(hi, 10, 64); err == nil && n > 0 {
+					if n > o.Size {
+						n = o.Size
+					}
+					start = o.Size - n
+				}
+			} else if n, err := strconv.ParseInt(lo, 10, 64); err == nil && n >= 0 && n < o.Size {
+				start = n
+				if hi != "" {
+					if m, err := strconv.ParseInt(hi, 10, 64); err == nil && m >= start && m < o.Size {
+						end = m
+					}
+				}
+			}
+		}
+	}
+	length := end - start + 1
+	if length <= 0 || start < 0 {
+		w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(o.Size, 10))
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return nil
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+	w.Header().Set("Accept-Ranges", "bytes")
+	status := 200
+	if start != 0 || end != o.Size-1 {
+		status = http.StatusPartialContent
+		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(o.Size, 10))
+	}
+	w.WriteHeader(status)
 	if !headOnly {
-		_, _ = io.Copy(w, f)
+		if _, err := f.Seek(start, io.SeekStart); err == nil {
+			_, _ = io.CopyN(w, f, length)
+		}
 	}
 	return nil
 }

@@ -166,6 +166,13 @@ function featureRows(f) {
                 : ["setup", "Crash plugin not registered"],
         ],
         [
+            "S3 endpoint",
+            "access",
+            has("s3_keys")
+                ? ["ready", `${cnt("s3_keys")} access key(s), ${cnt("s3_objects")} object(s). Screen: S3 endpoint.`]
+                : ["setup", "S3 plugin not registered"],
+        ],
+        [
             "Product analytics",
             "observability",
             has("analytics_events")
