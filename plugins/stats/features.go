@@ -23,6 +23,7 @@ var featureCollections = map[string]string{
 	"push_subscriptions": "_nb_push_subscriptions", "push_deliveries": "_nb_push_deliveries",
 	"crash_groups": "_nb_crash_groups", "crash_events": "_nb_crash_events",
 	"analytics_events": "_nb_analytics_events",
+	"s3_keys":          "_nb_s3_keys", "s3_objects": "_nb_s3_objects",
 }
 
 // featureStatus reports which optional features are configured and how much

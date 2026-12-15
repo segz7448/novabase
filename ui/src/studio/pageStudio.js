@@ -19,6 +19,7 @@ import { promptRegressions } from "@/studio/promptRegressions";
 import { pushAdmin } from "@/studio/pushAdmin";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { requestTraces } from "@/studio/requestTraces";
+import { s3Storage } from "@/studio/s3Storage";
 import { schemaPlan } from "@/studio/schemaPlan";
 import { schemaVisualizer } from "@/studio/schemaVisualizer";
 import { sqlEditor } from "@/studio/sqlEditor";
@@ -40,6 +41,12 @@ const SECTIONS = [
     { id: "crash-reports", label: "Crash reports", icon: "ri-bug-line", hint: "Grouped app errors with stack traces" },
     { id: "analytics", label: "Analytics", icon: "ri-line-chart-line", hint: "Visitors, funnels and retention" },
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
+    {
+        id: "s3-storage",
+        label: "S3 endpoint",
+        icon: "ri-cloud-line",
+        hint: "S3-compatible object storage with access keys",
+    },
     { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
     { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
     {
@@ -92,7 +99,17 @@ const GROUPS = [
     { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "api"] },
     {
         name: "Access",
-        ids: ["auth", "auth-settings", "policies", "policy-tests", "workspaces", "app-inbox", "web-push", "storage"],
+        ids: [
+            "auth",
+            "auth-settings",
+            "policies",
+            "policy-tests",
+            "workspaces",
+            "app-inbox",
+            "web-push",
+            "storage",
+            "s3-storage",
+        ],
     },
     {
         name: "Operate",
@@ -137,7 +154,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "analytics"
+    const content = section.id == "s3-storage"
+        ? s3Storage()
+        : section.id == "analytics"
         ? analytics()
         : section.id == "crash-reports"
         ? crashReports()
