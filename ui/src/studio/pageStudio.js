@@ -28,6 +28,7 @@ import { revisions } from "@/studio/revisions";
 import { s3Storage } from "@/studio/s3Storage";
 import { schemaPlan } from "@/studio/schemaPlan";
 import { schemaVisualizer } from "@/studio/schemaVisualizer";
+import { sessionsAdmin } from "@/studio/sessionsAdmin";
 import { sqlEditor } from "@/studio/sqlEditor";
 import { sqliteAdvisor } from "@/studio/sqliteAdvisor";
 import { storageSettings } from "@/studio/storageSettings";
@@ -105,6 +106,12 @@ const SECTIONS = [
         hint: "Nearby search over geoPoint fields",
     },
     {
+        id: "sessions",
+        label: "Sessions",
+        icon: "ri-shield-user-line",
+        hint: "List and revoke login sessions",
+    },
+    {
         id: "request-traces",
         label: "Request traces",
         icon: "ri-route-line",
@@ -149,6 +156,7 @@ const GROUPS = [
             "storage",
             "s3-storage",
             "field-encryption",
+            "sessions",
         ],
     },
     {
@@ -201,6 +209,8 @@ export function pageStudio(route) {
         ? liveQueries()
         : section.id == "geo-search"
         ? geoSearch()
+        : section.id == "sessions"
+        ? sessionsAdmin()
         : section.id == "history"
         ? revisions()
         : section.id == "field-encryption"
