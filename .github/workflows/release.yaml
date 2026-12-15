@@ -9,6 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       flags: ""
+      NOVABASE_RELEASE_VERSION: ${{ github.ref == 'refs/tags/novabase-v0.1.0' && '0.1.0' || '' }}
     steps:
       # re-enable auto-snapshot from goreleaser-action@v3
       # (https://github.com/goreleaser/goreleaser-action-v4-auto-snapshot-example)
@@ -82,7 +83,43 @@ jobs:
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
-          version: '~> v2'
+          version: v2.20.6
           args: release --clean ${{ env.flags }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GoReleaser's community edition requires a SemVer input even for snapshots.
+          # CI checks out the real namespaced tag; this only supplies a version to parse.
+          GORELEASER_CURRENT_TAG: ${{ github.ref == 'refs/tags/novabase-v0.1.0' && 'v0.0.0' || '' }}
+
+      - name: Store NovaBase v0.1.0 release files
+        if: github.ref == 'refs/tags/novabase-v0.1.0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: novabase-v0.1.0-release
+          path: |
+            .builds/novabase_0.1.0_*.zip
+            .builds/checksums.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  draft-novabase-release:
+    if: github.ref == 'refs/tags/novabase-v0.1.0'
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: novabase-v0.1.0-release
+          path: release-assets
+      - name: Draft NovaBase v0.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd release-assets && sha256sum --check checksums.txt)
+          tail -n +3 RELEASE-NOTES.md > "$RUNNER_TEMP/release-body.md"
+          gh release create novabase-v0.1.0 release-assets/*.zip release-assets/checksums.txt \
+            --verify-tag --draft --title 'NovaBase v0.1.0' \
+            --notes-file "$RUNNER_TEMP/release-body.md"

@@ -47,19 +47,21 @@ release:
 
 archives:
   - id: archive_noncgo
-    builds: [build_noncgo]
-    format: zip
+    ids: [build_noncgo]
+    formats: [zip]
     files:
+      - LICENSE
       - LICENSE.md
-      - third_party/licenses/litestream-Apache-2.0.txt
-      - third_party/licenses/go-webauthn-BSD-3-Clause.txt
-      - CHANGELOG.md
+      - NOTICE
+      - THIRD-PARTY-NOTICES.txt
+      - RELEASE-NOTES.md
+      - assets/nova-inc-logo.svg
 
 checksum:
   name_template: 'checksums.txt'
 
 snapshot:
-  version_template: '{{ incpatch .Version }}-next'
+  version_template: '{{ with index .Env "NOVABASE_RELEASE_VERSION" }}{{ . }}{{ else }}{{ incpatch .Version }}-next{{ end }}'
 
 changelog:
   sort: asc
