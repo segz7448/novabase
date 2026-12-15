@@ -11,6 +11,7 @@ import { featureFlags } from "@/studio/featureFlags";
 import { fieldCrypt } from "@/studio/fieldCrypt";
 import { functionsEditor } from "@/studio/functionsEditor";
 import { inboxAdmin } from "@/studio/inboxAdmin";
+import { liveQueries } from "@/studio/liveQueries";
 import { logsViewer } from "@/studio/logsViewer";
 import { novaFeatures } from "@/studio/novaFeatures";
 import { observability } from "@/studio/observability";
@@ -91,6 +92,12 @@ const SECTIONS = [
         hint: "Versioned JSON config and A/B experiments",
     },
     {
+        id: "live-queries",
+        label: "Live queries",
+        icon: "ri-radar-line",
+        hint: "Subscribe to filtered lists over realtime",
+    },
+    {
         id: "request-traces",
         label: "Request traces",
         icon: "ri-route-line",
@@ -147,6 +154,7 @@ const GROUPS = [
             "sqlite-advisor",
             "feature-flags",
             "remote-config",
+            "live-queries",
             "logs",
             "realtime",
             "backups",
@@ -181,7 +189,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "history"
+    const content = section.id == "live-queries"
+        ? liveQueries()
+        : section.id == "history"
         ? revisions()
         : section.id == "field-encryption"
         ? fieldCrypt()
