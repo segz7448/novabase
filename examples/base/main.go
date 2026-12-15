@@ -50,6 +50,7 @@ import (
 	"github.com/segz7448/novabase/plugins/recovery"
 	"github.com/segz7448/novabase/plugins/remoteconfig"
 	"github.com/segz7448/novabase/plugins/requesttrace"
+	"github.com/segz7448/novabase/plugins/revisions"
 	"github.com/segz7448/novabase/plugins/s3"
 	"github.com/segz7448/novabase/plugins/sandbox"
 	"github.com/segz7448/novabase/plugins/schemaplan"
@@ -221,6 +222,7 @@ func main() {
 	ttl.Register(app)
 	remoteconfig.Register(app)
 	fieldcrypt.Register(app)
+	revisions.Register(app)
 	feeds.MustRegister(app)
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)

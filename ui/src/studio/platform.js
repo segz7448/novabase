@@ -221,6 +221,18 @@ function featureRows(f) {
                 ? ["ready", `${cnt("hub_installed")} installed`]
                 : ["setup", "Set NB_HUB_CATALOG to a catalog URL"],
         ],
+        [
+            "Record history and drafts",
+            "versioning",
+            has("revision_rules")
+                ? [
+                    "ready",
+                    `${cnt("revision_rules")} collection(s) tracked, ${cnt("revisions")} snapshot(s), ${
+                        cnt("drafts")
+                    } draft(s). Screen: History.`,
+                ]
+                : ["setup", "Revisions plugin not registered"],
+        ],
         ["File history and restore", "versioning", status.files],
         ["Offline sync", "versioning", status.sync],
         ["OpenAPI export and drift check", "versioning", ["cli", "Command line: novabase openapi export / check"]],

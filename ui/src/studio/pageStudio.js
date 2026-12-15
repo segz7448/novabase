@@ -22,6 +22,7 @@ import { pushAdmin } from "@/studio/pushAdmin";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { remoteConfig } from "@/studio/remoteConfig";
 import { requestTraces } from "@/studio/requestTraces";
+import { revisions } from "@/studio/revisions";
 import { s3Storage } from "@/studio/s3Storage";
 import { schemaPlan } from "@/studio/schemaPlan";
 import { schemaVisualizer } from "@/studio/schemaVisualizer";
@@ -81,6 +82,7 @@ const SECTIONS = [
         icon: "ri-timer-line",
         hint: "TTL rules delete rows when a date passes",
     },
+    { id: "history", label: "History", icon: "ri-history-line", hint: "Record snapshots, restore and drafts" },
     { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
     {
         id: "remote-config",
@@ -119,7 +121,7 @@ const SECTIONS = [
 ];
 
 const GROUPS = [
-    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "import", "auto-expiry", "api"] },
+    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "import", "auto-expiry", "history", "api"] },
     {
         name: "Access",
         ids: [
@@ -179,7 +181,9 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "field-encryption"
+    const content = section.id == "history"
+        ? revisions()
+        : section.id == "field-encryption"
         ? fieldCrypt()
         : section.id == "remote-config"
         ? remoteConfig()
