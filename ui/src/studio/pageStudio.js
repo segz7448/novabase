@@ -1,3 +1,4 @@
+import { anonymousAuth } from "@/studio/anonymousAuth";
 // NovaBase Studio workbench shell.
 
 import { analytics } from "@/studio/analytics";
@@ -106,6 +107,12 @@ const SECTIONS = [
         hint: "Nearby search over geoPoint fields",
     },
     {
+        id: "anonymous-auth",
+        label: "Anonymous auth",
+        icon: "ri-user-add-line",
+        hint: "Guest sign-in and verified account upgrades",
+    },
+    {
         id: "sessions",
         label: "Sessions",
         icon: "ri-shield-user-line",
@@ -157,6 +164,7 @@ const GROUPS = [
             "s3-storage",
             "field-encryption",
             "sessions",
+            "anonymous-auth",
         ],
     },
     {
@@ -211,6 +219,8 @@ export function pageStudio(route) {
         ? geoSearch()
         : section.id == "sessions"
         ? sessionsAdmin()
+        : section.id == "anonymous-auth"
+        ? anonymousAuth()
         : section.id == "history"
         ? revisions()
         : section.id == "field-encryption"

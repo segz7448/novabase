@@ -56,6 +56,7 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Live queries | [Subscribe to filtered lists, pushed as records change](docs/live-queries.md) | `plugins/livequery`, browser module | Studio → Operate → Live queries |
 | Geo search | [Nearby search over geoPoint fields with distances](docs/geo.md) | `plugins/geo`, browser module | Studio → Operate → Geo search |
 | Session management | [List and revoke login sessions](docs/sessions.md) | `plugins/sessions`, browser module | Studio → Access → Sessions |
+| Anonymous auth | [Guest sign-in with verified email upgrade](docs/anonymous-auth.md) | `plugins/anonymousauth`, browser module | Studio → Access → Anonymous auth |
 | Schema change plans | [Review Git-to-live differences without applying them](docs/schema-change-plans.md) | `plugins/schemaplan` | Studio → Schema change plan, `novabase schema-plan` |
 | Typed SDK generation | [TypeScript models and CRUD client from a NovaBase collection export](docs/typed-sdk.md) | `plugins/typedsdk` | Studio → API reference or `novabase sdk-ts` |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |
