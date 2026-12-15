@@ -20,3 +20,7 @@ CHANGELOG_8_15.html
 LICENSE.html
 clients/python/build/
 clients/python/*.egg-info/
+
+# Default output of go build ./examples/base
+/base
+/base.exe
