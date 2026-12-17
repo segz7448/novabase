@@ -1,14 +1,14 @@
 # Planned Call SDK templates
 
-> **Design references, not shipped screens.** NovaBase plans two starters on the same [self-hosted Calls engine](../calls.md). Choose Business Meeting for a room-first desktop meeting or Personal Call for a contact-first phone experience. The images show the intended layouts and controls. They do not show features already available in the SDK. No Zoom, Cloudflare or WhatsApp integration is required.
+> **Planned NovaBase template designs.** Business Meeting is a room-first desktop template. Personal Call is a contact-first phone template. Both are designed for the same [self-hosted Calls engine](../calls.md). The images show planned layouts, not features that ship with the SDK today.
 
 ## Business Meeting
 
-A Zoom-style desktop experience: open a room, check your devices, then join the meeting. The [Cloudflare RealtimeKit React examples](https://react-samples.realtime.cloudflare.com/) show the reference patterns for the desktop layout and sharing view.
+Open a room, check your devices, then join the meeting. The Business Meeting template puts the meeting stage at the center and keeps meeting controls along the bottom.
 
 ### Meeting room
 
-![Business Meeting design reference. Header with title, participant count and timer. Large camera-off tile with a blue avatar. The thirteen bottom controls are listed in the table below.](images/business-meeting.jpg)
+![Business Meeting template design. Header with title, participant count and timer. Large camera-off tile with a blue avatar. The thirteen bottom controls are listed in the table below.](images/business-meeting.jpg)
 
 | Position | Controls as shown, left to right |
 |---|---|
@@ -20,31 +20,31 @@ A Zoom-style desktop experience: open a room, check your devices, then join the 
 
 ### Screen sharing and chat
 
-![Business Meeting screen sharing design reference. Large share preview at left with Stop Sharing and Expand Preview. Small self tile above the Everyone chat panel on the right. The lower toolbar reads Stop Sharing, Mic Off, Video Off, Leave, Settings.](images/business-screen-share.jpg)
+![Business Meeting screen sharing template design. Large share preview at left with Stop Sharing and Expand Preview. Small self tile above the Everyone chat panel on the right. The lower toolbar reads Stop Sharing, Mic Off, Video Off, Leave, Settings.](images/business-screen-share.jpg)
 
-- **Main stage:** **Stop Sharing** ends the share. **Expand Preview** enlarges the preview without ending the share. For the presenter, the reference shows a status in the main preview; other participants see the shared content.
-- **Right panel:** The small self tile sits above chat. **Everyone** selects the conversation. The message composer has an attachment icon, a person icon, a sticker icon and a blue send button. These are design references; the existing Calls SDK does not provide in-meeting chat.
+- **Main stage:** **Stop Sharing** ends the share. **Expand Preview** enlarges the preview without ending the share. For the presenter, the layout shows a status in the main preview; other participants see the shared content.
+- **Right panel:** The small self tile sits above chat. **Everyone** selects the conversation. The message composer has an attachment icon, a person icon, a sticker icon and a blue send button. The existing Calls SDK does not provide in-meeting chat.
 - **Bottom bar, left to right:** **Stop Sharing**, **Mic Off**, **Video Off**, **Leave**, **Settings**.
 
 Sharing **replaces the presenter's outgoing camera video**, rather than sending two video feeds. NovaBase's existing SDK tries to restore the previous camera track when sharing ends if that track is still live. Other participants can keep their own cameras on.
 
-Private rooms, roster, media and screen-share track replacement are available now. Pre-join UI, waiting-room admission, meeting roles and the other illustrated controls are planned or design references. A room allowlist is not a waiting room or a host role. Calls do not record media today.
+Private rooms, roster, media and screen-share track replacement are available now. Pre-join UI, waiting-room admission, meeting roles and the other illustrated controls are part of the template design and are not in the current SDK. A room allowlist is not a waiting room or a host role. Calls do not record media today.
 
 ## Personal Call
 
-A WhatsApp-style phone layout: call a person or a group, see who is calling, then reach the controls with your thumb. See [WhatsApp's official voice and video calling page](https://www.whatsapp.com/calling) for the reference pattern. The system incoming screen, camera flip, audio routing and minimize behavior depend on the device and app.
+Call a person or a group, see who is calling, and reach the controls with your thumb. The system incoming screen, camera flip, audio routing and minimize behavior depend on the device and app.
 
 ### One-to-one voice and video
 
-![Personal Call design references side by side. Voice on the left has a centered portrait and five bottom controls. Video on the right fills the phone, with self-view and camera controls overlaid.](images/personal-one-to-one.jpg)
+![Personal Call template designs side by side. Voice on the left has a centered portrait and five bottom controls. Video on the right fills the phone, with self-view and camera controls overlaid.](images/personal-one-to-one.jpg)
 
 - **Voice, left:** A contact portrait is centered. **Minimize** is at top left and **Add participant** at top right. The bottom row runs **More**, **Video**, **Speaker**, **Mute**, **End**. **Video** starts an opt-in move to video, and does not turn on the other person's camera.
-- **Video, right:** The other person fills the display. **Minimize** and **Add participant** stay in the top corners. A small self-view sits at lower right, with camera swap and an effects control alongside it. The visible bottom controls are **Audio route**, **Mute** and **End**. The other phone partly covers the left edge of this toolbar in the reference.
+- **Video, right:** The other person fills the display. **Minimize** and **Add participant** stay in the top corners. A small self-view sits at lower right, with camera swap and an effects control alongside it. The visible bottom controls are **Audio route**, **Mute** and **End**. The other phone partly covers the left edge of this toolbar in the illustration.
 - **More** is where **Share screen** goes when supported. Sharing takes the place of camera video; microphone audio is separate. Minimizing should preserve the call. Use picture-in-picture only where supported.
 
 ### Group voice
 
-![Personal Call group voice design reference. Nine avatar tiles with a blue outline around the active speaker. Minimize and Participants sit at the top. More, Video, Speaker, Mute and End run along the bottom.](images/personal-group-voice.jpg)
+![Personal Call group voice template design. Nine avatar tiles with a blue outline around the active speaker. Minimize and Participants sit at the top. More, Video, Speaker, Mute and End run along the bottom.](images/personal-group-voice.jpg)
 
 The group layout uses a grid of avatars for voice, or video and avatar tiles for video. The shown voice view labels participants, outlines the active speaker and marks muted participants. **Minimize** is top left and **Participants** top right. The bottom row is **More**, **Video**, **Speaker**, **Mute** and **End**. Ending a group call normally leaves the call for that participant; those still connected can continue.
 

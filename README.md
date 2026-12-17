@@ -161,21 +161,21 @@ flowchart LR
 
 Read the [self-hosting and setup guide](docs/calls.md) for HTTPS, media ports, bandwidth and browser notifications. See the [Call SDK template guide](docs/calls/templates.md) for every pictured control and which parts are planned.
 
-### Business Meeting design references
+### Business Meeting template
 
 The planned room-first starter: the meeting stage and bottom controls, then the share preview with chat. Sharing replaces the presenter's camera in both templates.
 
-![Business Meeting design reference: default room with centered participant tile and grouped bottom controls.](docs/calls/images/business-meeting.jpg)
+![Business Meeting template design: default room with centered participant tile and grouped bottom controls.](docs/calls/images/business-meeting.jpg)
 
-![Business Meeting design reference: screen sharing with a preview stage, self tile and right-side chat.](docs/calls/images/business-screen-share.jpg)
+![Business Meeting template design: screen sharing with a preview stage, self tile and right-side chat.](docs/calls/images/business-screen-share.jpg)
 
-### Personal Call design references
+### Personal Call template
 
-The planned contact-first starter: one-to-one voice and video, plus the group voice grid. These are design references, not screenshots of shipped NovaBase screens.
+The planned contact-first starter: one-to-one voice and video, plus the group voice grid. Both layouts are NovaBase template designs and are not yet available in the SDK.
 
-![Personal Call design reference: one-to-one voice with a centered avatar and video with self-view in the corner.](docs/calls/images/personal-one-to-one.jpg)
+![Personal Call template design: one-to-one voice with a centered avatar and video with self-view in the corner.](docs/calls/images/personal-one-to-one.jpg)
 
-![Personal Call design reference: group voice grid with active-speaker highlight and a bottom call toolbar.](docs/calls/images/personal-group-voice.jpg)
+![Personal Call template design: group voice grid with active-speaker highlight and a bottom call toolbar.](docs/calls/images/personal-group-voice.jpg)
 
 ## Deploy
 

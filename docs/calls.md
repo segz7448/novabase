@@ -5,7 +5,7 @@ NovaBase Calls lets signed-in app users join private voice and video rooms on th
 | Status | What it means for your app |
 |---|---|
 | **Available now** | Private, member-only rooms; a browser Call SDK; a built-in WebRTC media server and authenticated TURN relay; camera, mic and supported browser screen sharing; per-connection media encryption. Build your own call interface around the SDK. |
-| **Planned** | Business Meeting and Personal Call starter templates, call invitation and ringing signals, smarter group video delivery, and optional host-enabled end-to-end encryption. The template illustrations are design references, not screenshots of shipped features. |
+| **Planned** | Business Meeting and Personal Call starter templates, call invitation and ringing signals, smarter group video delivery, and optional host-enabled end-to-end encryption. The [NovaBase template designs](calls/templates.md) show the planned layouts; the templates are not available yet. |
 
 ## How Calls work
 
