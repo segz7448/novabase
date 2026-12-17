@@ -1,6 +1,7 @@
 export const SECTIONS = [
     { id: "table", label: "Table editor", icon: "ri-table-2", hint: "Spreadsheet-style row editing" },
     { id: "sql", label: "SQL editor", icon: "ri-code-s-slash-line", hint: "Run raw SQL against the database" },
+    { id: "call-rooms", label: "Calls", icon: "ri-video-chat-line", hint: "Private voice and video rooms" },
     { id: "realtime", label: "Realtime", icon: "ri-broadcast-line", hint: "Watch live record events" },
     { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
@@ -39,6 +40,12 @@ export const SECTIONS = [
         hint: "Review desired schema differences before changes",
     },
     { id: "schema", label: "Schema visualizer", icon: "ri-node-tree", hint: "Collections and their relations" },
+    {
+        id: "frontend-deploys",
+        label: "Frontend deploys",
+        icon: "ri-pages-line",
+        hint: "Releases, cache, redirects and image presets",
+    },
     { id: "import", label: "Import", icon: "ri-upload-2-line", hint: "CSV/JSON import with column mapping" },
     {
         id: "auto-expiry",
@@ -96,6 +103,12 @@ export const SECTIONS = [
         icon: "ri-speed-up-line",
         hint: "Observed read latency and index candidates",
     },
+    {
+        id: "native-guards",
+        label: "Streams and guards",
+        icon: "ri-shield-check-line",
+        hint: "Log Streams, API Contract Guard, Script Guard",
+    },
     { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
     { id: "backups", label: "Backups", icon: "ri-archive-line", hint: "Create, restore and schedule backups" },
     {
@@ -110,12 +123,27 @@ export const SECTIONS = [
         icon: "ri-test-tube-line",
         hint: "Compare pinned prompt versions against saved test cases",
     },
+    {
+        id: "nova-workers",
+        label: "NovaWorkers",
+        icon: "ri-terminal-box-line",
+        hint: "Scoped JavaScript apps, stateful rooms and code rollouts",
+    },
     { id: "workflows", label: "Workflows", icon: "ri-flow-chart", hint: "Durable steps, timers and approvals" },
+    {
+        id: "transports",
+        label: "Tunnel and mail",
+        icon: "ri-links-line",
+        hint: "Connect local apps and receive SMTP mail",
+    },
     { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
 ];
 
 export const GROUPS = [
-    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "import", "auto-expiry", "history", "api"] },
+    {
+        name: "Build",
+        ids: ["table", "sql", "schema", "schema-plan", "frontend-deploys", "import", "auto-expiry", "history", "api"],
+    },
     {
         name: "Access",
         ids: [
@@ -138,6 +166,7 @@ export const GROUPS = [
         name: "Operate",
         ids: [
             "observability",
+            "native-guards",
             "crash-reports",
             "analytics",
             "request-traces",
@@ -148,8 +177,12 @@ export const GROUPS = [
             "geo-search",
             "logs",
             "realtime",
+            "call-rooms",
             "backups",
         ],
     },
-    { name: "Extend", ids: ["platform", "functions", "workflows", "prompt-tests", "novabase"] },
+    {
+        name: "Extend",
+        ids: ["platform", "functions", "nova-workers", "transports", "workflows", "prompt-tests", "novabase"],
+    },
 ];

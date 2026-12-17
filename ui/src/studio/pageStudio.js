@@ -1,4 +1,5 @@
 import { anonymousAuth } from "@/studio/anonymousAuth";
+import { frontendDeploys } from "@/studio/frontendDeploys";
 import { ipFirewall } from "@/studio/ipFirewall";
 // NovaBase Studio workbench shell.
 
@@ -7,6 +8,7 @@ import { apiDocs } from "@/studio/apiDocs";
 import { authSettings } from "@/studio/authSettings";
 import { authUsers } from "@/studio/authUsers";
 import { backupsPage } from "@/studio/backupsPage";
+import { callRooms } from "@/studio/callRooms";
 import { crashReports } from "@/studio/crashReports";
 import { dataImport } from "@/studio/dataImport";
 import { featureFlags } from "@/studio/featureFlags";
@@ -16,7 +18,9 @@ import { geoSearch } from "@/studio/geoSearch";
 import { inboxAdmin } from "@/studio/inboxAdmin";
 import { liveQueries } from "@/studio/liveQueries";
 import { logsViewer } from "@/studio/logsViewer";
+import { nativeGuards } from "@/studio/nativeGuards";
 import { novaFeatures } from "@/studio/novaFeatures";
+import { novaWorkers } from "@/studio/novaWorkers";
 import { observability } from "@/studio/observability";
 import { platform } from "@/studio/platform";
 import { policiesEditor } from "@/studio/policiesEditor";
@@ -35,6 +39,7 @@ import { sqlEditor } from "@/studio/sqlEditor";
 import { sqliteAdvisor } from "@/studio/sqliteAdvisor";
 import { storageSettings } from "@/studio/storageSettings";
 import { tableEditor } from "@/studio/tableEditor";
+import { transports } from "@/studio/transports";
 import { ttlRules } from "@/studio/ttlRules";
 import { workflows } from "@/studio/workflows";
 import { workspaces } from "@/studio/workspaces";
@@ -57,7 +62,11 @@ export function pageStudio(route) {
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
-    const content = section.id == "live-queries"
+    const content = section.id == "native-guards"
+        ? nativeGuards()
+        : section.id == "nova-workers"
+        ? novaWorkers()
+        : section.id == "live-queries"
         ? liveQueries()
         : section.id == "geo-search"
         ? geoSearch()
@@ -77,6 +86,10 @@ export function pageStudio(route) {
         ? ttlRules()
         : section.id == "import"
         ? dataImport()
+        : section.id == "transports"
+        ? transports()
+        : section.id == "frontend-deploys"
+        ? frontendDeploys()
         : section.id == "s3-storage"
         ? s3Storage()
         : section.id == "analytics"
@@ -105,6 +118,8 @@ export function pageStudio(route) {
         ? sqlEditor(route)
         : section.id == "realtime"
         ? realtimeViewer(route)
+        : section.id == "call-rooms"
+        ? callRooms()
         : section.id == "auth"
         ? authUsers(route)
         : section.id == "auth-settings"

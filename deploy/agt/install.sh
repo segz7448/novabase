@@ -42,9 +42,9 @@ else
   git clone --depth 1 --branch "$NB_REF" https://github.com/segz7448/novabase.git "$NB_DIR/src"
 fi
 
-# 3. build (pure Go, no C compiler needed)
+# 3. build (pure Go, no C compiler or platform image codec needed)
 say "Building (first build takes several minutes on a phone)"
-( cd "$NB_DIR/src" && CGO_ENABLED=0 go build -o "$NB_DIR/novabase" ./examples/base )
+( cd "$NB_DIR/src" && CGO_ENABLED=0 go build -tags nodynamic -o "$NB_DIR/novabase" ./examples/base )
 [ -x "$NB_DIR/novabase" ] || die "Build did not produce a binary."
 "$NB_DIR/novabase" --version
 

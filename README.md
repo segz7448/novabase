@@ -66,6 +66,12 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | Schema change plans | [Review Git-to-live differences without applying them](docs/schema-change-plans.md) | `plugins/schemaplan` | Studio → Schema change plan, `novabase schema-plan` |
 | Typed SDK generation | [TypeScript models and CRUD client from a NovaBase collection export](docs/typed-sdk.md) | `plugins/typedsdk` | Studio → API reference or `novabase sdk-ts` |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |
+| NovaWorkers, Stateful Rooms and Worker Rollouts | [Scoped JS, durable room state and staged code versions](docs/novaworkers.md) | `plugins/novaworkers` | Studio → Extend → NovaWorkers |
+| Calls, media forwarding and call relay | [Private browser rooms, an embedded WebRTC SFU and authenticated TURN](docs/calls.md) | `tools/calls` | Studio → Operate → Calls |
+| NovaTunnel | [Outbound connector and dedicated self-hosted HTTPS relay](docs/novatunnel.md) | `plugins/novatunnel` | `novabase tunnel` |
+| Mail Hooks | [Inbound SMTP to durable NovaFunction jobs](docs/mail-hooks.md) | `plugins/mailhooks` | Studio → Extend → Tunnel and mail |
+| Streams and guards | [Redacted log streaming, API contract checks and script inventory and enforcement](docs/native-streams-and-guards.md) | `plugins/logstreams`, `plugins/contractguard`, `plugins/scriptguard` | Studio → Operate → Streams and guards |
+| Frontend deploys and web rules | [Immutable static releases and rollback, route cache, redirects, and responsive image presets](docs/frontend-deploys.md) | `plugins/webplatform` | Studio → Build → Frontend deploys |
 | File version history | [Local single-file history and restore](docs/local-file-versions.md) | `plugins/fileversions` | Opt-in and retains up to ten previous versions |
 | Offline sync | [Opt-in offline lists and revision-checked creates, edits and deletes](docs/offline-sync.md) | `plugins/offlinesync`, browser SDK | Configure up to 16 base collections |
 | Vector buckets | Separate, owner-scoped [vector storage and search](docs/vector-buckets.md) | `plugins/vectorbuckets` | `/api/novabase/vector-buckets` |
@@ -199,7 +205,7 @@ flowchart LR
 
 ## Run it
 
-Needs Go 1.27.4+.
+Needs Go 1.27.5+.
 
 ```sh
 go build -o novabase ./examples/base

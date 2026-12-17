@@ -119,11 +119,24 @@ func executeQuery(app core.App, query string, maxRows int) (*runSQLResult, error
 	if isPossibleWriteQuery {
 		// auto wrap in transaction in case there are multiple inline queries
 		txErr := app.RunInTransaction(func(txApp core.App) error {
-			execResult, err := txApp.NonconcurrentDB().NewQuery(query).WithContext(ctx).Execute()
+			db := txApp.NonconcurrentDB()
+			// SQLite leaves its last DML row count unchanged after DDL. Compare
+			// the connection's cumulative count so CREATE does not report rows
+			// from an earlier write (for example, the migration ledger).
+			var before, after int64
+			if err := db.NewQuery("SELECT total_changes()").WithContext(ctx).Row(&before); err != nil {
+				return err
+			}
+			execResult, err := db.NewQuery(query).WithContext(ctx).Execute()
 			if err != nil {
 				return err
 			}
-
+			if err := db.NewQuery("SELECT total_changes()").WithContext(ctx).Row(&after); err != nil {
+				return err
+			}
+			if before == after {
+				return nil
+			}
 			result.AffectedRows, err = execResult.RowsAffected()
 			if err != nil {
 				// non-critical error (e.g. not supported by the driver)

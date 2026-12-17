@@ -278,8 +278,23 @@ func (p *plugin) run(f *fn, execution context.Context, ctx map[string]any) (resu
 			}
 		}
 	}
-	timer := time.AfterFunc(f.timeout, func() { vm.Interrupt("function timed out") })
-	defer func() { timer.Stop(); vm.ClearInterrupt() }()
+	execution, cancel := context.WithTimeout(execution, f.timeout)
+	defer cancel()
+	if err := execution.Err(); err != nil {
+		return nil, err
+	}
+	interrupted := make(chan struct{})
+	stop := context.AfterFunc(execution, func() {
+		vm.Interrupt("function execution canceled or timed out")
+		close(interrupted)
+	})
+	defer func() {
+		// Do not let an already-running callback interrupt the next VM user.
+		if !stop() {
+			<-interrupted
+		}
+		vm.ClearInterrupt()
+	}()
 
 	err = func() (rerr error) {
 		defer func() {

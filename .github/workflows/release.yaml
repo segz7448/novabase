@@ -86,6 +86,16 @@ jobs:
           python3 examples/local-testing/prompt_regressions_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/inbox_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/ai_guardrails_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/web_platform_smoke.py "$RUNNER_TEMP/novabase-integration"
+          node ui/tests/frontend-deploys-smoke.mjs "$RUNNER_TEMP/novabase-integration"
+          node ui/tests/novaworkers-smoke.mjs "$RUNNER_TEMP/novabase-integration"
+          node ui/tests/native-guards-smoke.mjs "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/mail_hooks_smoke.py "$RUNNER_TEMP/novabase-integration"
+          "$RUNNER_TEMP/novabase-browser/bin/python" examples/local-testing/calls_browser.py "$RUNNER_TEMP/novabase-integration"
+          node ui/tests/dashboard-smoke.mjs "$RUNNER_TEMP/novabase-integration"
+
+      - name: Verify AGT build target
+        run: GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -tags nodynamic -o "$RUNNER_TEMP/novabase-agt" ./examples/base
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
@@ -111,9 +121,30 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build and run NovaBase on Windows
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          $binary = Join-Path $env:RUNNER_TEMP "novabase-windows.exe"
+          go build -tags nodynamic -o $binary ./examples/base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python examples/local-testing/web_platform_smoke.py $binary
+
   draft-novabase-release:
     if: (github.ref == 'refs/tags/novabase-v0.1.1' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == 'novabase-v0.1.1'))
-    needs: goreleaser
+    needs: [goreleaser, windows-native]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -14,6 +14,7 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/calls"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/list"
 	"github.com/segz7448/novabase/tools/routine"
@@ -67,6 +68,18 @@ func Serve(app core.App, config ServeConfig) error {
 	err := app.RunAllMigrations()
 	if err != nil {
 		return err
+	}
+
+	callsConfig, err := calls.ConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	if callsConfig != nil {
+		stopCalls, err := StartCalls(app, *callsConfig)
+		if err != nil {
+			return err
+		}
+		defer stopCalls()
 	}
 
 	pbRouter, err := NewRouter(app)

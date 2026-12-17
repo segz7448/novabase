@@ -22,6 +22,7 @@ import (
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
 	"github.com/segz7448/novabase/plugins/broadcast"
+	"github.com/segz7448/novabase/plugins/contractguard"
 	"github.com/segz7448/novabase/plugins/crash"
 	"github.com/segz7448/novabase/plugins/featureflags"
 	"github.com/segz7448/novabase/plugins/feeds"
@@ -38,8 +39,10 @@ import (
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/livequery"
 	"github.com/segz7448/novabase/plugins/logmonitors"
+	"github.com/segz7448/novabase/plugins/logstreams"
 	"github.com/segz7448/novabase/plugins/mcp"
 	"github.com/segz7448/novabase/plugins/migratecmd"
+	"github.com/segz7448/novabase/plugins/novatunnel"
 	"github.com/segz7448/novabase/plugins/offlinesync"
 	"github.com/segz7448/novabase/plugins/openapispec"
 	"github.com/segz7448/novabase/plugins/passkeys"
@@ -58,6 +61,7 @@ import (
 	"github.com/segz7448/novabase/plugins/s3"
 	"github.com/segz7448/novabase/plugins/sandbox"
 	"github.com/segz7448/novabase/plugins/schemaplan"
+	"github.com/segz7448/novabase/plugins/scriptguard"
 	"github.com/segz7448/novabase/plugins/sessions"
 	"github.com/segz7448/novabase/plugins/sqliteadvisor"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
@@ -69,6 +73,7 @@ import (
 	"github.com/segz7448/novabase/plugins/uploads"
 	"github.com/segz7448/novabase/plugins/vector"
 	"github.com/segz7448/novabase/plugins/vectorbuckets"
+	"github.com/segz7448/novabase/plugins/webplatform"
 	"github.com/segz7448/novabase/plugins/workflows"
 	"github.com/segz7448/novabase/plugins/workspaces"
 	"github.com/segz7448/novabase/tools/hook"
@@ -85,6 +90,8 @@ func main() {
 		DataMaxIdleConns: 64,
 		AuxMaxIdleConns:  8,
 	})
+
+	novatunnel.RegisterCommands(app.RootCmd)
 
 	// opt-in profiling endpoint, for example NB_PPROF=127.0.0.1:6060
 	if addr := os.Getenv("NB_PPROF"); addr != "" {
@@ -195,6 +202,10 @@ func main() {
 		"the directory with the NovaFunctions .js files (default: pb_functions next to the data dir)",
 	)
 	functions.MustRegister(app, functions.Config{DirVar: &functionsDir})
+	registerNovaWorkers(app)
+	if err := registerMailHooks(app); err != nil {
+		log.Fatal(err)
+	}
 	workflows.Register(app)
 	workspaces.Register(app, os.Getenv("NOVABASE_WORKSPACE_SELF_CREATE") == "1")
 	if err := passkeys.Register(app, os.Getenv("NOVABASE_PASSKEY_ORIGIN"), os.Getenv("NOVABASE_PASSKEY_COLLECTIONS")); err != nil {
@@ -257,6 +268,9 @@ func main() {
 		log.Fatal(err)
 	}
 	logmonitors.MustRegister(app)
+	if err := logstreams.Register(app, os.Getenv("NOVABASE_LOG_STREAM_ENDPOINTS")); err != nil {
+		log.Fatal(err)
+	}
 
 	// per-IP login throttling (no captcha)
 	authguard.MustRegister(app, authguard.Config{Late: func(c *authguard.Config) {
@@ -273,6 +287,8 @@ func main() {
 	recovery.Register(app, app.RootCmd)
 	pitr.Register(app, app.RootCmd, os.Getenv("NOVABASE_PITR_DIR"))
 	openapispec.Register(app.RootCmd)
+	contractguard.Register(app)
+	scriptguard.Register(app)
 	typedsdk.Register(app, app.RootCmd)
 	schemaplan.Register(app, app.RootCmd)
 	advisor.Register(app)
@@ -311,12 +327,16 @@ func main() {
 		Repository: "novabase",
 	})
 
+	if err := webplatform.Register(app, os.Getenv("NOVABASE_FRONTEND_HOST")); err != nil {
+		log.Fatal(err)
+	}
+
 	// static route to serves files from the provided public dir
 	// (if publicDir exists and the route path is not already defined)
 	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
 		Func: func(e *core.ServeEvent) error {
 			if !e.Router.HasRoute(http.MethodGet, "/{path...}") {
-				e.Router.GET("/{path...}", apis.Static(os.DirFS(publicDir), indexFallback))
+				e.Router.GET("/{path...}", scriptguard.Static(os.DirFS(publicDir), indexFallback, "public"))
 			}
 
 			return e.Next()

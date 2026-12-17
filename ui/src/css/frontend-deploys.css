@@ -1,0 +1,43 @@
+.studio-frontend {
+    color: var(--studioText);
+    padding: 20px clamp(12px, 2vw, 28px) 24px;
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+.studio-frontend > h2 { margin: 0; font-size: 1.25rem; }
+.studio-frontend > p { margin: 0; color: var(--studioTextMuted); }
+.studio-frontend > [aria-live]:empty, .studio-frontend .frontend-open:empty { display: none; }
+.studio-frontend > [aria-live] {
+    padding: 8px 12px;
+    background: var(--studioAccentDim);
+    border-radius: 8px;
+    color: var(--studioText);
+}
+.studio-frontend .frontend-card {
+    padding: 14px;
+    border: 1px solid var(--studioBorder);
+    border-radius: 11px;
+    background: var(--studioBgAlt);
+    min-width: 0;
+}
+.studio-frontend .frontend-card h3 { font-size: 1.05rem; margin: 0 0 8px; }
+.studio-frontend .frontend-card p { margin: 4px 0 9px; }
+.studio-frontend .frontend-card > :is(.studio-input, button) { margin: 4px 6px 4px 0; vertical-align: middle; }
+.studio-frontend .frontend-card > label { display: block; margin-block: 8px; }
+.studio-frontend .frontend-card :is(button, input, select, textarea) { max-width: 100%; }
+.studio-frontend .frontend-card textarea { min-height: 6rem; width: min(100%, 50rem); }
+.studio-frontend .frontend-card .form-group { margin: 12px 0; }
+.studio-frontend .frontend-open { margin: 8px 0; }
+.studio-frontend .frontend-releases > div { margin-top: 8px; background: var(--studioSurface); }
+.studio-frontend .frontend-primary {
+    background: var(--studioAccent);
+    color: var(--studioOnAccent);
+    border-radius: 8px;
+}
+.studio-frontend .frontend-primary:hover { background: var(--studioAccentHover); color: var(--studioOnAccent); }
+@media (max-width: 540px) {
+    .studio-frontend { padding: 12px 10px; }
+    .studio-frontend .frontend-card { padding: 10px; }
+    .studio-frontend .frontend-card > .studio-input:not(select) { width: 100%; margin-right: 0; }
+}

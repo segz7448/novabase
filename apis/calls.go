@@ -1,0 +1,322 @@
+package apis
+
+import (
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/pocketbase/dbx"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/calls"
+	"github.com/segz7448/novabase/tools/router"
+)
+
+//go:embed callclient/novabase-calls.mjs
+var callsClient []byte
+
+const callsStoreKey = "novabase.nativeCalls"
+
+var callRoomID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+type callsController struct {
+	media *calls.Server
+	mu    sync.RWMutex // coordinates room edits with membership checks for joining
+}
+
+// StartCalls enables signaling and starts native media listeners for this app.
+// An embedding app may call it before NewRouter and must close the returned function.
+func StartCalls(app core.App, cfg calls.Config) (func(), error) {
+	media, err := calls.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	controller := &callsController{media: media}
+	if found := app.Store().GetOrSet(callsStoreKey, func() any { return controller }); found != controller {
+		media.Close()
+		return nil, errors.New("calls service is already running")
+	}
+	return sync.OnceFunc(func() {
+		media.Close()
+		app.Store().Remove(callsStoreKey)
+	}), nil
+}
+
+func bindCallsAPI(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
+	bindCallAccountDeletion(app)
+	sub := rg.Group("/calls")
+	sub.GET("/client.mjs", func(e *core.RequestEvent) error {
+		e.Response.Header().Set("Cache-Control", "public, max-age=3600")
+		return e.Blob(http.StatusOK, "text/javascript; charset=utf-8", callsClient)
+	}).Bind(SkipSuccessActivityLog())
+
+	auth := sub.Group("").Bind(RequireAuth(), BodyLimit(64<<10)).BindFunc(func(e *core.RequestEvent) error {
+		e.Response.Header().Set("Cache-Control", "no-store")
+		return e.Next()
+	})
+	admin := auth.Group("/admin").Bind(RequireSuperuserAuth())
+	admin.GET("/status", func(e *core.RequestEvent) error {
+		controller, ok := app.Store().Get(callsStoreKey).(*callsController)
+		if !ok {
+			return e.JSON(200, map[string]any{"enabled": false})
+		}
+		return e.JSON(200, map[string]any{"enabled": true, "mediaAddress": controller.media.MediaAddress(), "roomCapacity": calls.MaxRoomParticipants, "stats": controller.media.Stats()})
+	}).Bind(SkipSuccessActivityLog())
+	admin.GET("/rooms", listCallRooms).Bind(SkipSuccessActivityLog())
+	admin.PUT("/rooms/{room}", putCallRoom)
+	admin.DELETE("/rooms/{room}", deleteCallRoom)
+
+	auth.GET("/rooms", listCallRooms).Bind(SkipSuccessActivityLog())
+	room := auth.Group("/rooms/{room}")
+	room.POST("/sessions", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
+		name := strings.TrimSpace(e.Auth.GetString("name"))
+		if name == "" {
+			name = "Participant"
+		}
+		runes := []rune(name)
+		if len(runes) > 64 {
+			name = string(runes[:64])
+		}
+		ticket, err := c.media.Join(room, owner, name)
+		if err != nil {
+			return callError(e, err)
+		}
+		return e.JSON(http.StatusCreated, ticket)
+	}, true))
+	session := room.Group("/sessions/{session}")
+	session.GET("/roster", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
+		list, err := c.media.Roster(room, owner, e.Request.PathValue("session"))
+		if err != nil {
+			return callError(e, err)
+		}
+		return e.JSON(http.StatusOK, list)
+	}, false)).Bind(SkipSuccessActivityLog())
+	session.DELETE("", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
+		if err := c.media.Leave(room, owner, e.Request.PathValue("session")); err != nil {
+			return callError(e, err)
+		}
+		return e.NoContent(http.StatusNoContent)
+	}, false))
+	session.POST("/publish", withCallRoom(negotiateCall(false), false)).Bind(SkipSuccessActivityLog())
+	session.POST("/subscribe/{source}", withCallRoom(negotiateCall(true), false)).Bind(SkipSuccessActivityLog())
+	session.DELETE("/publish", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
+		if err := c.media.Unpublish(room, owner, e.Request.PathValue("session")); err != nil {
+			return callError(e, err)
+		}
+		return e.NoContent(http.StatusNoContent)
+	}, false)).Bind(SkipSuccessActivityLog())
+	session.DELETE("/subscribe/{source}", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
+		if err := c.media.Unsubscribe(room, owner, e.Request.PathValue("session"), e.Request.PathValue("source")); err != nil {
+			return callError(e, err)
+		}
+		return e.NoContent(http.StatusNoContent)
+	}, false)).Bind(SkipSuccessActivityLog())
+}
+
+type callRoomRow struct {
+	ID          string   `db:"id" json:"id"`
+	Name        string   `db:"name" json:"name"`
+	MembersJSON string   `db:"members" json:"-"`
+	Members     []string `db:"-" json:"members,omitempty"`
+}
+
+func callIdentity(r *core.Record) string { return r.Collection().Id + ":" + r.Id }
+
+func listCallRooms(e *core.RequestEvent) error {
+	rows := make([]callRoomRow, 0)
+	q := e.App.DB().Select("id", "name", "members").From("_nova_call_rooms").OrderBy("name", "id")
+	if !e.HasSuperuserAuth() {
+		q.AndWhere(dbx.NewExp("EXISTS (SELECT 1 FROM json_each(_nova_call_rooms.members) AS member WHERE member.value={:identity})", dbx.Params{"identity": callIdentity(e.Auth)}))
+	}
+	if err := q.All(&rows); err != nil {
+		return e.InternalServerError("Could not list call rooms.", err)
+	}
+	if e.HasSuperuserAuth() {
+		for i := range rows {
+			if err := json.Unmarshal([]byte(rows[i].MembersJSON), &rows[i].Members); err != nil {
+				return e.InternalServerError("Could not read call room members.", err)
+			}
+		}
+	}
+	return e.JSON(http.StatusOK, rows)
+}
+
+func putCallRoom(e *core.RequestEvent) error {
+	id := e.Request.PathValue("room")
+	var input struct {
+		Name    string   `json:"name"`
+		Members []string `json:"members"`
+	}
+	if !callRoomID.MatchString(id) || decodeCallJSON(e, &input) != nil {
+		return e.BadRequestError("Invalid call room identifier or body.", nil)
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || len(input.Members) > 128 {
+		return e.BadRequestError("Set a room name of 1-80 characters and at most 128 member identities.", nil)
+	}
+	controller, _ := e.App.Store().Get(callsStoreKey).(*callsController)
+	if controller != nil {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+	}
+	members := make([]string, 0, len(input.Members))
+	keep := make(map[string]bool, len(input.Members)+1)
+	err := e.App.RunInTransaction(func(tx core.App) error {
+		for _, entry := range input.Members {
+			collection, id, ok := strings.Cut(entry, ":")
+			if !ok || collection == "" || id == "" || len(entry) > 160 || strings.Contains(id, ":") {
+				return e.BadRequestError("Members must be auth collection ID and record ID pairs separated by a colon.", nil)
+			}
+			model, err := tx.FindCollectionByNameOrId(collection)
+			if err != nil || !model.IsAuth() || model.Id != collection {
+				return e.BadRequestError("A member's auth collection ID does not exist.", nil)
+			}
+			member, err := tx.FindRecordById(model, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return e.BadRequestError("A call room member does not exist.", nil)
+			}
+			if err != nil {
+				return e.InternalServerError("Could not check a call room member.", err)
+			}
+			key := callIdentity(member)
+			if !keep[key] {
+				members = append(members, key)
+				keep[key] = true
+			}
+		}
+		slices.Sort(members)
+		encoded, err := json.Marshal(members)
+		if err != nil {
+			return e.InternalServerError("Could not save call room members.", err)
+		}
+		const upsert = `INSERT INTO _nova_call_rooms (id, name, members)
+			SELECT {:id},{:name},{:members} WHERE (SELECT count(*) FROM _nova_call_rooms) < 512 OR EXISTS (SELECT 1 FROM _nova_call_rooms WHERE id={:id})
+			ON CONFLICT(id) DO UPDATE SET name=excluded.name, members=excluded.members`
+		result, err := tx.DB().NewQuery(upsert).Bind(dbx.Params{"id": id, "name": input.Name, "members": string(encoded)}).Execute()
+		if err != nil {
+			return e.InternalServerError("Could not save call room.", err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return router.NewApiError(http.StatusConflict, "Call room limit reached.", nil)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if controller != nil {
+		// Superusers can configure rooms, but must be invited explicitly to join them.
+		controller.media.Evict(id, keep)
+	}
+	return e.JSON(http.StatusOK, callRoomRow{ID: id, Name: input.Name, Members: members})
+}
+
+func deleteCallRoom(e *core.RequestEvent) error {
+	id := e.Request.PathValue("room")
+	if !callRoomID.MatchString(id) {
+		return e.NotFoundError("Call room not found.", nil)
+	}
+	controller, _ := e.App.Store().Get(callsStoreKey).(*callsController)
+	if controller != nil {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+	}
+	result, err := e.App.DB().Delete("_nova_call_rooms", dbx.HashExp{"id": id}).Execute()
+	if err != nil {
+		return e.InternalServerError("Could not delete call room.", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return e.NotFoundError("Call room not found.", nil)
+	}
+	if controller != nil {
+		controller.media.Evict(id, nil)
+	}
+	return e.NoContent(http.StatusNoContent)
+}
+
+func withCallRoom(fn func(*core.RequestEvent, *callsController, string, string) error, holdMembership bool) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		id, owner := e.Request.PathValue("room"), callIdentity(e.Auth)
+		if !callRoomID.MatchString(id) {
+			return e.NotFoundError("Call room not found.", nil)
+		}
+		controller, _ := e.App.Store().Get(callsStoreKey).(*callsController)
+		if controller == nil {
+			return router.NewApiError(http.StatusServiceUnavailable, "Calls are disabled on this server.", nil)
+		}
+		if holdMembership {
+			controller.mu.RLock()
+			defer controller.mu.RUnlock()
+		}
+		var exists string
+		err := e.App.DB().NewQuery(`SELECT id FROM _nova_call_rooms WHERE id={:room}
+			AND EXISTS (SELECT 1 FROM json_each(_nova_call_rooms.members) AS member WHERE member.value={:identity})`).
+			Bind(dbx.Params{"room": id, "identity": owner}).Row(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return e.NotFoundError("Call room not found.", nil)
+		}
+		if err != nil {
+			return e.InternalServerError("Could not check call room access.", err)
+		}
+		return fn(e, controller, id, owner)
+	}
+}
+
+func negotiateCall(subscribe bool) func(*core.RequestEvent, *callsController, string, string) error {
+	return func(e *core.RequestEvent, c *callsController, room, owner string) error {
+		var input struct {
+			SDP         string `json:"sdp"`
+			Publication string `json:"publication"`
+		}
+		if err := decodeCallJSON(e, &input); err != nil {
+			return e.BadRequestError("Invalid call offer body.", nil)
+		}
+		ctx, id := e.Request.Context(), e.Request.PathValue("session")
+		if subscribe {
+			a, err := c.media.Subscribe(ctx, room, owner, id, e.Request.PathValue("source"), input.Publication, input.SDP)
+			if err != nil {
+				return callError(e, err)
+			}
+			return e.JSON(http.StatusOK, a)
+		}
+		a, err := c.media.Publish(ctx, room, owner, id, input.SDP)
+		if err != nil {
+			return callError(e, err)
+		}
+		return e.JSON(http.StatusOK, a)
+	}
+}
+
+func decodeCallJSON(e *core.RequestEvent, out any) error {
+	d := json.NewDecoder(e.Request.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(out); err != nil {
+		return err
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return errors.New("expected one JSON object")
+	}
+	return nil
+}
+
+func callError(e *core.RequestEvent, err error) error {
+	switch {
+	case errors.Is(err, calls.ErrMissing):
+		return e.NotFoundError("Call session or publication not found.", nil)
+	case errors.Is(err, calls.ErrCapacity):
+		return e.TooManyRequestsError("Call capacity reached.", nil)
+	case errors.Is(err, calls.ErrBusy):
+		return router.NewApiError(http.StatusConflict, "Call negotiation already in progress. Try again shortly.", nil)
+	case errors.Is(err, calls.ErrOffer):
+		return e.BadRequestError("Invalid WebRTC media offer.", nil)
+	default:
+		return e.InternalServerError("Call signaling failed.", err)
+	}
+}

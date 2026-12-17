@@ -285,6 +285,10 @@ func processInternalRequest(
 		return nil, errors.New("unknown batch request action")
 	}
 
+	if err := ValidateInternalRequest(activeApp, baseEvent, ir, infoContext); err != nil {
+		return nil, err
+	}
+
 	// construct a new http.Request
 	// ---------------------------------------------------------------
 	buf, mw, err := multipartDataFromInternalRequest(ir)

@@ -1,0 +1,30 @@
+/* Scoped to the NovaWorkers Studio page. */
+.studio-nb-workers-form {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.studio-nb-workers-form .studio-obs-panel {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.studio-nb-workers-form .form-field {
+    display: grid;
+    gap: 5px;
+    margin: 12px 0;
+    color: var(--studioText);
+}
+.studio-nb-workers-form textarea.studio-input {
+    box-sizing: border-box;
+    max-width: 760px;
+    height: auto;
+    min-height: 74px;
+    line-height: 1.5;
+    padding: 8px 10px !important;
+    font-family: ui-monospace, monospace;
+    resize: vertical;
+}
+.studio-nb-workers-form .studio-monitor-actions {
+    margin-block: 8px;
+}

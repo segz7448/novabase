@@ -50,6 +50,7 @@ func NewRouter(app core.App) (*router.Router[*core.RequestEvent], error) {
 	bindHealthApi(app, apiGroup)
 	bindSQLApi(app, apiGroup)
 	bindStudioApi(app, apiGroup)
+	bindCallsAPI(app, apiGroup)
 
 	// UI routes
 	bindUIExtensions(app)

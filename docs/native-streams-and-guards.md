@@ -1,0 +1,30 @@
+# Log Streams, API Contract Guard, and Script Guard
+
+Open **Studio > Operate > Streams and guards**. All three features are off until a superuser configures them. They run in the same NovaBase binary and use its SQLite databases. No accounts or hosted add-ons are required.
+
+## Log Streams
+
+Enable log retention in **Settings > Application** first. Create an enabled stream, choose the minimum level and optionally choose request or application logs. For request logs, you can also choose a minimum HTTP status. Streams start at their creation point and do not replay older logs.
+
+- **Local file:** Each batch is written as a JSON Lines (`.ndjson`) file in `pb_data/log_streams/<name>/` with 256 recent files per stream. Removing a stream preserves its old files; remove or archive those files yourself. Keep this folder out of the static public directory.
+- **HTTPS:** Set `NOVABASE_LOG_STREAM_ENDPOINTS` in the server environment to a comma-separated list of exact HTTPS URLs for trusted, self-hosted collectors. Restart and use one of those URLs in Studio. No URL credentials, query strings, fragments, HTTP redirects, or environment proxies are supported. Use a trusted TLS certificate; only a `2xx` response acknowledges a batch. The receiver must deduplicate retried POSTs by the `Idempotency-Key` header if duplicates matter. Retried batches keep the same body and key. Changing a destination starts a new cursor and does not forward previous batches to the new destination.
+
+The exporter deliberately keeps only a server-generated UTC capture time, sequence number, severity, event kind, approved HTTP method and numeric status. It does **not** export arbitrary application messages or fields, endpoints, usernames, email addresses, IPs, credentials, or request bodies. Log Streams do not redact the original local log database.
+
+Delivery runs every minute, up to 200 captured entries per stream per pass; **Run now** triggers one additional pass. Failure status, retry time and expired event count are persisted. The shared spool keeps approximately 50,000 rows or up to seven days. Size the stream to this throughput; sustained excess traffic or a long receiver outage can expire events. Backoff reaches 64 minutes between automatic retries. Disabling a stream pauses it; while no streams are enabled, the spool does not collect new events.
+
+## API Contract Guard
+
+Load an OpenAPI 3.0/3.1 JSON document, or load a draft generated from the current collection schema. **Preview coverage** lists the operations with JSON request bodies which will be checked. Start in **Report only** to see counts without blocking, then change to **Enforce** if the preview and clients agree. The policy is pinned; later collection edits do not auto-change it. The coverage counters reset on save and restart. Sampled warnings in the native log include only the configured route pattern, method and rejection reason, not incoming bodies.
+
+The guard checks `application/json` request bodies on explicitly declared `/api/` operations: types, required properties, nested properties/items, scalar enums, numeric bounds, length/count bounds, RE2 patterns, boolean `additionalProperties`, and local `#/components/schemas/...` references. Unsupported **request schema** keywords, ambiguous path templates and external or recursive references fail policy validation. Request bodies are limited to 1 MiB and must be one valid JSON document without duplicate keys. Query/header parameters, responses, non-JSON payloads, or operations without a declared request body are not validated. Other NovaBase authorization and request limits still apply.
+
+Collection routes are matched by collection name or ID, including internal JSON batch operations after upserts select create/update, and opt-in offline sync mutations. Protected collection bodies must use canonical field names for declared fields, not NovaBase field modifier syntax for those fields. Platform-managed OAuth2 account creation is not a public request body and is not subject to the contract. A guarded optional create path should declare any client-generated `id` it needs when `additionalProperties` is false. Direct database operations, webhooks, app-side writes, and arbitrary internal effects are outside the HTTP contract guard.
+
+## Script Guard
+
+Enter the stable app slug, or `public` for `pb_public`. Save a **Report only** policy, visit an HTML page, then refresh the inventory in Studio. The inventory tracks up to 25 served HTML assets per app, including SPA fallback. It flags unknown script references and inline digests, counts inline event handlers, and stores no source code. Unknown script query strings are not displayed. Inventory is based on the deployed page's HTML, not browser telemetry; it does not crawl your site or monitor dynamic DOM changes.
+
+Review each script before approving it. Approve inline scripts by their `sha256-...` digest, and external scripts by their exact root-relative path or HTTPS URL and a trusted Subresource Integrity digest. A browser blocks an external script if content changes before the approval is updated. External origins must support anonymous CORS for SRI; pin self-hosted files when possible. Start in Report only and test your application before enforcing. Enforcement sets a new per-response CSP nonce, blocks unapproved script tags, inline handlers, eval, workers and frames, and disables caching of transformed HTML. Strict policies can block dynamic script loaders and some module import graphs. Use a bundle plus pinned script tags. Script Guard is not a replacement for origin isolation, sanitization, or application access rules.
+
+Protected HTML that cannot be scanned (over 2 MiB, over 256 script tags, or unreadable) receives a deny-scripts policy. For embedded deployments: serve via `scriptguard.Static(...)` or pass final HTML to `scriptguard.Apply(...)` before building any conditional response. If it returns `protected=true`, use the returned body with zero modification time and no ETag. The guard makes no client-side guarantees for non-HTML assets or browsers that do not implement CSP and SRI.

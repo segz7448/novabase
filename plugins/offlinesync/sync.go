@@ -4,6 +4,8 @@ package offlinesync
 import (
 	"database/sql"
 	"errors"
+	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -291,6 +293,14 @@ func (p *plugin) patch(e *core.RequestEvent) error {
 			conflict = true
 			return nil
 		}
+		if err := apis.ValidateInternalRequest(tx, e, &core.InternalRequest{
+			Method: http.MethodPatch,
+			URL:    "/api/collections/" + url.PathEscape(r.Collection().Name) + "/records/" + url.PathEscape(r.Id),
+			Body:   input.Changes,
+		}, core.RequestInfoContextDefault); err != nil {
+			return err
+		}
+
 		form := forms.NewRecordUpsert(tx, r)
 		form.SetContext(e.Request.Context())
 		if e.HasSuperuserAuth() {

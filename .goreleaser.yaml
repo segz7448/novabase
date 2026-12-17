@@ -12,6 +12,8 @@ builds:
   - id: build_noncgo
     main: ./examples/base
     binary: novabase
+    tags:
+      - nodynamic
     ldflags:
       - -s -w -X github.com/segz7448/novabase.Version={{ .Version }}
     env:
