@@ -64,7 +64,7 @@ func MustRegister(app core.App, config Config) {
 // Register registers the agent hooks plugin.
 func Register(app core.App, config Config) error {
 	if config.Client == nil {
-		config.Client = &http.Client{Timeout: 10 * time.Second}
+		config.Client = core.OutboundHTTPClient(app, 10*time.Second)
 	}
 	if config.Retries <= 0 {
 		config.Retries = 3

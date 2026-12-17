@@ -57,13 +57,14 @@ func (form *TestS3Filesystem) Submit() error {
 		return errors.New("S3 storage filesystem is not enabled")
 	}
 
-	fsys, err := filesystem.NewS3(
+	fsys, err := filesystem.NewS3WithClient(
 		s3Config.Bucket,
 		s3Config.Region,
 		s3Config.Endpoint,
 		s3Config.AccessKey,
 		s3Config.Secret,
 		s3Config.ForcePathStyle,
+		core.OutboundHTTPClient(form.app, 0),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to initialize the S3 filesystem: %w", err)

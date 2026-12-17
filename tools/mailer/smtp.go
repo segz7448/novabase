@@ -1,12 +1,19 @@
 package mailer
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/domodwyer/mailyak/v3"
 	"github.com/segz7448/novabase/tools/hook"
@@ -24,6 +31,10 @@ const (
 // `mailer.Mailer` interface.
 type SMTPClient struct {
 	onSend *hook.Hook[*SendEvent]
+
+	DialContext func(context.Context, string, string) (net.Conn, error)
+	// OnReachability reports whether the SMTP greeting was successfully read.
+	OnReachability func(bool)
 
 	TLS      bool
 	Port     int
@@ -61,7 +72,57 @@ func (c *SMTPClient) Send(m *Message) error {
 	return c.send(m)
 }
 
+// MIME is built before opening SMTP so a render error cannot leave the
+// delivery state ambiguous. Cap raw inputs so attachments cannot grow it
+// without bound (base64 and MIME framing add overhead).
+const maxRawSMTPMessage = 32 << 20
+
+var errSMTPMessageTooLarge = &DeliveryError{Kind: "message_too_large"}
+
+type smtpLimitedReader struct {
+	r         io.Reader
+	remaining *int64
+}
+
+func (r smtpLimitedReader) Read(p []byte) (int, error) {
+	if *r.remaining <= 0 {
+		var probe [1]byte
+		n, err := r.r.Read(probe[:])
+		if n > 0 {
+			return 0, errSMTPMessageTooLarge
+		}
+		return 0, err
+	}
+	n, err := r.r.Read(p[:min(int64(len(p)), *r.remaining)])
+	*r.remaining -= int64(n)
+	return n, err
+}
+
 func (c *SMTPClient) send(m *Message) error {
+	remaining := int64(maxRawSMTPMessage)
+	charge := func(text string) { remaining -= int64(len(text)) }
+	for _, field := range []string{m.From.Name, m.From.Address, m.Subject, m.HTML, m.Text} {
+		charge(field)
+	}
+	for _, list := range [][]mail.Address{m.To, m.Cc, m.Bcc} {
+		for _, address := range list {
+			charge(address.Name)
+			charge(address.Address)
+		}
+	}
+	for name, value := range m.Headers {
+		charge(name)
+		charge(value)
+	}
+	for name := range m.Attachments {
+		charge(name)
+	}
+	for name := range m.InlineAttachments {
+		charge(name)
+	}
+	if remaining < 0 {
+		return errSMTPMessageTooLarge
+	}
 	var smtpAuth smtp.Auth
 	if c.Username != "" || c.Password != "" {
 		switch c.AuthMethod {
@@ -74,17 +135,9 @@ func (c *SMTPClient) send(m *Message) error {
 
 	hostWithPort := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 
-	// create mail instance
-	var yak *mailyak.MailYak
-	if c.TLS {
-		var tlsErr error
-		yak, tlsErr = mailyak.NewWithTLS(hostWithPort, smtpAuth, nil)
-		if tlsErr != nil {
-			return tlsErr
-		}
-	} else {
-		yak = mailyak.New(hostWithPort, smtpAuth)
-	}
+	// Use mailyak for MIME only. Connection setup is owned here so configured
+	// DNS, timeouts and the original host for SNI/certificate checks all apply.
+	yak := mailyak.New(hostWithPort, smtpAuth)
 
 	if c.LocalName != "" {
 		yak.LocalName(c.LocalName)
@@ -120,18 +173,24 @@ func (c *SMTPClient) send(m *Message) error {
 
 	// add regular attachements (if any)
 	for name, data := range m.Attachments {
-		r, mime, err := detectReaderMimeType(data)
+		r, mime, err := detectReaderMimeType(smtpLimitedReader{data, &remaining})
 		if err != nil {
-			return err
+			if errors.Is(err, errSMTPMessageTooLarge) {
+				return errSMTPMessageTooLarge
+			}
+			return smtpFailure("message", err, false)
 		}
 		yak.AttachWithMimeType(name, r, mime)
 	}
 
 	// add inline attachments (if any)
 	for name, data := range m.InlineAttachments {
-		r, mime, err := detectReaderMimeType(data)
+		r, mime, err := detectReaderMimeType(smtpLimitedReader{data, &remaining})
 		if err != nil {
-			return err
+			if errors.Is(err, errSMTPMessageTooLarge) {
+				return errSMTPMessageTooLarge
+			}
+			return smtpFailure("message", err, false)
 		}
 		yak.AttachInlineWithMimeType(name, r, mime)
 	}
@@ -156,7 +215,121 @@ func (c *SMTPClient) send(m *Message) error {
 		}
 	}
 
-	return yak.Send()
+	mimeData, err := yak.MimeBuf()
+	if err != nil {
+		if errors.Is(err, errSMTPMessageTooLarge) {
+			return errSMTPMessageTooLarge
+		}
+		return smtpFailure("message", err, false)
+	}
+	return c.deliver(hostWithPort, m, smtpAuth, mimeData.Bytes())
+}
+
+// DeliveryError exposes a safe category rather than remote server replies,
+// which may contain addresses, credentials or other sensitive inputs.
+type DeliveryError struct {
+	Kind      string
+	Temporary bool
+}
+
+func (e *DeliveryError) Error() string { return "SMTP delivery failed: " + e.Kind }
+
+func smtpFailure(stage string, err error, retry bool) error {
+	var de *net.DNSError
+	var te *textproto.Error
+	var ce *tls.CertificateVerificationError
+	var xe x509.HostnameError
+	if errors.As(err, &de) {
+		return &DeliveryError{Kind: "dns", Temporary: !de.IsNotFound}
+	}
+	if errors.As(err, &te) {
+		return &DeliveryError{Kind: stage, Temporary: te.Code >= 400 && te.Code < 500}
+	}
+	if errors.As(err, &ce) || errors.As(err, &xe) {
+		return &DeliveryError{Kind: "tls_certificate"}
+	}
+	return &DeliveryError{Kind: stage, Temporary: retry}
+}
+
+func (c *SMTPClient) deliver(address string, m *Message, auth smtp.Auth, data []byte) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	dial := c.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	conn, err := dial(ctx, "tcp", address)
+	if err != nil {
+		if c.OnReachability != nil {
+			c.OnReachability(false)
+		}
+		return smtpFailure("connect", err, true)
+	}
+	defer conn.Close()
+	if err = conn.SetDeadline(deadline); err != nil {
+		return smtpFailure("connect", err, true)
+	}
+	tlsCfg := &tls.Config{ServerName: c.Host, MinVersion: tls.VersionTLS12}
+	if c.TLS {
+		secure := tls.Client(conn, tlsCfg)
+		if err = secure.HandshakeContext(ctx); err != nil {
+			if c.OnReachability != nil {
+				c.OnReachability(false)
+			}
+			return smtpFailure("tls", err, false)
+		}
+		conn = secure
+	}
+	client, err := smtp.NewClient(conn, c.Host)
+	if c.OnReachability != nil {
+		c.OnReachability(err == nil)
+	}
+	if err != nil {
+		return smtpFailure("greeting", err, true)
+	}
+	defer client.Close()
+	if c.LocalName != "" {
+		if err = client.Hello(c.LocalName); err != nil {
+			return smtpFailure("greeting", err, true)
+		}
+	}
+	if !c.TLS {
+		if upgrade, _ := client.Extension("STARTTLS"); upgrade {
+			if err = client.StartTLS(tlsCfg); err != nil {
+				return smtpFailure("tls", err, false)
+			}
+		}
+	}
+	if auth != nil {
+		if err = client.Auth(auth); err != nil {
+			return smtpFailure("auth", err, false)
+		}
+	}
+	if err = client.Mail(m.From.Address); err != nil {
+		return smtpFailure("sender", err, true)
+	}
+	for _, list := range [][]mail.Address{m.To, m.Cc, m.Bcc} {
+		for _, address := range list {
+			if err = client.Rcpt(address.Address); err != nil {
+				return smtpFailure("recipient", err, true)
+			}
+		}
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return smtpFailure("data", err, true)
+	}
+	if _, err = writer.Write(data); err != nil {
+		return smtpFailure("data_unknown", err, false)
+	}
+	if err = writer.Close(); err != nil {
+		return smtpFailure("data_unknown", err, false)
+	}
+	// A final 250 was received; QUIT cannot invalidate the delivery.
+	_ = conn.SetDeadline(time.Now().Add(150 * time.Millisecond))
+	_ = client.Quit()
+	return nil
 }
 
 // -------------------------------------------------------------------

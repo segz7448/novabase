@@ -93,11 +93,23 @@ jobs:
           node ui/tests/request-policy-smoke.mjs "$RUNNER_TEMP/novabase-integration"
           node ui/tests/lifecycle-speed-smoke.mjs "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/mail_hooks_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/outbound_dns_smoke.py "$RUNNER_TEMP/novabase-integration"
           "$RUNNER_TEMP/novabase-browser/bin/python" examples/local-testing/calls_browser.py "$RUNNER_TEMP/novabase-integration"
           node ui/tests/dashboard-smoke.mjs "$RUNNER_TEMP/novabase-integration"
 
-      - name: Verify AGT build target
-        run: GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -tags nodynamic -o "$RUNNER_TEMP/novabase-agt" ./examples/base
+      - name: Build standalone Linux and Android binaries
+        run: |
+          CGO_ENABLED=0 go build -tags nodynamic -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/novabase-linux-amd64" ./examples/base
+          GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -tags nodynamic -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/novabase-android-arm64" ./examples/base
+      - name: Store Linux and Android proof builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: novabase-linux-and-android
+          path: |
+            ${{ runner.temp }}/novabase-linux-amd64
+            ${{ runner.temp }}/novabase-android-arm64
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
@@ -140,9 +152,20 @@ jobs:
         run: |
           $env:CGO_ENABLED = "0"
           $binary = Join-Path $env:RUNNER_TEMP "novabase-windows.exe"
-          go build -tags nodynamic -o $binary ./examples/base
+          go build -tags nodynamic -trimpath -ldflags="-s -w" -o $binary ./examples/base
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python examples/local-testing/web_platform_smoke.py $binary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./tools/networking ./tools/mailer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python examples/local-testing/outbound_dns_smoke.py $binary
+      - name: Store Windows proof build
+        uses: actions/upload-artifact@v4
+        with:
+          name: novabase-windows-amd64
+          path: ${{ runner.temp }}/novabase-windows.exe
+          if-no-files-found: error
+          retention-days: 14
 
   draft-novabase-release:
     if: (github.ref == 'refs/tags/novabase-v0.1.1' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == 'novabase-v0.1.1'))

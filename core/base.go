@@ -4,12 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -420,6 +418,8 @@ func (app *BaseApp) Bootstrap() error {
 			return err
 		}
 
+		app.store.Remove(asyncMailStoreKey)
+
 		// ensure that data dir exist
 		if err := os.MkdirAll(app.DataDir(), os.ModePerm); err != nil {
 			return err
@@ -482,6 +482,7 @@ func (app *BaseApp) ClearBootstrap() error {
 	event.App = app
 
 	return app.OnBootstrapClear().Trigger(event, func(e *BootstrapEvent) error {
+		stopAuthMail(app)
 		type closer interface {
 			Close() error
 		}
@@ -657,15 +658,18 @@ func (app *BaseApp) NewMailClient() mailer.Mailer {
 	var client mailer.Mailer
 
 	// init mailer client
-	if app.Settings().SMTP.Enabled {
+	_, smtpConfig := app.Settings().outboundConfigs()
+	if smtpConfig.Enabled {
 		client = &mailer.SMTPClient{
-			Host:       app.Settings().SMTP.Host,
-			Port:       app.Settings().SMTP.Port,
-			Username:   app.Settings().SMTP.Username,
-			Password:   app.Settings().SMTP.Password,
-			TLS:        app.Settings().SMTP.TLS,
-			AuthMethod: app.Settings().SMTP.AuthMethod,
-			LocalName:  app.Settings().SMTP.LocalName,
+			Host:           smtpConfig.Host,
+			Port:           smtpConfig.Port,
+			Username:       smtpConfig.Username,
+			Password:       smtpConfig.Password,
+			TLS:            smtpConfig.TLS,
+			AuthMethod:     smtpConfig.AuthMethod,
+			LocalName:      smtpConfig.LocalName,
+			DialContext:    OutboundResolver(app).DialContext,
+			OnReachability: smtpCheckReporter(app, smtpConfig),
 		}
 	} else {
 		client = &mailer.Sendmail{}
@@ -684,48 +688,10 @@ func (app *BaseApp) NewMailClient() mailer.Mailer {
 				return app.OnMailerSend().Trigger(appEvent, func(ae *MailerEvent) error {
 					e.Message = ae.Message
 
-					// print the mail in the console to assist with the debugging
+					// Never log message bodies, subjects, or recipient data. Auth email
+					// often carries a full password-reset, verification or OTP secret.
 					if app.IsDev() {
-						logDate := new(strings.Builder)
-						log.New(logDate, "", log.LstdFlags).Print()
-
-						mailLog := new(strings.Builder)
-						mailLog.WriteString(strings.TrimSpace(logDate.String()))
-						mailLog.WriteString(" Mail sent\n")
-						fmt.Fprintf(mailLog, "├─ From: %v\n", ae.Message.From)
-						fmt.Fprintf(mailLog, "├─ To: %v\n", ae.Message.To)
-						fmt.Fprintf(mailLog, "├─ Cc: %v\n", ae.Message.Cc)
-						fmt.Fprintf(mailLog, "├─ Bcc: %v\n", ae.Message.Bcc)
-						fmt.Fprintf(mailLog, "├─ Subject: %v\n", ae.Message.Subject)
-
-						if len(ae.Message.Attachments) > 0 {
-							attachmentKeys := make([]string, 0, len(ae.Message.Attachments))
-							for k := range ae.Message.Attachments {
-								attachmentKeys = append(attachmentKeys, k)
-							}
-							fmt.Fprintf(mailLog, "├─ Attachments: %v\n", attachmentKeys)
-						}
-
-						if len(ae.Message.InlineAttachments) > 0 {
-							attachmentKeys := make([]string, 0, len(ae.Message.InlineAttachments))
-							for k := range ae.Message.InlineAttachments {
-								attachmentKeys = append(attachmentKeys, k)
-							}
-							fmt.Fprintf(mailLog, "├─ InlineAttachments: %v\n", attachmentKeys)
-						}
-
-						const indentation = "        "
-						if ae.Message.Text != "" {
-							textParts := strings.Split(strings.TrimSpace(ae.Message.Text), "\n")
-							textIndented := indentation + strings.Join(textParts, "\n"+indentation)
-							fmt.Fprintf(mailLog, "└─ Text:\n%s", textIndented)
-						} else {
-							htmlParts := strings.Split(strings.TrimSpace(ae.Message.HTML), "\n")
-							htmlIndented := indentation + strings.Join(htmlParts, "\n"+indentation)
-							fmt.Fprintf(mailLog, "└─ HTML:\n%s", htmlIndented)
-						}
-
-						color.HiBlack("%s", mailLog.String())
+						app.Logger().Debug("mail_attempt")
 					}
 
 					// send the email with the new mailer in case it was replaced
@@ -751,13 +717,14 @@ func (app *BaseApp) NewMailClient() mailer.Mailer {
 func (app *BaseApp) NewFilesystem() (fsys *filesystem.System, err error) {
 	if app.settings != nil && app.settings.S3.Enabled {
 		// S3
-		fsys, err = filesystem.NewS3(
+		fsys, err = filesystem.NewS3WithClient(
 			app.settings.S3.Bucket,
 			app.settings.S3.Region,
 			app.settings.S3.Endpoint,
 			app.settings.S3.AccessKey,
 			app.settings.S3.Secret,
 			app.settings.S3.ForcePathStyle,
+			OutboundHTTPClient(app, 0),
 		)
 	} else {
 		// local filesystem
@@ -803,13 +770,14 @@ func (app *BaseApp) NewFilesystem() (fsys *filesystem.System, err error) {
 // after you are done working with it.
 func (app *BaseApp) NewBackupsFilesystem() (*filesystem.System, error) {
 	if app.settings != nil && app.settings.Backups.S3.Enabled {
-		return filesystem.NewS3(
+		return filesystem.NewS3WithClient(
 			app.settings.Backups.S3.Bucket,
 			app.settings.Backups.S3.Region,
 			app.settings.Backups.S3.Endpoint,
 			app.settings.Backups.S3.AccessKey,
 			app.settings.Backups.S3.Secret,
 			app.settings.Backups.S3.ForcePathStyle,
+			OutboundHTTPClient(app, 0),
 		)
 	}
 
@@ -1277,10 +1245,10 @@ func (app *BaseApp) initDataDB() error {
 
 	if app.IsDev() {
 		nonconcurrentDB.QueryLogFunc = func(ctx context.Context, t time.Duration, sql string, rows *sql.Rows, err error) {
-			color.HiBlack("[%.2fms] %v\n", float64(t.Milliseconds()), normalizeSQLLog(sql))
+			color.HiBlack("[%.2fms] %v\n", float64(t.Milliseconds()), sqlOperation(sql))
 		}
 		nonconcurrentDB.ExecLogFunc = func(ctx context.Context, t time.Duration, sql string, result sql.Result, err error) {
-			color.HiBlack("[%.2fms] %v\n", float64(t.Milliseconds()), normalizeSQLLog(sql))
+			color.HiBlack("[%.2fms] %v\n", float64(t.Milliseconds()), sqlOperation(sql))
 		}
 		concurrentDB.QueryLogFunc = nonconcurrentDB.QueryLogFunc
 		concurrentDB.ExecLogFunc = nonconcurrentDB.ExecLogFunc
@@ -1292,28 +1260,16 @@ func (app *BaseApp) initDataDB() error {
 	return nil
 }
 
-var sqlLogReplacements = []struct {
-	pattern     *regexp.Regexp
-	replacement string
-}{
-	{regexp.MustCompile(`\[\[([^\[\]\{\}\.]+)\.([^\[\]\{\}\.]+)\]\]`), "`$1`.`$2`"},
-	{regexp.MustCompile(`\{\{([^\[\]\{\}\.]+)\.([^\[\]\{\}\.]+)\}\}`), "`$1`.`$2`"},
-	{regexp.MustCompile(`([^'"])?\{\{`), "$1`"},
-	{regexp.MustCompile(`\}\}([^'"])?`), "`$1"},
-	{regexp.MustCompile(`([^'"])?\[\[`), "$1`"},
-	{regexp.MustCompile(`\]\]([^'"])?`), "`$1"},
-	{regexp.MustCompile(`<nil>`), "NULL"},
-}
-
-// normalizeSQLLog replaces common query builder characters with their plain SQL version for easier debugging.
-// The query is still not suitable for execution and should be used only for log and debug purposes
-// (the normalization is done here to avoid breaking changes in dbx).
-func normalizeSQLLog(sql string) string {
-	for _, item := range sqlLogReplacements {
-		sql = item.pattern.ReplaceAllString(sql, item.replacement)
+// dbx passes interpolated SQL, so logging it would leak bound values,
+// including SMTP credentials and auth material, even in development mode.
+func sqlOperation(query string) string {
+	verb, _, _ := strings.Cut(strings.TrimSpace(query), " ")
+	switch strings.ToUpper(verb) {
+	case "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP", "PRAGMA", "WITH", "REPLACE":
+		return strings.ToUpper(verb)
+	default:
+		return "SQL"
 	}
-
-	return sql
 }
 
 func (app *BaseApp) initAuxDB() error {

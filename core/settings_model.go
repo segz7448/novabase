@@ -19,6 +19,7 @@ import (
 	"github.com/segz7448/novabase/tools/cron"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/mailer"
+	"github.com/segz7448/novabase/tools/networking"
 	"github.com/segz7448/novabase/tools/security"
 	"github.com/segz7448/novabase/tools/types"
 )
@@ -124,6 +125,8 @@ type settings struct {
 	// individual IPs and subnets (in CIDR notation).
 	SuperuserIPs []string `form:"superuserIPs" json:"superuserIPs"`
 
+	DNS          networking.Config  `form:"dns" json:"dns"`
+	MailAsync    MailAsyncConfig    `form:"mailAsync" json:"mailAsync"`
 	SMTP         SMTPConfig         `form:"smtp" json:"smtp"`
 	Backups      BackupsConfig      `form:"backups" json:"backups"`
 	S3           S3Config           `form:"s3" json:"s3"`
@@ -288,6 +291,8 @@ func (s *Settings) PostValidate(ctx context.Context, app App) error {
 		validation.Field(&s.Meta),
 		validation.Field(&s.Logs),
 		validation.Field(&s.SMTP),
+		validation.Field(&s.DNS),
+		validation.Field(&s.MailAsync),
 		validation.Field(&s.S3),
 		validation.Field(&s.Backups),
 		validation.Field(&s.Batch),

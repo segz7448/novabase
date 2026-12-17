@@ -73,9 +73,14 @@ func NewS3(
 	secretKey string,
 	s3ForcePathStyle bool,
 ) (*System, error) {
+	return NewS3WithClient(bucketName, region, endpoint, accessKey, secretKey, s3ForcePathStyle, nil)
+}
+
+// NewS3WithClient allows the app to supply its shared outbound transport.
+func NewS3WithClient(bucketName, region, endpoint, accessKey, secretKey string, s3ForcePathStyle bool, client *http.Client) (*System, error) {
 	ctx := context.Background() // default context
 
-	client := &s3.S3{
+	s3Client := &s3.S3{
 		Bucket:       bucketName,
 		Region:       region,
 		Endpoint:     endpoint,
@@ -84,7 +89,10 @@ func NewS3(
 		UsePathStyle: s3ForcePathStyle,
 	}
 
-	drv, err := s3blob.New(client)
+	if client != nil {
+		s3Client.Client = client
+	}
+	drv, err := s3blob.New(s3Client)
 	if err != nil {
 		return nil, err
 	}

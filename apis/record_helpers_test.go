@@ -432,6 +432,10 @@ func TestRecordAuthResponseAuthAlertCheck(t *testing.T) {
 			var expectTotalSend int
 			if s.expectEmail {
 				expectTotalSend = 1
+				until := time.Now().Add(3 * time.Second)
+				for app.TestMailer.TotalSend() == 0 && time.Now().Before(until) {
+					time.Sleep(10 * time.Millisecond)
+				}
 			}
 			if total := app.TestMailer.TotalSend(); total != expectTotalSend {
 				t.Fatalf("Expected %d sent emails, got %d", expectTotalSend, total)

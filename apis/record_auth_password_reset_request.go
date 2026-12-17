@@ -2,15 +2,12 @@ package apis
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
-	"time"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/mails"
-	"github.com/segz7448/novabase/tools/routine"
 )
 
 func recordRequestPasswordReset(e *core.RequestEvent) error {
@@ -35,7 +32,7 @@ func recordRequestPasswordReset(e *core.RequestEvent) error {
 	if err != nil {
 		// eagerly write 204 response as a very basic measure against emails enumeration
 		e.NoContent(http.StatusNoContent)
-		return fmt.Errorf("failed to fetch %s record with email %s: %w", collection.Name, form.Email, err)
+		return errors.New("auth mail record unavailable")
 	}
 
 	resendKey := getPasswordResetResendKey(record)
@@ -51,19 +48,7 @@ func recordRequestPasswordReset(e *core.RequestEvent) error {
 	event.Record = record
 
 	return e.App.OnRecordRequestPasswordResetRequest().Trigger(event, func(e *core.RecordRequestPasswordResetRequestEvent) error {
-		// run in background because we don't need to show the result to the client
-		app := e.App
-		routine.FireAndForget(func() {
-			if err := mails.SendRecordPasswordReset(app, e.Record); err != nil {
-				app.Logger().Error("Failed to send password reset email", "error", err)
-				return
-			}
-
-			app.Store().Set(resendKey, struct{}{})
-			time.AfterFunc(2*time.Minute, func() {
-				app.Store().Remove(resendKey)
-			})
-		})
+		queueRecordMail(e.App, e.Record, core.PasswordResetMail, resendKey, mails.SendRecordPasswordReset)
 
 		return execAfterSuccessTx(true, e.App, func() error {
 			return e.NoContent(http.StatusNoContent)

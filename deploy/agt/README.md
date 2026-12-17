@@ -37,3 +37,7 @@ On the same Wi-Fi use `http://PHONE_IP:8090/_/`. For the internet without openin
 - First build takes several minutes and needs about 1 GB free storage.
 - 32-bit Android is not supported.
 - Data lives in `~/novabase/pb_data`. Back it up with Settings, Backups (S3 supported).
+
+## Outbound DNS
+
+See [Android DNS and auth email](../../docs/android-dns-and-mail.md) for automatic DNS, manual settings, and migration from a standalone DNS helper.

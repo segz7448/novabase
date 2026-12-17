@@ -2,11 +2,13 @@ package mailer
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"mime"
 	"net/http"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/segz7448/novabase/tools/hook"
 )
@@ -83,7 +85,9 @@ func (c *Sendmail) send(m *Message) error {
 	}
 	// ---
 
-	sendmail := exec.Command(cmdPath, "-i", "-t")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	sendmail := exec.CommandContext(ctx, cmdPath, "-i", "-t")
 	sendmail.Stdin = &buffer
 
 	return sendmail.Run()

@@ -3,6 +3,7 @@ package tests
 
 import (
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -47,6 +48,13 @@ func (t *TestApp) Cleanup() {
 	if t.DataDir() != "" {
 		os.RemoveAll(t.DataDir())
 	}
+}
+
+// EventCallsSnapshot safely captures counts while background handlers are running.
+func (t *TestApp) EventCallsSnapshot() map[string]int {
+	t.mux.Lock()
+	defer t.mux.Unlock()
+	return maps.Clone(t.EventCalls)
 }
 
 // ResetEventCalls resets the EventCalls counter.

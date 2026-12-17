@@ -187,6 +187,8 @@ The planned contact-first starter: one-to-one voice and video, plus the group vo
 | Fly.io | `deploy/fly.toml` | Free allowance, add a volume |
 | Render, Koyeb | `render.yaml`, `deploy/koyeb.md` | Free tiers have no persistent disk, use for demos |
 
+[Android DNS and auth email](docs/android-dns-and-mail.md): automatic DNS on AGT, manual settings, and migration from a DNS helper.
+
 ## Architecture
 
 ```mermaid

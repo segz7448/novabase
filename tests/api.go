@@ -6,7 +6,6 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,6 +41,10 @@ type ApiScenario struct {
 	// Delay adds a delay before checking the expectations usually
 	// to ensure that all fired non-awaited go routines have finished
 	Delay time.Duration
+
+	// AwaitMail waits until positive expected mail event counts are observed.
+	// It does not extend request handling or replace checks for exact counts.
+	AwaitMail bool
 
 	// Timeout specifies how long to wait before cancelling the request context.
 	//
@@ -287,7 +290,25 @@ func (scenario *ApiScenario) test(t testing.TB) {
 			}
 		}
 
-		remainingEvents := maps.Clone(testApp.EventCalls)
+		if scenario.AwaitMail {
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				events := testApp.EventCallsSnapshot()
+				ready := true
+				for name, expected := range scenario.ExpectedEvents {
+					if strings.HasPrefix(name, "OnMailer") && events[name] < expected {
+						ready = false
+						break
+					}
+				}
+				if ready || time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		observedEvents := testApp.EventCallsSnapshot()
+		remainingEvents := testApp.EventCallsSnapshot()
 
 		var noOtherEventsShouldRemain bool
 		for event, expectedNum := range scenario.ExpectedEvents {
@@ -305,7 +326,7 @@ func (scenario *ApiScenario) test(t testing.TB) {
 		}
 
 		if noOtherEventsShouldRemain && len(remainingEvents) > 0 {
-			t.Errorf("Missing expected remaining events:\n%#v\nAll triggered app events are:\n%#v", remainingEvents, testApp.EventCalls)
+			t.Errorf("Missing expected remaining events:\n%#v\nAll triggered app events are:\n%#v", remainingEvents, observedEvents)
 		}
 
 		if scenario.AfterTestFunc != nil {

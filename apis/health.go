@@ -30,6 +30,9 @@ func healthCheck(e *core.RequestEvent) error {
 		resp.Data = make(map[string]any, 3)
 		resp.Data["canBackup"] = !e.App.Store().Has(core.StoreKeyActiveBackup)
 		resp.Data["realIP"] = e.RealIP()
+		dns, smtp := core.OutboundDiagnostics(e.App)
+		resp.Data["dns"] = dns
+		resp.Data["smtp"] = smtp
 
 		// loosely check if behind a reverse proxy
 		// (usually used in the dashboard to remind superusers in case deployed behind reverse-proxy)

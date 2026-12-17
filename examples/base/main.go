@@ -94,6 +94,7 @@ func main() {
 		AuxMaxIdleConns:  8,
 	})
 
+	core.InstallAndroidDNS(app)
 	novatunnel.RegisterCommands(app.RootCmd)
 
 	// opt-in profiling endpoint, for example NB_PPROF=127.0.0.1:6060

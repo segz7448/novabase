@@ -759,6 +759,7 @@ func TestRecordAuthWithPassword(t *testing.T) {
 	}
 
 	for _, scenario := range scenarios {
+		scenario.AwaitMail = scenario.ExpectedEvents["OnMailerRecordAuthAlertSend"] > 0
 		scenario.Test(t)
 	}
 }

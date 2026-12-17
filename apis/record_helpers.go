@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/mails"
 	"github.com/segz7448/novabase/tools/router"
-	"github.com/segz7448/novabase/tools/routine"
 	"github.com/segz7448/novabase/tools/search"
 	"github.com/segz7448/novabase/tools/security"
 	"github.com/segz7448/novabase/tools/types"
@@ -120,7 +118,7 @@ func recordAuthResponse(e *core.RequestEvent, authRecord *core.Record, token str
 
 		if e.AuthMethod != "" && authRecord.Collection().AuthAlert.Enabled {
 			if err = authAlert(e.RequestEvent, e.Record); err != nil {
-				e.App.Logger().Warn("[recordAuthResponse] Failed to send login alert", "error", err)
+				e.App.Logger().Warn("auth_origin_update_failed")
 			}
 		}
 
@@ -621,32 +619,8 @@ func authAlert(e *core.RequestEvent, authRecord *core.Record) error {
 		currentOrigin.SetFingerprint(fingerprint)
 	}
 
-	// send email alert for the new origin auth (skip first login)
-	//
-	// Note: The "fake" timeout is a temp solution to avoid blocking
-	//       for too long when the SMTP server is not accessible, due
-	//       to the lack of context cancellation support in the underlying
-	//       mailer and net/smtp package.
-	//       The goroutine technically "leaks" but we assume that the OS will
-	//       terminate the connection after some time (usually after 3-4 mins).
-	if !isFirstLogin && currentOrigin.IsNew() && authRecord.Email() != "" {
-		mailSent := make(chan error, 1)
-
-		timer := time.AfterFunc(15*time.Second, func() {
-			mailSent <- errors.New("auth alert mail send wait timeout reached")
-		})
-
-		routine.FireAndForget(func() {
-			err := mails.SendRecordAuthAlert(e.App, authRecord, alertInfo)
-			timer.Stop()
-			mailSent <- err
-		})
-
-		err = <-mailSent
-		if err != nil {
-			return err
-		}
-	}
+	// Skip the first login. Mail delivery is never on the response path.
+	sendAlert := !isFirstLogin && currentOrigin.IsNew() && authRecord.Email() != ""
 
 	// try to keep only up to maxAuthOrigins
 	// (pop the last used ones; it is not executed in a transaction to avoid unnecessary locks)
@@ -660,5 +634,13 @@ func authAlert(e *core.RequestEvent, authRecord *core.Record) error {
 	}
 
 	// create/update the origin fingerprint
-	return e.App.Save(currentOrigin)
+	if err := e.App.Save(currentOrigin); err != nil {
+		return err
+	}
+	if sendAlert {
+		queueRecordMail(e.App, authRecord, core.AuthAlertMail, "", func(app core.App, target *core.Record) error {
+			return mails.SendRecordAuthAlert(app, target, alertInfo)
+		})
+	}
+	return nil
 }
