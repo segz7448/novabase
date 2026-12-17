@@ -41,7 +41,7 @@ func decodePrivate(b64 string) (*ecdsa.PrivateKey, error) {
 	priv.PublicKey.Curve = elliptic.P256()
 	priv.D = new(big.Int).SetBytes(raw)
 	priv.PublicKey.X, priv.PublicKey.Y = elliptic.P256().ScalarBaseMult(raw)
-	if priv.PublicKey.X == nil {
+	if priv.D.Sign() == 0 || priv.D.Cmp(elliptic.P256().Params().N) >= 0 || priv.PublicKey.X == nil {
 		return nil, errors.New("invalid VAPID private key")
 	}
 	return priv, nil
@@ -79,7 +79,7 @@ func loadConfig(app core.App) (*vapidConfig, error) {
 		if _, err := app.DB().NewQuery("INSERT OR IGNORE INTO " + cfgTable + "(id,vapid_private,vapid_public,created) VALUES(1,{:priv},{:pub},{:now})").Bind(p).Execute(); err != nil {
 			return nil, err
 		}
-		return &vapidConfig{priv: priv, pubB64: pubB64, subject: subject}, nil
+		return loadConfig(app) // use the key that actually won the first-writer race
 	}
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (c *vapidConfig) jwt(endpoint string) (string, error) {
 }
 
 func vapidKeyHTTP(e *core.RequestEvent) error {
-	e.Response.Header().Set("Cache-Control", "public, max-age=300")
+	e.Response.Header().Set("Cache-Control", "no-store")
 	cfg, err := loadConfig(e.App)
 	if err != nil {
 		return e.InternalServerError("VAPID keys are not available.", nil)
@@ -115,10 +115,32 @@ func vapidKeyHTTP(e *core.RequestEvent) error {
 	return e.JSON(200, map[string]any{"publicKey": cfg.pubB64})
 }
 
-// rotateHTTP replaces the stored key pair. Existing subscriptions keep
-// working because VAPID only signs send requests, but clients should
-// resubscribe so any service that pinned the old key still accepts sends;
-// the browser module does this on the next app load.
+// Resolve a subscription's original signing key, not the advertised active key.
+func loadBoundConfig(app core.App, public string) (*vapidConfig, error) {
+	current, err := loadConfig(app)
+	if err == nil && (public == "" || current.pubB64 == public) {
+		return current, nil
+	}
+	if public == "" {
+		return nil, err
+	}
+	var raw string
+	if err := app.DB().NewQuery(`SELECT private FROM _nb_push_vapid_keys WHERE public={:public}`).Bind(dbx.Params{"public": public}).Row(&raw); err != nil {
+		return nil, err
+	}
+	priv, err := decodePrivate(raw)
+	if err != nil || encodePublic(&priv.PublicKey) != public {
+		return nil, errors.New("retired VAPID key is invalid")
+	}
+	subject := strings.TrimSpace(os.Getenv("NB_VAPID_SUBJECT"))
+	if subject == "" {
+		subject = "mailto:novabase@localhost"
+	}
+	return &vapidConfig{priv: priv, pubB64: public, subject: subject}, nil
+}
+
+// Rotate advertising to the new key, while keeping the old signing key for
+// endpoints pinned to its public key. Do it in one transaction.
 func rotateHTTP(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	if strings.TrimSpace(os.Getenv("NB_VAPID_PRIVATE_KEY")) != "" {
@@ -131,8 +153,20 @@ func rotateHTTP(e *core.RequestEvent) error {
 	privB64 := base64.RawURLEncoding.EncodeToString(priv.D.FillBytes(make([]byte, 32)))
 	pubB64 := encodePublic(&priv.PublicKey)
 	p := dbx.Params{"priv": privB64, "pub": pubB64, "now": time.Now().UnixMilli()}
-	_, err = e.App.DB().NewQuery(`INSERT INTO ` + cfgTable + `(id,vapid_private,vapid_public,created) VALUES(1,{:priv},{:pub},{:now})
-  ON CONFLICT(id) DO UPDATE SET vapid_private={:priv},vapid_public={:pub}`).Bind(p).Execute()
+	err = e.App.RunInTransaction(func(tx core.App) error {
+		if _, err := loadConfig(tx); err != nil {
+			return err
+		}
+		if _, err := tx.DB().NewQuery(`INSERT OR IGNORE INTO _nb_push_vapid_keys(public,private,retired)
+          SELECT vapid_public,vapid_private,{:now} FROM ` + cfgTable + ` WHERE id=1`).Bind(p).Execute(); err != nil {
+			return err
+		}
+		if _, err := tx.DB().NewQuery(`UPDATE ` + subsTable + ` SET vapid_key=(SELECT vapid_public FROM ` + cfgTable + ` WHERE id=1) WHERE vapid_key=''`).Execute(); err != nil {
+			return err
+		}
+		_, err := tx.DB().NewQuery(`UPDATE ` + cfgTable + ` SET vapid_private={:priv},vapid_public={:pub},created={:now} WHERE id=1`).Bind(p).Execute()
+		return err
+	})
 	if err != nil {
 		return e.InternalServerError("Could not store new keys.", nil)
 	}

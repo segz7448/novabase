@@ -31,24 +31,40 @@ self.addEventListener("push", (event) => {
         icon: notice.icon || undefined,
         badge: notice.badge || undefined,
         tag: notice.tag || undefined,
-        data: { url: notice.url || "/", extra: notice.data || {} },
+        data: { url: notice.url || "/", extra: notice.data || {}, deliveryId: notice.deliveryId, deviceId: notice.deviceId },
     };
-    event.waitUntil(self.registration.showNotification(title, options));
+    event.waitUntil(Promise.all([
+        self.registration.showNotification(title, options),
+        nbPushReceipt(notice, "received"),
+    ]));
 });
+
+async function nbPushReceipt(notice, event) {
+    if (!notice || !notice.deliveryId || !notice.deviceId) return;
+    const list = await self.clients.matchAll({ type: "window" });
+    for (const client of list) {
+        client.postMessage({ type: "nb-push-receipt", deliveryId: notice.deliveryId, deviceId: notice.deviceId, event });
+    }
+}
 
 self.addEventListener("notificationclick", (event) => {
     event.notification.close();
-    const target = (event.notification.data && event.notification.data.url) || "/";
+    let target = new URL("/", self.location.origin);
+    try {
+        const resolved = new URL(event.notification.data?.url || "/", self.location.origin);
+        if (resolved.protocol === "https:" || resolved.origin === self.location.origin) target = resolved;
+    } catch (_) {}
     event.waitUntil(
-        self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+        nbPushReceipt(event.notification.data, "opened").then(() => self.clients.matchAll({ type: "window" })).then((list) => {
+            if (target.origin !== self.location.origin) return self.clients.openWindow(target.href);
             for (const client of list) {
                 if ("focus" in client) {
-                    client.navigate ? client.navigate(target) : null;
+                    client.navigate ? client.navigate(target.href) : null;
                     return client.focus();
                 }
             }
             if (self.clients.openWindow) {
-                return self.clients.openWindow(target);
+                return self.clients.openWindow(target.href);
             }
             return undefined;
         }),
@@ -76,7 +92,7 @@ self.addEventListener("pushsubscriptionchange", (event) => {
                 });
                 const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
                 for (const client of windows) {
-                    client.postMessage({ type: "nb-push-resubscribe", subscription: sub.toJSON() });
+                    client.postMessage({ type: "nb-push-resubscribe", subscription: { ...sub.toJSON(), applicationServerKey: publicKey } });
                 }
             } catch (err) {
                 // the next app load re-registers the subscription

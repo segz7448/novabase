@@ -192,7 +192,13 @@ try {
                 assert.equal(await desktop.locator(".studio-nav-link[aria-current=\"page\"]").isVisible(), true);
                 await width(desktop, s.id);
                 await verifyStudioContrast(desktop, scheme);
-                if (["auth-settings", "backups", "schema", "observability"].includes(s.id)) {
+                if (s.id === "web-push") {
+                    await desktop.getByRole("button", { name: "Queue push", exact: true }).waitFor();
+                    await desktop.getByText("Web Push: configured · FCM: off · APNs: off · UnifiedPush: off", {
+                        exact: true,
+                    }).waitFor();
+                }
+                if (["auth-settings", "backups", "schema", "observability", "web-push"].includes(s.id)) {
                     await screen(desktop, `studio-${s.id}-${scheme}`);
                 }
             } catch (e) {

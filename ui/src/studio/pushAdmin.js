@@ -69,7 +69,7 @@ export function pushAdmin() {
         t.option({ value: "very-low" }, "very-low"),
     );
     const output = t.p({ role: "status" });
-    const send = t.button({ type: "submit", className: "btn btn-primary" }, "Send web push");
+    const send = t.button({ type: "submit", className: "btn btn-primary" }, "Queue push");
     let key = "";
     let previous = "";
     async function publish(e) {
@@ -96,11 +96,11 @@ export function pushAdmin() {
             previous = JSON.stringify(input);
         }
         send.disabled = true;
-        output.textContent = "Sending...";
+        output.textContent = "Queueing...";
         try {
             const r = await api("/send", { method: "POST", body: input, headers: { "Idempotency-Key": key } });
             output.textContent =
-                `Delivered: ${r.delivered}, gone: ${r.gone}, failed: ${r.failed} (subscriptions: ${r.subscriptions})`;
+                `Job ${r.id}: ${r.pending} pending, ${r.accepted} provider accepted, ${r.unknown} unknown, ${r.gone} gone, ${r.failed} failed, ${r.expired} expired.`;
             title.value = "";
             body.value = "";
             previous = "";
@@ -108,7 +108,7 @@ export function pushAdmin() {
             loadDeliveries();
         } catch (err) {
             output.textContent = err?.response?.message
-                || "Could not confirm delivery. Retry without changing the fields to avoid a duplicate.";
+                || "Could not confirm queueing. Retry without changing the fields to avoid a duplicate.";
         } finally {
             send.disabled = false;
         }
@@ -132,7 +132,7 @@ export function pushAdmin() {
                     test.disabled = true;
                     try {
                         const res = await api("/test", { method: "POST", body: { subscription: s.id } });
-                        test.textContent = res.status === "delivered" ? "Sent" : res.status;
+                        test.textContent = res.status === "accepted" ? "Provider accepted" : res.status;
                     } catch (err) {
                         test.textContent = err?.response?.message || "Error";
                     } finally {
@@ -209,7 +209,8 @@ export function pushAdmin() {
                                 {},
                                 t.th({}, "Title"),
                                 t.th({}, "User"),
-                                t.th({}, "Status"),
+                                t.th({}, "Transport / state"),
+                                t.th({}, "App receipt"),
                                 t.th({}, "HTTP"),
                                 t.th({}, "Tries"),
                                 t.th({}, "When"),
@@ -222,7 +223,8 @@ export function pushAdmin() {
                                     {},
                                     t.td({}, d.title),
                                     t.td({}, d.recipient),
-                                    t.td({}, d.status + (d.error ? ` (${d.error})` : "")),
+                                    t.td({}, d.provider + ": " + d.status + (d.error ? ` (${d.error})` : "")),
+                                    t.td({}, d.openedMs ? "Opened" : d.appReceivedMs ? "Received" : "Unknown"),
                                     t.td({}, d.httpStatus ? String(d.httpStatus) : ""),
                                     t.td({}, String(d.attempts)),
                                     t.td({}, when(d.completedMs || d.createdMs)),
@@ -237,6 +239,43 @@ export function pushAdmin() {
         }
     }
 
+    const metricsWrap = t.div({ ariaLive: "polite" });
+    async function loadMetrics() {
+        metricsWrap.textContent = "";
+        try {
+            const { items, dispatchPaused, transports, providerAcceptanceLatency } = await api("/metrics");
+            const names = { web: "Web Push", fcm: "FCM", apns: "APNs", unifiedpush: "UnifiedPush" };
+            const states = Object.entries(transports).map(([id, enabled]) =>
+                `${names[id]}: ${enabled ? "configured" : "off"}`
+            );
+            metricsWrap.append(
+                t.p({ className: "txt-hint" }, (dispatchPaused ? "Dispatch paused. " : "") + states.join(" · ")),
+            );
+            if (!items.length) {
+                metricsWrap.append(
+                    t.p({ className: "txt-hint" }, "No push attempts or queued deliveries in the past 24 hours."),
+                );
+                return;
+            }
+            metricsWrap.append(
+                t.ul(
+                    {},
+                    ...items.map((item) =>
+                        t.li(
+                            {},
+                            `${item.provider} · ${item.status}: ${item.count} deliveries, ${item.attempts} attempts. `
+                                + `App reports: ${item.observedReceived} received, ${item.observedOpened} opened.`,
+                        )
+                    ),
+                ),
+            );
+        } catch (err) {
+            metricsWrap.append(
+                t.p({ className: "txt-hint" }, err?.response?.message || "Could not load transport metrics."),
+            );
+        }
+    }
+    loadMetrics();
     loadKey();
     loadSubs();
     loadDeliveries();
@@ -247,6 +286,7 @@ export function pushAdmin() {
             onclick: () => {
                 loadSubs();
                 loadDeliveries();
+                loadMetrics();
             },
         },
         "Refresh",
@@ -259,7 +299,7 @@ export function pushAdmin() {
             t.h3({}, "Web push"),
             t.p(
                 { className: "txt-hint" },
-                "VAPID web push to browsers and PWAs. Apps register the served service worker at /nb-push-sw.js, subscribe with the module at /_/novabase/push.mjs, and every app inbox notice also reaches the user's devices unless its data sets push to false.",
+                "Notifications are queued for registered installations. Browser and PWA support is built in. Native Android, iOS and UnifiedPush require setup. Provider acceptance does not prove the device displayed the alert.",
             ),
             label("VAPID public key (applicationServerKey)", keyField),
             t.div({ style: "display:flex;gap:.5rem;" }, copyKey, rotate),
@@ -287,6 +327,9 @@ export function pushAdmin() {
             subWrap,
             t.h3({}, "Recent deliveries"),
             delWrap,
+            t.h3({}, "Transport status in the past 24 hours"),
+            t.p({ className: "txt-hint" }, "App receipts are opt-in. Missing receipts mean unknown, not undelivered."),
+            metricsWrap,
             refresh,
         ),
     );

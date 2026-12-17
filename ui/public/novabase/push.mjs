@@ -1,12 +1,16 @@
 // Web Push client. Pass an authenticated NovaBase client.
 // Registers the served service worker, subscribes with the server's VAPID
 // key, and stores the subscription against the signed-in app user.
-export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js" } = {}) {
+export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js", receipts = false } = {}) {
     const api = (path, options = {}) => client.send("/api/novabase/push" + path, { ...options, requestKey: null });
     const toKey = (b64) => {
         const padding = "=".repeat((4 - (b64.length % 4)) % 4);
         const raw = atob((b64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
         return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    };
+    const sameKey = (current, expected) => {
+        if (!current || current.byteLength !== expected.byteLength) return false;
+        return new Uint8Array(current).every((byte, index) => byte === expected[index]);
     };
     let listening = false;
     const listen = () => {
@@ -19,9 +23,14 @@ export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js" } = {}) 
             if (event.data?.type === "nb-push-resubscribe" && event.data.subscription) {
                 void api("/subscriptions", { method: "POST", body: event.data.subscription }).catch(() => {});
             }
+            if (receipts && event.data?.type === "nb-push-receipt") {
+                const { deliveryId, deviceId, event: kind } = event.data;
+                void api("/receipts", { method: "POST", body: { deliveryId, deviceId, event: kind } }).catch(() => {});
+            }
         });
     };
     return {
+        listen, // call after auth if opted-in receipts are wanted without resubscribing
         supported: () =>
             typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window
             && "Notification" in window,
@@ -44,11 +53,23 @@ export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js" } = {}) 
             // register() resolves before the worker is active; subscribing
             // against an inactive worker fails, so wait for readiness
             const reg = await navigator.serviceWorker.ready;
-            const sub = await reg.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: toKey(publicKey),
+            const applicationServerKey = toKey(publicKey);
+            let sub = await reg.pushManager.getSubscription();
+            if (sub && !sameKey(sub.options?.applicationServerKey, applicationServerKey)) {
+                const oldEndpoint = sub.endpoint;
+                if (!(await sub.unsubscribe())) throw new Error("Could not retire the old browser subscription.");
+                try {
+                    await api("/subscriptions", { method: "DELETE", query: { endpoint: oldEndpoint } });
+                } catch (err) {
+                    if (err?.status !== 404 && err?.response?.status !== 404) throw err;
+                }
+                sub = null;
+            }
+            sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+            const saved = await api("/subscriptions", {
+                method: "POST",
+                body: { ...sub.toJSON(), applicationServerKey: publicKey },
             });
-            const saved = await api("/subscriptions", { method: "POST", body: sub.toJSON() });
             return { id: saved.id, subscription: sub };
         },
         // Remove the subscription on the server, then in the browser.

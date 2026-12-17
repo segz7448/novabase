@@ -8,6 +8,7 @@ package push
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,7 +17,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -37,16 +38,19 @@ const (
 
 // Delivery row states.
 const (
-	StatusPending   = "pending"
-	StatusDelivered = "delivered"
-	StatusGone      = "gone"   // the push service says the subscription is dead; it was removed
-	StatusFailed    = "failed" // gave up after the final attempt
+	StatusPending  = "pending"
+	StatusAccepted = "accepted"
+	StatusRetry    = "retry"
+	StatusUnknown  = "unknown"
+	StatusExpired  = "expired"
+	StatusGone     = "gone"   // the push service says the subscription is dead; it was removed
+	StatusFailed   = "failed" // gave up after the final attempt
 )
 
 var (
 	idShape    = regexp.MustCompile(`^[a-f0-9]{32}$`)
 	keyShape   = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,80}$`)
-	topicShape = regexp.MustCompile(`^[!-~]{1,32}$`)
+	topicShape = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 	errInput     = errors.New("invalid push subscription")
 	errSend      = errors.New("invalid push message")
@@ -80,13 +84,19 @@ type Subscription struct {
 	Agent      string `db:"agent" json:"agent"`
 	Created    int64  `db:"created" json:"createdMs"`
 	Updated    int64  `db:"updated" json:"updatedMs"`
+	VAPID      string `db:"vapid_key" json:"applicationServerKey"`
+	Provider   string `db:"provider" json:"provider"`
 }
 
-const subColumns = "id,auth,recipient,endpoint,p256dh,secret,expiration,agent,created,updated"
+const subColumns = "id,auth,recipient,endpoint,p256dh,secret,expiration,agent,created,updated,vapid_key,provider"
 
 // Register binds the tables, routes, hourly expiry sweep and the app inbox
 // integration. Import for side effects from the executable entry point.
 func Register(app core.App) {
+	app.Store().Set("novabase.push.http", makeEgress(app))
+	app.Store().Set("novabase.push.dispatchLock", &sync.RWMutex{})
+	app.OnBackupRestore().BindFunc(pauseForRestore)
+	app.OnBackupCreate().BindFunc(func(e *core.BackupEvent) error { e.Exclude = append(e.Exclude, restorePauseFile); return e.Next() })
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
@@ -107,7 +117,14 @@ func Register(app core.App) {
    CREATE INDEX IF NOT EXISTS idx_nb_push_del_status ON _nb_push_deliveries(status,seq DESC);
    CREATE TABLE IF NOT EXISTS _nb_push_config (
    id INTEGER PRIMARY KEY CHECK (id=1),vapid_private TEXT NOT NULL,vapid_public TEXT NOT NULL,created INTEGER NOT NULL);`).Execute()
-		return err
+		if err != nil {
+			return err
+		}
+		if err := initOutbox(app); err != nil {
+			return err
+		}
+		configureProviders(app)
+		return nil
 	})
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		e.Router.GET(Base+"/vapid-key", vapidKeyHTTP)
@@ -119,7 +136,11 @@ func Register(app core.App) {
 		e.Router.POST(Base+"/send", sendHTTP).Bind(apis.RequireSuperuserAuth(), apis.BodyLimit(24<<10))
 		e.Router.POST(Base+"/test", testHTTP).Bind(apis.RequireSuperuserAuth(), apis.BodyLimit(1024))
 		e.Router.GET(Base+"/deliveries", listDeliveries).Bind(apis.RequireSuperuserAuth())
+		registerDeviceRoutes(e)
 		e.Router.GET("/nb-push-sw.js", serviceWorkerHTTP)
+		if e.Server != nil {
+			startWorker(e.App)
+		}
 		return e.Next()
 	})
 	// removing an app user removes their subscriptions and delivery history
@@ -139,20 +160,22 @@ func Register(app core.App) {
 			if _, err := tx.DB().NewQuery("DELETE FROM " + subsTable + " WHERE auth={:c} AND recipient={:r}").Bind(p).Execute(); err != nil {
 				return err
 			}
-			_, err := tx.DB().NewQuery("DELETE FROM " + delTable + " WHERE auth={:c} AND recipient={:r}").Bind(p).Execute()
-			return err
+			for _, tab := range []string{delTable, jobTable, deviceTable} {
+				if _, err := tx.DB().NewQuery("DELETE FROM " + tab + " WHERE auth={:c} AND recipient={:r}").Bind(p).Execute(); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 	})
 	// hourly sweep of subscriptions past their browser-declared expiration
-	app.Cron().MustAdd("novabase-push-sweep", "17 * * * *", func() { sweepExpired(app) })
-	// every durable app inbox notice also reaches the user's devices; set
-	// data.push to false on a notice to keep it inbox-only
-	inbox.OnNotice = func(a core.App, collection, recipient string, n inbox.Notice) {
-		go func() {
-			defer func() { _ = recover() }()
-			notifyInbox(a, collection, recipient, n)
-		}()
-	}
+	app.Cron().MustAdd("novabase-push-sweep", "17 * * * *", func() {
+		sweepExpired(app)
+		if err := sweepQueue(app); err != nil {
+			app.Logger().Warn("push outbox sweep", "error", "storage operation failed")
+		}
+	})
+	inbox.BindOutbox(app, enqueueInbox)
 }
 
 func sweepExpired(app core.App) {
@@ -160,24 +183,14 @@ func sweepExpired(app core.App) {
 	_, _ = app.DB().NewQuery("DELETE FROM " + subsTable + " WHERE expiration IS NOT NULL AND expiration < {:now}").Bind(dbx.Params{"now": now}).Execute()
 }
 
-// validEndpoint requires https, except loopback http so local fixtures and
-// tests can stand up a mock push service.
+// Registration accepts only HTTPS public-service URLs. Outbound DNS and
+// address enforcement happen again at connection time, with no redirects.
 func validEndpoint(raw string) bool {
 	if len(raw) == 0 || len(raw) > 1024 {
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil {
-		return false
-	}
-	if u.Scheme == "https" {
-		return true
-	}
-	if u.Scheme != "http" {
-		return false
-	}
-	h := u.Hostname()
-	return h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".localhost")
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == ""
 }
 
 type subscribeInput struct {
@@ -186,7 +199,9 @@ type subscribeInput struct {
 		P256dh string `json:"p256dh"`
 		Auth   string `json:"auth"`
 	} `json:"keys"`
-	ExpirationTime *int64 `json:"expirationTime"`
+	ExpirationTime       *int64 `json:"expirationTime"`
+	ApplicationServerKey string `json:"applicationServerKey"`
+	Provider             string `json:"provider"`
 }
 
 func (in *subscribeInput) validate() (pub []byte, secret []byte, err error) {
@@ -226,6 +241,12 @@ func subscribeHTTP(e *core.RequestEvent) error {
 	if _, _, err := in.validate(); err != nil {
 		return e.BadRequestError(err.Error(), nil)
 	}
+	if in.Provider == "" {
+		in.Provider = "web"
+	}
+	if in.Provider != "web" && (in.Provider != "unifiedpush" || in.ApplicationServerKey == "" || !allowedDistributor(in.Endpoint)) {
+		return e.BadRequestError("UnifiedPush requires an approved HTTPS distributor and the negotiated VAPID key.", nil)
+	}
 	agent := e.Request.UserAgent()
 	if len(agent) > 300 {
 		agent = agent[:300]
@@ -242,13 +263,36 @@ func subscribeHTTP(e *core.RequestEvent) error {
 	p["secret"] = in.Keys.Auth
 	p["expiration"] = in.ExpirationTime
 	p["agent"] = agent
+	cfg, err := loadConfig(e.App)
+	if err != nil {
+		return e.InternalServerError("VAPID unavailable.", nil)
+	}
+	p["vapid"] = in.ApplicationServerKey
+	p["provider"] = in.Provider
+	p["cap"] = maxDevices
+	if in.ApplicationServerKey != "" {
+		if _, err := loadBoundConfig(e.App, in.ApplicationServerKey); err != nil {
+			return e.BadRequestError("Unknown application server key.", nil)
+		}
+	}
 	p["now"] = now
 	var sub Subscription
-	err := e.App.DB().NewQuery(`INSERT INTO ` + subsTable + `(id,auth,recipient,endpoint,p256dh,secret,expiration,agent,created,updated)
-  VALUES({:id},{:c},{:r},{:endpoint},{:p256dh},{:secret},{:expiration},{:agent},{:now},{:now})
-  ON CONFLICT(endpoint) DO UPDATE SET auth={:c},recipient={:r},p256dh={:p256dh},secret={:secret},
-   expiration={:expiration},agent={:agent},updated={:now}
-  RETURNING ` + subColumns).Bind(p).One(&sub)
+	// Old clients omit the key. Preserve an existing binding; after a rotation
+	// never silently assign the new key to a previously registered endpoint.
+	p["current"] = cfg.pubB64
+	err = e.App.DB().NewQuery(`INSERT INTO ` + subsTable + `(id,auth,recipient,endpoint,p256dh,secret,expiration,agent,created,updated,vapid_key,provider)
+ SELECT {:id},{:c},{:r},{:endpoint},{:p256dh},{:secret},{:expiration},{:agent},{:now},{:now},COALESCE(NULLIF({:vapid},''),{:current}),{:provider}
+ WHERE EXISTS(SELECT 1 FROM ` + subsTable + ` WHERE endpoint={:endpoint} AND auth={:c} AND recipient={:r}) OR
+ (SELECT count(*) FROM ` + subsTable + ` WHERE auth={:c} AND recipient={:r})<{:cap}
+ ON CONFLICT(endpoint) DO UPDATE SET
+ id=CASE WHEN auth != {:c} OR recipient != {:r} OR provider != {:provider} OR p256dh != {:p256dh} OR secret != {:secret} OR ({:vapid} != '' AND vapid_key != {:vapid}) THEN {:id} ELSE id END,
+ auth={:c},recipient={:r},provider={:provider},p256dh={:p256dh},secret={:secret},expiration={:expiration},agent={:agent},updated={:now},
+ vapid_key=COALESCE(NULLIF({:vapid},''),NULLIF(vapid_key,''),{:current})
+ WHERE p256dh={:p256dh} AND secret={:secret}
+ RETURNING ` + subColumns).Bind(p).One(&sub)
+	if errors.Is(err, sql.ErrNoRows) {
+		return router.NewApiError(http.StatusConflict, "Registration limit reached or the endpoint belongs to different encryption keys.", nil)
+	}
 	if err != nil {
 		return e.InternalServerError("Could not save the subscription.", nil)
 	}
@@ -324,35 +368,6 @@ func unsubscribeByEndpoint(e *core.RequestEvent) error {
 	return removeSub(e, "endpoint={:endpoint}", dbx.Params{"endpoint": endpoint})
 }
 
-// notifyInbox forwards a durable app inbox notice to the recipient's
-// devices. Notices with data.push set to false stay inbox-only.
-func notifyInbox(app core.App, collection, recipient string, n inbox.Notice) {
-	var data map[string]json.RawMessage
-	if err := json.Unmarshal(n.Data, &data); err != nil {
-		return
-	}
-	if raw, ok := data["push"]; ok && string(raw) == "false" {
-		return
-	}
-	in := SendInput{
-		Collection: collection,
-		Recipient:  recipient,
-		Title:      n.Title,
-		Body:       n.Body,
-		Tag:        "inbox-" + n.ID,
-		Data:       n.Data,
-	}
-	if raw, ok := data["url"]; ok {
-		var u string
-		if json.Unmarshal(raw, &u) == nil {
-			in.URL = u
-		}
-	}
-	// the notice id namespaces the dedupe key so a crashed send can be
-	// retried without double delivery
-	_, _ = Send(app, in, "inbox:"+n.ID)
-}
-
 // resolveRecipient confirms the target is an existing app auth record,
 // mirroring the inbox publisher rules.
 func resolveRecipient(app core.App, collection, id string) (user, error) {
@@ -406,6 +421,12 @@ func sendHTTP(e *core.RequestEvent) error {
 // testHTTP sends a fixed test notification to one stored subscription, used
 // by the Studio screen to prove a device is reachable.
 func testHTTP(e *core.RequestEvent) error {
+	lock := dispatchLock(e.App)
+	lock.RLock()
+	defer lock.RUnlock()
+	if dispatchPaused(e.App) {
+		return router.NewApiError(http.StatusServiceUnavailable, "Push dispatch is paused.", nil)
+	}
 	e.Response.Header().Set("Cache-Control", "no-store")
 	var in struct {
 		Subscription string `json:"subscription"`
@@ -417,7 +438,10 @@ func testHTTP(e *core.RequestEvent) error {
 	if err := e.App.DB().NewQuery("SELECT " + subColumns + " FROM " + subsTable + " WHERE id={:id}").Bind(dbx.Params{"id": in.Subscription}).One(&sub); err != nil {
 		return e.NotFoundError("Subscription not found.", nil)
 	}
-	cfg, err := loadConfig(e.App)
+	if sub.Provider == "unifiedpush" && !allowedDistributor(sub.Endpoint) {
+		return e.BadRequestError("UnifiedPush distributor is not enabled.", nil)
+	}
+	cfg, err := loadBoundConfig(e.App, sub.VAPID)
 	if err != nil {
 		return e.InternalServerError("VAPID keys are not available.", nil)
 	}
@@ -428,7 +452,7 @@ func testHTTP(e *core.RequestEvent) error {
 		"url":   "/",
 		"data":  map[string]any{"test": true},
 	})
-	result := deliver(e.App, cfg, sub, payload, SendOptions{TTL: 300, Urgency: "high"})
+	result := postWeb(e.Request.Context(), egress(e.App), cfg, sub, payload, SendOptions{TTL: 300, Urgency: "high"})
 	return e.JSON(200, result)
 }
 
@@ -446,7 +470,7 @@ func listDeliveries(e *core.RequestEvent) error {
 	p := dbx.Params{"limit": limit + 1}
 	criteria := ""
 	if s := q.Get("status"); s != "" {
-		if s != StatusDelivered && s != StatusGone && s != StatusFailed && s != StatusPending {
+		if s != "sending" && s != StatusAccepted && s != StatusGone && s != StatusFailed && s != StatusPending && s != StatusRetry && s != StatusUnknown && s != StatusExpired {
 			return e.BadRequestError("Unknown status filter.", nil)
 		}
 		criteria += " AND status={:status}"

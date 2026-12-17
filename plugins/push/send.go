@@ -2,21 +2,14 @@ package push
 
 import (
 	"bytes"
-	"crypto/rand"
-	"crypto/sha256"
-	"database/sql"
+	"context"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/pocketbase/dbx"
-	"github.com/segz7448/novabase/core"
 )
 
 // SendInput is one notification to one app user, fanned out to every one of
@@ -31,7 +24,7 @@ type SendInput struct {
 	Tag        string          `json:"tag,omitempty"`
 	URL        string          `json:"url,omitempty"`
 	Data       json.RawMessage `json:"data,omitempty"`
-	TTL        int             `json:"ttl,omitempty"`     // seconds the push service keeps it, default 86400
+	TTL        *int            `json:"ttl,omitempty"`     // seconds the push service keeps it, default 86400
 	Urgency    string          `json:"urgency,omitempty"` // very-low, low, normal, high
 	Topic      string          `json:"topic,omitempty"`   // collapse key, replaces a pending push with the same topic
 }
@@ -49,7 +42,10 @@ type Delivery struct {
 	ID           string `db:"id" json:"id"`
 	Recipient    string `db:"recipient" json:"recipient"`
 	Subscription string `db:"subscription" json:"subscription"`
-	Endpoint     string `db:"endpoint" json:"endpoint"`
+	Provider     string `db:"provider" json:"provider"`
+	ProviderID   string `db:"provider_id" json:"providerId,omitempty"`
+	Received     *int64 `db:"received" json:"appReceivedMs,omitempty"`
+	Opened       *int64 `db:"opened" json:"openedMs,omitempty"`
 	Title        string `db:"title" json:"title"`
 	Status       string `db:"status" json:"status"`
 	HTTPStatus   *int   `db:"http_status" json:"httpStatus"`
@@ -59,13 +55,17 @@ type Delivery struct {
 	Completed    *int64 `db:"completed" json:"completedMs"`
 }
 
-const delColumns = "seq,id,recipient,subscription,endpoint,title,status,http_status,error,attempts,created,completed"
+const delColumns = "seq,id,recipient,subscription,provider,provider_id,received,opened,title,status,http_status,error,attempts,created,completed"
 
 // Summary reports one Send call.
 type Summary struct {
 	Replayed      bool             `json:"replayed"`
 	Subscriptions int              `json:"subscriptions"`
-	Delivered     int              `json:"delivered"`
+	Accepted      int              `json:"accepted"`
+	Pending       int              `json:"pending"`
+	Unknown       int              `json:"unknown"`
+	Expired       int              `json:"expired"`
+	ID            string           `json:"id"`
 	Gone          int              `json:"gone"`
 	Failed        int              `json:"failed"`
 	Deliveries    []DeliveryResult `json:"deliveries"`
@@ -79,14 +79,19 @@ type DeliveryResult struct {
 	HTTPStatus   int    `json:"httpStatus,omitempty"`
 	Error        string `json:"error,omitempty"`
 	Attempts     int    `json:"attempts"`
+	ProviderID   string `json:"providerId,omitempty"`
+	retry        bool
+	retryAfter   time.Duration
 }
 
 func payloadFor(in SendInput) ([]byte, error) {
 	if len(in.Data) == 0 {
 		in.Data = json.RawMessage(`{}`)
 	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(in.Data, &object) != nil || object == nil {
+	var object map[string]any
+	dec := json.NewDecoder(bytes.NewReader(in.Data))
+	dec.UseNumber()
+	if !json.Valid(in.Data) || dec.Decode(&object) != nil || object == nil {
 		return nil, errSend
 	}
 	payload := map[string]any{
@@ -107,7 +112,7 @@ func payloadFor(in SendInput) ([]byte, error) {
 		payload["url"] = in.URL
 	}
 	raw, err := json.Marshal(payload)
-	if err != nil || len(raw) > maxPlaintext {
+	if err != nil || len(raw) > maxPlaintext-160 {
 		return nil, errSend
 	}
 	return raw, nil
@@ -117,206 +122,30 @@ func validLink(s string) bool {
 	if s == "" {
 		return true
 	}
-	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
-		return len(s) <= 512
-	}
-	if len(s) > 512 {
+	if len(s) > 512 || strings.ContainsAny(s, "\\\t\r\n") {
 		return false
 	}
-	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
-}
-
-// Send validates, records and delivers one notification to every
-// subscription of the recipient. An Idempotency-Key style dedupe key makes
-// retries safe: replaying the same content returns the recorded outcome
-// without resending, changed content with the same key fails.
-func Send(app core.App, in SendInput, key string) (Summary, error) {
-	in.Title = strings.TrimSpace(in.Title)
-	if in.Title == "" || len(in.Title) > 180 || len(in.Body) > 8000 || len(in.Recipient) > 100 || len(in.Collection) > 100 {
-		return Summary{}, errSend
+	u, err := url.Parse(s)
+	if err != nil || u.User != nil {
+		return false
 	}
-	if !validLink(in.URL) || !validLink(in.Icon) || !validLink(in.Badge) || len(in.Tag) > 64 {
-		return Summary{}, errSend
+	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
+		return u.Host == ""
 	}
-	if in.Urgency != "" && !urgencies[in.Urgency] {
-		return Summary{}, errSend
-	}
-	if in.Topic != "" && !topicShape.MatchString(in.Topic) {
-		return Summary{}, errSend
-	}
-	if in.TTL < 0 || in.TTL > 2419200 {
-		return Summary{}, errSend
-	}
-	if in.TTL == 0 {
-		in.TTL = 86400
-	}
-	if key != "" && !keyShape.MatchString(key) {
-		return Summary{}, errSend
-	}
-	payload, err := payloadFor(in)
-	if err != nil {
-		return Summary{}, err
-	}
-	raw, _ := json.Marshal([]string{in.Collection, in.Recipient, string(payload), strconv.Itoa(in.TTL), in.Urgency, in.Topic})
-	hash := sha256.Sum256(raw)
-	sum := hex.EncodeToString(hash[:])
-
-	who, err := resolveRecipient(app, in.Collection, in.Recipient)
-	if err != nil {
-		return Summary{}, err
-	}
-
-	if key != "" {
-		p := params(who)
-		p["key"] = key
-		var oldHash string
-		err := app.DB().NewQuery("SELECT payload_hash FROM " + delTable + " WHERE auth={:c} AND recipient={:r} AND dedupe={:key} LIMIT 1").Bind(p).Row(&oldHash)
-		if err == nil {
-			if oldHash != sum {
-				return Summary{}, errConflict
-			}
-			rows := []Delivery{}
-			if err := app.DB().NewQuery("SELECT " + delColumns + " FROM " + delTable + " WHERE auth={:c} AND recipient={:r} AND dedupe={:key} ORDER BY seq").Bind(p).All(&rows); err != nil {
-				return Summary{}, err
-			}
-			out := Summary{Replayed: true, Subscriptions: len(rows)}
-			for _, d := range rows {
-				out.Deliveries = append(out.Deliveries, resultOf(d))
-				switch d.Status {
-				case StatusDelivered:
-					out.Delivered++
-				case StatusGone:
-					out.Gone++
-				default:
-					out.Failed++
-				}
-			}
-			return out, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return Summary{}, err
-		}
-	}
-
-	subs := []Subscription{}
-	if err := app.DB().NewQuery("SELECT " + subColumns + " FROM " + subsTable + " WHERE auth={:c} AND recipient={:r} ORDER BY created").Bind(params(who)).All(&subs); err != nil {
-		return Summary{}, err
-	}
-	out := Summary{Subscriptions: len(subs)}
-	if len(subs) == 0 {
-		return out, nil
-	}
-	cfg, err := loadConfig(app)
-	if err != nil {
-		return Summary{}, err
-	}
-
-	// record every delivery before sending so a crash never hides an attempt
-	now := time.Now().UnixMilli()
-	type task struct {
-		sub Subscription
-		row Delivery
-	}
-	tasks := make([]task, 0, len(subs))
-	for _, sub := range subs {
-		var stamp [16]byte
-		if _, err := rand.Read(stamp[:]); err != nil {
-			return Summary{}, err
-		}
-		row := Delivery{
-			ID:           hex.EncodeToString(stamp[:]),
-			Recipient:    who.id,
-			Subscription: sub.ID,
-			Endpoint:     sub.Endpoint,
-			Title:        in.Title,
-			Status:       StatusPending,
-			Created:      now,
-		}
-		p := params(who)
-		p["id"] = row.ID
-		p["sub"] = sub.ID
-		p["endpoint"] = sub.Endpoint
-		p["title"] = in.Title
-		p["created"] = now
-		p["hash"] = sum
-		p["key"] = nil
-		if key != "" {
-			p["key"] = key
-		}
-		_, err := app.DB().NewQuery(`INSERT INTO ` + delTable + `(id,auth,recipient,subscription,endpoint,title,status,created,dedupe,payload_hash)
-   VALUES({:id},{:c},{:r},{:sub},{:endpoint},{:title},'` + StatusPending + `',{:created},{:key},{:hash})`).Bind(p).Execute()
-		if err != nil {
-			return Summary{}, err
-		}
-		tasks = append(tasks, task{sub: sub, row: row})
-	}
-
-	// fan out with bounded concurrency; each result updates its own row
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
-	results := make([]DeliveryResult, len(tasks))
-	for i, tk := range tasks {
-		wg.Add(1)
-		go func(i int, tk task) {
-			defer wg.Done()
-			defer func() { _ = recover() }()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			res := deliver(app, cfg, tk.sub, payload, SendOptions{TTL: in.TTL, Urgency: in.Urgency, Topic: in.Topic})
-			res.ID = tk.row.ID
-			res.Subscription = tk.sub.ID
-			results[i] = res
-			finishDelivery(app, who, tk.row.ID, res)
-			if res.Status == StatusGone {
-				_, _ = app.DB().NewQuery("DELETE FROM " + subsTable + " WHERE id={:id}").Bind(dbx.Params{"id": tk.sub.ID}).Execute()
-			}
-		}(i, tk)
-	}
-	wg.Wait()
-	for _, res := range results {
-		out.Deliveries = append(out.Deliveries, res)
-		switch res.Status {
-		case StatusDelivered:
-			out.Delivered++
-		case StatusGone:
-			out.Gone++
-		default:
-			out.Failed++
-		}
-	}
-	return out, nil
+	return u.Scheme == "https" && u.Hostname() != ""
 }
 
 func resultOf(d Delivery) DeliveryResult {
-	out := DeliveryResult{ID: d.ID, Subscription: d.Subscription, Status: d.Status, Error: d.Error, Attempts: d.Attempts}
+	out := DeliveryResult{ID: d.ID, Subscription: d.Subscription, Status: d.Status, Error: d.Error, Attempts: d.Attempts, ProviderID: d.ProviderID}
 	if d.HTTPStatus != nil {
 		out.HTTPStatus = *d.HTTPStatus
 	}
 	return out
 }
 
-func finishDelivery(app core.App, who user, id string, res DeliveryResult) {
-	now := time.Now().UnixMilli()
-	p := params(who)
-	p["id"] = id
-	p["status"] = res.Status
-	p["http"] = nil
-	if res.HTTPStatus != 0 {
-		p["http"] = res.HTTPStatus
-	}
-	p["error"] = res.Error
-	p["attempts"] = res.Attempts
-	p["now"] = now
-	_, _ = app.DB().NewQuery(`UPDATE ` + delTable + ` SET status={:status},http_status={:http},error={:error},attempts={:attempts},completed={:now}
-  WHERE auth={:c} AND recipient={:r} AND id={:id}`).Bind(p).Execute()
-}
-
-var httpClient = &http.Client{Timeout: 15 * time.Second}
-
-// deliver encrypts and posts one notification to one subscription endpoint,
-// retrying once on a throttled or server-error response.
-func deliver(app core.App, cfg *vapidConfig, sub Subscription, payload []byte, opt SendOptions) DeliveryResult {
-	uaPub, err := base64.RawURLEncoding.DecodeString(sub.P256dh)
+// postWeb sends one attempt; retry decisions belong to the durable worker.
+func postWeb(ctx context.Context, client *http.Client, cfg *vapidConfig, sub Subscription, payload []byte, opt SendOptions) DeliveryResult {
+	ua, err := base64.RawURLEncoding.DecodeString(sub.P256dh)
 	if err != nil {
 		return DeliveryResult{Status: StatusFailed, Error: "stored p256dh key is invalid"}
 	}
@@ -324,51 +153,25 @@ func deliver(app core.App, cfg *vapidConfig, sub Subscription, payload []byte, o
 	if err != nil {
 		return DeliveryResult{Status: StatusFailed, Error: "stored auth secret is invalid"}
 	}
-	body, err := encryptPlain(uaPub, secret, payload)
+	body, err := encryptPlain(ua, secret, payload)
 	if err != nil {
 		return DeliveryResult{Status: StatusFailed, Error: "could not encrypt the payload"}
 	}
-	var last DeliveryResult
-	for attempt := 1; attempt <= 2; attempt++ {
-		last = postOnce(cfg, sub.Endpoint, body, opt)
-		last.Attempts = attempt
-		if last.Status != StatusFailed || !last.retryable() {
-			return last
-		}
-		if attempt == 1 {
-			time.Sleep(retryDelay(last.HTTPStatus))
-		}
-	}
-	return last
+	return postOnce(ctx, client, cfg, sub.Endpoint, body, opt)
 }
 
-func (r DeliveryResult) retryable() bool {
-	return r.HTTPStatus == 429 || r.HTTPStatus >= 500 || r.HTTPStatus == 0
-}
-
-func retryDelay(status int) time.Duration {
-	if status == 0 {
-		return 500 * time.Millisecond
-	}
-	return time.Second
-}
-
-func postOnce(cfg *vapidConfig, endpoint string, body []byte, opt SendOptions) DeliveryResult {
+func postOnce(ctx context.Context, client *http.Client, cfg *vapidConfig, endpoint string, body []byte, opt SendOptions) DeliveryResult {
 	token, err := cfg.jwt(endpoint)
 	if err != nil {
 		return DeliveryResult{Status: StatusFailed, Error: "could not sign the VAPID token"}
 	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return DeliveryResult{Status: StatusFailed, Error: "invalid subscription endpoint"}
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Content-Encoding", "aes128gcm")
-	ttl := opt.TTL
-	if ttl <= 0 {
-		ttl = 86400
-	}
-	req.Header.Set("TTL", strconv.Itoa(ttl))
+	req.Header.Set("TTL", strconv.Itoa(opt.TTL))
 	if opt.Urgency != "" {
 		req.Header.Set("Urgency", opt.Urgency)
 	}
@@ -376,17 +179,17 @@ func postOnce(cfg *vapidConfig, endpoint string, body []byte, opt SendOptions) D
 		req.Header.Set("Topic", opt.Topic)
 	}
 	req.Header.Set("Authorization", "vapid t="+token+",k="+cfg.pubB64)
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return DeliveryResult{Status: StatusFailed, Error: "push service unreachable"}
+		return DeliveryResult{Status: StatusUnknown, Error: "transport outcome unknown", retry: true}
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		return DeliveryResult{Status: StatusDelivered, HTTPStatus: resp.StatusCode}
+		return DeliveryResult{Status: StatusAccepted, HTTPStatus: resp.StatusCode}
 	case resp.StatusCode == 404 || resp.StatusCode == 410:
 		return DeliveryResult{Status: StatusGone, HTTPStatus: resp.StatusCode, Error: "subscription is gone"}
 	default:
-		return DeliveryResult{Status: StatusFailed, HTTPStatus: resp.StatusCode, Error: "push service returned " + strconv.Itoa(resp.StatusCode)}
+		return DeliveryResult{Status: StatusFailed, HTTPStatus: resp.StatusCode, Error: "push service returned " + strconv.Itoa(resp.StatusCode), retry: transient(resp.StatusCode), retryAfter: retryAfter(resp.Header.Get("Retry-After"))}
 	}
 }

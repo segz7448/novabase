@@ -1,6 +1,7 @@
 package push
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
@@ -112,7 +114,7 @@ type pushServer struct {
 
 func newPushServer(t *testing.T, sub testSub) *pushServer {
 	p := &pushServer{t: t}
-	p.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	p.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.calls++
 		p.mu.Unlock()
@@ -141,7 +143,7 @@ func newPushServer(t *testing.T, sub testSub) *pushServer {
 				return nil, fmt.Errorf("alg %s", tk.Method.Alg())
 			}
 			return &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, nil
-		}, jwt.WithAudience("http://"+r.Host), jwt.WithValidMethods([]string{"ES256"})); err != nil {
+		}, jwt.WithAudience("https://"+r.Host), jwt.WithValidMethods([]string{"ES256"})); err != nil {
 			http.Error(w, "jwt: "+err.Error(), 401)
 			return
 		}
@@ -280,6 +282,7 @@ func do(t *testing.T, f *fixture, method, path, token string, body any) (int, ma
 
 func subscribe(t *testing.T, f *fixture, srv *pushServer, sub testSub) string {
 	t.Helper()
+	f.app.Store().Set("novabase.push.http", srv.srv.Client())
 	code, out := do(t, f, "POST", Base+"/subscriptions", f.userToken, map[string]any{
 		"endpoint": srv.srv.URL + "/push/abc",
 		"keys":     map[string]string{"p256dh": sub.pubB64, "auth": sub.authB64},
@@ -314,9 +317,10 @@ func TestSubscribeSendDelivered(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("send: %d %v", code, out)
 	}
-	if out["delivered"] != float64(1) || out["subscriptions"] != float64(1) {
+	if out["pending"] != float64(1) || out["subscriptions"] != float64(1) {
 		t.Fatalf("summary: %v", out)
 	}
+	drainOne(t, f.app)
 	got := srv.received()
 	if len(got) != 1 {
 		t.Fatalf("server got %d pushes", len(got))
@@ -338,7 +342,7 @@ func TestSubscribeSendDelivered(t *testing.T) {
 		t.Fatalf("deliveries: %v", out)
 	}
 	row, _ := items[0].(map[string]any)
-	if row["status"] != StatusDelivered || row["httpStatus"] != float64(201) || row["attempts"] != float64(1) {
+	if row["status"] != StatusAccepted || row["httpStatus"] != float64(201) || row["attempts"] != float64(1) {
 		t.Fatalf("row: %v", row)
 	}
 }
@@ -355,6 +359,8 @@ func TestSendGoneRemovesSubscription(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("send: %d %v", code, out)
 	}
+	drainOne(t, f.app)
+	_, out = do(t, f, "GET", Base+"/jobs/"+out["id"].(string), f.adminToken, nil)
 	if out["gone"] != float64(1) {
 		t.Fatalf("summary: %v", out)
 	}
@@ -373,26 +379,29 @@ func TestSendRetriesServerError(t *testing.T) {
 	srv := newPushServer(t, sub)
 	subscribe(t, f, srv, sub)
 	srv.status = 503
-	done := make(chan struct{})
-	go func() {
-		for srv.callCount() < 1 {
-			time.Sleep(10 * time.Millisecond)
-		}
-		srv.status = 0 // let the retry pass
-		close(done)
-	}()
-	code, out := do(t, f, "POST", Base+"/send", f.adminToken, map[string]any{
-		"collection": "users", "recipient": f.user.Id, "title": "hi",
-	})
-	<-done
+	code, out := do(t, f, "POST", Base+"/send", f.adminToken, map[string]any{"collection": "users", "recipient": f.user.Id, "title": "hi"})
 	if code != 201 {
 		t.Fatalf("send: %d %v", code, out)
 	}
-	if out["delivered"] != float64(1) {
+	job := out["id"].(string)
+	drainOne(t, f.app)
+	_, out = do(t, f, "GET", Base+"/jobs/"+job, f.adminToken, nil)
+	if out["deliveries"].([]any)[0].(map[string]any)["status"] != StatusRetry {
+		t.Fatalf("first attempt: %v", out)
+	}
+	srv.mu.Lock()
+	srv.status = 0
+	srv.mu.Unlock()
+	if _, err := f.app.DB().NewQuery(`UPDATE ` + delTable + ` SET due=0 WHERE job={:job}`).Bind(dbx.Params{"job": job}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	drainOne(t, f.app)
+	_, out = do(t, f, "GET", Base+"/jobs/"+job, f.adminToken, nil)
+	if out["accepted"] != float64(1) {
 		t.Fatalf("summary: %v", out)
 	}
 	row := out["deliveries"].([]any)[0].(map[string]any)
-	if row["attempts"] != float64(2) || row["status"] != StatusDelivered {
+	if row["attempts"] != float64(2) || row["status"] != StatusAccepted {
 		t.Fatalf("row: %v", row)
 	}
 }
@@ -418,8 +427,9 @@ func TestSendIdempotency(t *testing.T) {
 	if code != 201 || out["replayed"] != false {
 		t.Fatalf("first: %d %v", code, out)
 	}
+	drainOne(t, f.app)
 	code, out = send()
-	if code != 200 || out["replayed"] != true || out["delivered"] != float64(1) {
+	if code != 200 || out["replayed"] != true || out["accepted"] != float64(1) {
 		t.Fatalf("replay: %d %v", code, out)
 	}
 	if srv.callCount() != 1 {
@@ -514,19 +524,14 @@ func TestInboxNoticePushes(t *testing.T) {
 	if err != nil || dup {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if got := srv.received(); len(got) == 1 {
-			p := got[0]
-			if p["title"] != "Your order is ready" || p["url"] != "/orders/19" || p["tag"] != "inbox-"+id {
-				t.Fatalf("payload: %v", p)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no push for the inbox notice")
-		}
-		time.Sleep(20 * time.Millisecond)
+	drainOne(t, f.app)
+	got := srv.received()
+	if len(got) != 1 {
+		t.Fatalf("expected push: %v", got)
+	}
+	p := got[0]
+	if p["title"] != "NovaBase" || p["url"] != nil || p["tag"] != "inbox-"+id || p["data"].(map[string]any)["noticeId"] != id {
+		t.Fatalf("payload: %v", p)
 	}
 }
 
@@ -542,8 +547,8 @@ func TestInboxNoticePushOptOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
-	if srv.callCount() != 0 {
+	found, err := workOne(context.Background(), f.app)
+	if err != nil || found || srv.callCount() != 0 {
 		t.Fatal("opted-out notice pushed")
 	}
 }
@@ -620,5 +625,13 @@ func TestEncryptRejectsOversize(t *testing.T) {
 	pub, _ := base64.RawURLEncoding.DecodeString(sub.pubB64)
 	if _, err := encryptPlain(pub, sub.auth, make([]byte, maxPlaintext+1)); !errors.Is(err, errPayload) {
 		t.Fatalf("oversize: %v", err)
+	}
+}
+
+func drainOne(t *testing.T, app core.App) {
+	t.Helper()
+	found, err := workOne(context.Background(), app)
+	if err != nil || !found {
+		t.Fatalf("worker did not dispatch: %v %v", found, err)
 	}
 }

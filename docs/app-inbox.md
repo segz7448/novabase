@@ -1,6 +1,6 @@
 # App inbox
 
-NovaBase provides a durable in-app notification inbox using the primary SQLite database and existing realtime connection. It does not send email, SMS, or mobile push. Each inbox belongs to one authenticated app record, keyed by auth collection ID and record ID. Guests and superusers cannot read app inboxes via the recipient API; the superuser publishing API sends to an exact app user rather than impersonating them.
+NovaBase provides a durable in-app notification inbox using the primary SQLite database and existing realtime connection. It does not send email or SMS. With the push plugin enabled, publication also queues a generic alert for registered devices in the same transaction; set `"push": false` in `data` to keep it inbox-only. See [push delivery and privacy](web-push.md). Each inbox belongs to one authenticated app record, keyed by auth collection ID and record ID. Guests and superusers cannot read app inboxes via the recipient API; the superuser publishing API sends to an exact app user rather than impersonating them.
 
 Open **Studio > Access > App inbox** to publish a notification. Trusted Go integrations can use `inbox.Publish(app, input, idempotencyKey)`. From another server, use `POST /api/novabase/inbox/publish` with a superuser token and the body below. Never put the publisher token in app code.
 

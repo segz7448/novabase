@@ -27,10 +27,11 @@ const Topic = "novabase-inbox"
 const endpoint = "/api/novabase/inbox"
 const table = "_nb_app_inbox"
 
-// OnNotice, when set, is invoked after a notice is durably stored, with the
-// recipient and the stored notice. The web push plugin uses it to reach the
-// recipient's devices; it must be fast and non-blocking.
-var OnNotice func(app core.App, collectionID, recipientID string, n Notice)
+// BindOutbox installs a per-app callback that runs inside the notice transaction.
+// It must persist intent only: no network or other irreversible work.
+func BindOutbox(app core.App, fn func(core.App, string, string, Notice) error) {
+	app.Store().Set("novabase.inbox.outbox", fn)
+}
 
 var idShape = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var keyShape = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,80}$`)
@@ -231,13 +232,16 @@ func Publish(app core.App, in PublishInput, key string) (id string, duplicate bo
 		p["created"] = time.Now().UnixMilli()
 		p["hash"] = sum
 		_, err = tx.DB().NewQuery("INSERT INTO " + table + "(id,auth,recipient,kind,title,body,data,created,dedupe,payload_hash) VALUES({:id},{:c},{:r},{:kind},{:title},{:body},{:data},{:created},{:key},{:hash})").Bind(p).Execute()
-		return err
+		if err != nil {
+			return err
+		}
+		if fn, ok := tx.Store().Get("novabase.inbox.outbox").(func(core.App, string, string, Notice) error); ok {
+			return fn(tx, who.collection, who.id, Notice{ID: id, Kind: in.Kind, Title: in.Title, Body: in.Body, Data: compact})
+		}
+		return nil
 	})
 	if err == nil && !duplicate {
 		changed(app, who)
-		if OnNotice != nil {
-			OnNotice(app, who.collection, who.id, Notice{ID: id, Kind: in.Kind, Title: in.Title, Body: in.Body, Data: compact})
-		}
 	}
 	return
 }
