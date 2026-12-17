@@ -114,20 +114,28 @@ def main(binary, expected_auto):
         dns.broken, dns.break_queries = True, 0
         smtp.attempts, smtp.delivered = {}, {}
         smtp.fail_once = {'verify@example.test', 'reset@example.test'}
-        for server in (dns, smtp):
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-        password = secrets.token_urlsafe(30)
+        # Exercise a valid password beginning with a dash every run. Put all
+        # flags first and terminate option parsing before positional values.
+        password = '-' + secrets.token_urlsafe(30)
         admin_email = 'test-admin@example.test'
         options = ['--dir', str(root/'data'), '--hooksWatch=false']
-        subprocess.run([binary, 'superuser', 'upsert', admin_email, password, *options],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        bootstrap = subprocess.run([binary, 'superuser', 'upsert', *options, '--', admin_email, password],
+                                   capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if bootstrap.returncode:
+            detail = (bootstrap.stderr or bootstrap.stdout).replace(password, '[fixture password redacted]')
+            raise RuntimeError(f'NovaBase fixture superuser setup failed ({bootstrap.returncode}): {detail[-1200:]}')
         port = ephemeral_port()
         api = Instance(port)
         log = root/'server.log'
         with log.open('wb') as stream:
             process = subprocess.Popen([binary, 'serve', *options, '--http', f'{HOST}:{port}'],
                                        stdout=stream, stderr=subprocess.STDOUT, env=os.environ.copy())
+        started = []
         try:
+            for server in (dns, smtp):
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                started.append((server, thread))
             def ready():
                 if process.poll() is not None:
                     raise RuntimeError('NovaBase exited before health was ready')
@@ -185,8 +193,9 @@ def main(binary, expected_auto):
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
-            for server in (dns, smtp):
+            for server, thread in started:
                 server.shutdown()
+                thread.join()
 
 
 if __name__ == '__main__':
