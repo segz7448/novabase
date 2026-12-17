@@ -4,7 +4,8 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "dprint fmt && vite build"
+        "build": "dprint fmt && vite build",
+        "test:dashboard": "node tests/dashboard-smoke.mjs"
     },
     "dependencies": {
         "leaflet": "^1.9.4",
@@ -12,6 +13,7 @@
     },
     "devDependencies": {
         "dprint": "^0.52.0",
-        "vite": "8.2.4"
+        "playwright-core": "1.57.0",
+        "vite": "8.4.4"
     }
 }

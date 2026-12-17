@@ -51,7 +51,7 @@ window.app.store = store({
         {
             href: import.meta.env.PB_RELEASES,
             icon: "ri-github-line",
-            label: `NovaBase ${import.meta.env.PB_VERSION}`,
+            label: "NovaBase releases",
         },
     ],
 
@@ -71,7 +71,7 @@ window.app.store = store({
             href: "#/studio/table",
             icon: "ri-flashlight-fill",
             label: "Studio",
-            isActive: () => window.location.hash.startsWith("#/studio"),
+            isActive: () => app.utils.isActivePath("#/studio"),
         },
         {
             href: "#/logs",

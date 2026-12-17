@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { chromium } from "playwright-core";
+import { GROUPS, SECTIONS } from "../src/studio/studioSections.js";
+const [binaryArg, out] = process.argv.slice(2);
+if (!binaryArg) throw new Error("Usage: node tests/dashboard-smoke.mjs /path/to/novabase [screenshot-dir]");
+const binary = resolve(binaryArg);
+if (out) await mkdir(out, { recursive: true });
+const probe = createServer();
+await new Promise(r => probe.listen(0, "127.0.0.1", r));
+const port = probe.address().port;
+await new Promise(r => probe.close(r));
+const url = `http://127.0.0.1:${port}`;
+const db = await mkdtemp(tmpdir() + "/studio-design-test-");
+const email = "workspace-owner@example.test";
+const pass = randomBytes(24).toString("hex");
+const collection = "projects_" + randomBytes(3).toString("hex");
+let server, browser;
+const errors = [];
+const screen = async (p, name) => out && p.screenshot({ path: join(out, `nova-${name}.png`), animations: "disabled" });
+const width = async (p, name) =>
+    assert(
+        await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+        `${name} overflows the viewport`,
+    );
+const go = async (p, hash) => {
+    if (!p.url().startsWith(url + "/_/")) return p.goto(url + "/_/" + hash);
+    await p.evaluate(hash => location.hash = hash, hash);
+    await p.waitForTimeout(110);
+};
+const observe = (page) => page.on("pageerror", (e) => errors.push([new URL(page.url()).hash, e.message]));
+try {
+    execFileSync(binary, [`--dir=${db}`, "superuser", "upsert", email, pass], { cwd: db });
+    await access(join(db, "data.db"));
+    server = spawn(binary, [`--dir=${db}`, "serve", "--http", `127.0.0.1:${port}`], { stdio: "ignore", cwd: db });
+    for (let i = 0; i < 100; i++) {
+        try {
+            if ((await fetch(url + "/api/health")).ok) break;
+        } catch {}
+        if (i === 99) throw new Error("local server did not start");
+        await new Promise(r => setTimeout(r, 100));
+    }
+    const auth = await fetch(url + "/api/collections/_superusers/auth-with-password", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ identity: email, password: pass }),
+    }).then(r => r.json());
+    assert(auth.token, "superuser fixture auth failed");
+    const seedResponse = await fetch(url + "/api/collections", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: auth.token },
+        body: JSON.stringify({
+            name: collection,
+            type: "base",
+            fields: [{ name: "name", type: "text", required: true }, {
+                name: "status",
+                type: "select",
+                values: ["Active", "Planned"],
+            }, { name: "score", type: "number" }],
+        }),
+    });
+    assert(seedResponse.ok, await seedResponse.text());
+    for (
+        const item of [{ name: "Orion", status: "Active", score: 96 }, { name: "Vega", status: "Planned", score: 84 }, {
+            name: "Andromeda",
+            status: "Active",
+            score: 91,
+        }]
+    ) {
+        const r = await fetch(url + `/api/collections/${collection}/records`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: auth.token },
+            body: JSON.stringify(item),
+        });
+        assert(r.ok, await r.text());
+    }
+    browser = await chromium.launch({
+        executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome",
+        args: ["--no-sandbox"],
+    });
+    const desktop = await browser.newPage({ viewport: { width: 1440, height: 970 }, colorScheme: "light" });
+    desktop.setDefaultTimeout(5000);
+    observe(desktop);
+    await go(desktop, "#/studio/sql");
+    await desktop.waitForURL("**/#/login");
+    await desktop.locator("#login_identity").fill(email);
+    await desktop.locator("#login_pass").fill(pass);
+    await desktop.locator("#login_pass").fill("");
+    await screen(desktop, "login");
+    await desktop.locator("#login_pass").fill(pass);
+    await desktop.locator("form.auth-with-password-form button.next").click();
+    await desktop.locator(".dashboard-header").waitFor();
+    assert.equal(await desktop.locator(".app-main-nav a.active").count(), 1);
+    await desktop.locator(".app-main-nav a[href=\"#/novabase\"]").click();
+    await desktop.getByRole("heading", { name: "Operations overview" }).waitFor();
+    await desktop.getByText("Requests per hour", { exact: true }).waitFor();
+    await screen(desktop, "overview");
+    await desktop.getByRole("button", { name: "API keys", exact: true }).click();
+    await desktop.locator(".nb-form").waitFor();
+    for (const view of ["Agent hooks", "Audit log", "Queues", "Overview"]) {
+        await desktop.getByRole("button", { name: view, exact: true }).click();
+        assert.equal(
+            await desktop.getByRole("button", { name: view, exact: true }).getAttribute("aria-pressed"),
+            "true",
+            view,
+        );
+    }
+    await desktop.keyboard.press("Control+k");
+    const finder = desktop.getByRole("dialog", { name: "Workspace navigation" });
+    await finder.waitFor();
+    const search = finder.getByRole("searchbox");
+    await search.fill("whatthereisnot");
+    await finder.getByRole("status").getByText("No matching pages.", { exact: false }).waitFor();
+    await search.fill("policy tests");
+    await finder.getByRole("link", { name: /Policy tests/ }).waitFor();
+    await screen(desktop, "finder");
+    await search.press("ArrowDown");
+    assert.equal(
+        await finder.getByRole("link", { name: /Policy tests/ }).evaluate(el => el === document.activeElement),
+        true,
+    );
+    await desktop.keyboard.press("Enter");
+    await desktop.waitForURL("**/#/studio/policy-tests");
+    await finder.waitFor({ state: "hidden" });
+    await desktop.getByRole("button", { name: "Find a page" }).click();
+    await desktop.keyboard.press("Escape");
+    await finder.waitFor({ state: "hidden" });
+    assert.equal(
+        await desktop.getByRole("button", { name: "Find a page" }).evaluate(el => el === document.activeElement),
+        true,
+    );
+    assert.equal(new Set(GROUPS.flatMap(x => x.ids)).size, SECTIONS.length);
+    {
+        for (const s of SECTIONS) {
+            try {
+                await go(desktop, "#/studio/" + s.id);
+                await desktop.getByRole("heading", { name: s.label, level: 1, exact: true }).waitFor();
+                await desktop.locator(".studio-workbench > *").first().waitFor({ state: "attached" });
+                assert.equal(
+                    await desktop.locator(".studio-nav-link[aria-current=\"page\"]").getAttribute("href"),
+                    "#/studio/" + s.id,
+                );
+                assert.equal(await desktop.locator(".studio-nav-link[aria-current=\"page\"]").isVisible(), true);
+                await width(desktop, s.id);
+            } catch (e) {
+                errors.push([s.id, e.message]);
+            }
+        }
+        console.log(`${SECTIONS.length} Studio routes tested on desktop`);
+        for (
+            const path of [
+                `collections?collection=${collection}`,
+                "logs",
+                "settings",
+                "settings/mail",
+                "settings/storage",
+                "settings/backups",
+                "settings/crons",
+                "settings/export-collections",
+                "settings/import-collections",
+                "settings/sql",
+            ]
+        ) {
+            await go(desktop, "#/" + path);
+            await desktop.locator(".page-content").first().waitFor();
+            await width(desktop, path);
+            if (path.startsWith("collections")) await screen(desktop, "collections");
+        }
+        console.log("10 classic admin routes tested on desktop");
+    }
+    await go(desktop, `#/studio/table?collection=${collection}`);
+    await desktop.getByText("Orion", { exact: true }).waitFor();
+    await screen(desktop, "studio");
+    const group = desktop.locator(".studio-nav-group").filter({ hasText: "Operate" });
+    await group.locator("summary").click();
+    await group.locator("a[href=\"#/studio/observability\"]").click();
+    await desktop.getByRole("heading", { name: "Observability", level: 1 }).waitFor();
+    await desktop.getByRole("button", { name: "Color scheme" }).click();
+    await desktop.locator("#color-scheme-dropdown").getByRole("button", { name: "Dark", exact: true }).click();
+    await desktop.locator("html[data-color-scheme=\"dark\"]").waitFor();
+    await go(desktop, "#/novabase");
+    await desktop.getByText("Requests per hour", { exact: true }).waitFor();
+    await screen(desktop, "dark");
+    const mobile = await browser.newPage({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        deviceScaleFactor: 1,
+    });
+    mobile.setDefaultTimeout(5000);
+    observe(mobile);
+    await go(mobile, "#/login");
+    await mobile.locator("#login_identity").fill(email);
+    await mobile.locator("#login_pass").fill(pass);
+    await mobile.locator("form.auth-with-password-form button.next").click();
+    await mobile.locator(".dashboard-header").waitFor();
+    await go(mobile, `#/studio/table?collection=${collection}`);
+    await mobile.getByText("Orion", { exact: true }).waitFor();
+    await width(mobile, "phone table");
+    await screen(mobile, "phone");
+    const menu = mobile.getByRole("button", { name: "Studio tools" });
+    await menu.click();
+    const sidebar = mobile.locator("#studio-sidebar:popover-open");
+    await sidebar.waitFor();
+    await screen(mobile, "phone-menu");
+    await mobile.keyboard.press("Escape");
+    await sidebar.waitFor({ state: "hidden" });
+    await menu.click();
+    await sidebar.getByRole("link", { name: "SQL editor", exact: true }).click();
+    await mobile.getByRole("heading", { name: "SQL editor", level: 1 }).waitFor();
+    await sidebar.waitFor({ state: "hidden" });
+    await width(mobile, "phone SQL");
+    const editor = mobile.locator("textarea.studio-sql-editor");
+    {
+        await editor.fill("SELECT 1729 AS design_smoke;");
+        await mobile.getByRole("button", { name: /Run/ }).click();
+        await mobile.getByText("1729", { exact: true }).waitFor();
+        console.log("Local SQL editor executed a read query");
+    }
+    await go(mobile, "#/novabase");
+    await mobile.getByRole("heading", { name: "Operations overview" }).waitFor();
+    await width(mobile, "phone overview");
+    await screen(mobile, "phone-overview");
+    await mobile.setViewportSize({ width: 320, height: 740 });
+    await width(mobile, "320px phone overview");
+    await go(mobile, `#/studio/table?collection=${collection}`);
+    await mobile.getByText("Orion", { exact: true }).waitFor();
+    await width(mobile, "320px phone table");
+    await mobile.getByRole("button", { name: "Studio tools" }).click();
+    await mobile.getByRole("button", { name: "Close Studio tools" }).click();
+    await mobile.locator("#studio-sidebar:popover-open").waitFor({ state: "hidden" });
+    await mobile.getByRole("button", { name: "Account menu" }).click();
+    await mobile.getByRole("button", { name: "Logout" }).click();
+    await mobile.waitForURL("**/#/login");
+    assert.deepEqual(errors, [], "uncaught UI errors");
+    console.log(
+        "Login, all dashboard views, finder search/keyboard, sidebar drawer, classic color switch, phone layout and logout passed",
+    );
+} finally {
+    await browser?.close();
+    if (server && server.exitCode === null && server.signalCode === null) {
+        const finished = once(server, "exit");
+        server.kill();
+        await finished;
+    }
+    await rm(db, { recursive: true, force: true });
+}

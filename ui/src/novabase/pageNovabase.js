@@ -33,7 +33,7 @@ function when(s) {
 function barsSvg(points, { w = 640, h = 180, color = "var(--novaViolet)", errColor = "var(--novaPink)" } = {}) {
     const pad = { l: 34, r: 8, t: 8, b: 20 };
     const iw = w - pad.l - pad.r, ih = h - pad.t - pad.b;
-    const max = Math.max(1, ...points.map((p) => p.v));
+    const max = Math.max(3, Math.ceil(Math.max(0, ...points.map((p) => p.v)) / 3) * 3);
     const bw = iw / Math.max(1, points.length);
     let out = `<svg viewBox="0 0 ${w} ${h}" class="nb-chart" role="img">`;
     for (let i = 0; i <= 3; i++) {
@@ -241,7 +241,9 @@ export function pageNovabase(route) {
             ),
             panel(
                 "Requests per hour",
-                svgBox(barsSvg(reqPts)),
+                s.totals.requests > 0
+                    ? svgBox(barsSvg(reqPts))
+                    : t.p({ className: "nb-chart-empty" }, "No requests in this time range."),
                 t.div(
                     { className: "nb-legend" },
                     t.span({ className: "nb-dot a" }),
@@ -252,10 +254,12 @@ export function pageNovabase(route) {
             ),
             panel(
                 "Latency (ms)",
-                svgBox(linesSvg([
-                    { values: bs.map((b) => b.avgMs), color: "var(--novaViolet)" },
-                    { values: bs.map((b) => b.p95Ms), color: "var(--novaPink)" },
-                ], labels)),
+                s.totals.requests > 0
+                    ? svgBox(linesSvg([
+                        { values: bs.map((b) => b.avgMs), color: "var(--novaViolet)" },
+                        { values: bs.map((b) => b.p95Ms), color: "var(--novaPink)" },
+                    ], labels))
+                    : t.p({ className: "nb-chart-empty" }, "Latency appears after the first request."),
                 t.div(
                     { className: "nb-legend" },
                     t.span({ className: "nb-dot a" }),
@@ -441,22 +445,47 @@ export function pageNovabase(route) {
         );
     }
 
-    watch(() => route.path, () => {});
+    function launch(href, icon, title, hint) {
+        return t.a(
+            { className: "dashboard-launch", href },
+            t.i({ className: icon, ariaHidden: true }),
+            t.span({}, t.strong({}, title), t.small({}, hint)),
+            t.i({ className: "ri-arrow-right-up-line", ariaHidden: true }),
+        );
+    }
+
     load();
 
     return t.div(
         { pbEvent: "pageNovabase", className: "page" },
         t.div(
             { className: "page-content full-height nb-dash" },
+            t.div(
+                { className: "dashboard-banner" },
+                t.div(
+                    {},
+                    t.div({ className: "dashboard-kicker" }, "NOVABASE / WORKSPACE"),
+                    t.h1({}, "Operations overview"),
+                    t.p({}, "Watch database activity, manage integrations, and get back to the tools you use most."),
+                ),
+                t.div({ className: "dashboard-banner-signature", ariaHidden: true }, "N"),
+            ),
+            t.nav(
+                { className: "dashboard-launches", ariaLabel: "Quick links" },
+                launch("#/studio/table", "ri-table-2", "Table Editor", "Browse and edit records"),
+                launch("#/studio/sql", "ri-terminal-box-line", "SQL Editor", "Query the database"),
+                launch("#/studio/observability", "ri-pulse-line", "Observability", "Inspect requests and errors"),
+            ),
             t.header(
-                { className: "page-header" },
-                t.nav({ className: "breadcrumbs" }, t.div({ className: "breadcrumb-item" }, "NovaBase")),
+                { className: "page-header dashboard-metrics-header" },
+                t.h2({}, "Instance activity"),
                 t.div({ className: "flex-fill" }),
                 () =>
                     data.tab === "overview"
                         ? t.select(
                             {
                                 className: "nb-select",
+                                ariaLabel: "Activity time range",
                                 onchange: (e) => {
                                     data.hours = Number(e.target.value);
                                     load();
@@ -472,12 +501,13 @@ export function pageNovabase(route) {
             t.div(
                 { className: "wrapper m-b-base" },
                 t.div(
-                    { className: "nb-tabs" },
+                    { className: "nb-tabs", role: "group", ariaLabel: "Dashboard views" },
                     ...TABS.map((tb) =>
                         t.button(
                             {
                                 type: "button",
                                 className: () => `nb-tab ${data.tab === tb.id ? "active" : ""}`,
+                                ariaPressed: () => String(data.tab === tb.id),
                                 onclick: () => setTab(tb.id),
                             },
                             t.i({ className: tb.icon, ariaHidden: true }),

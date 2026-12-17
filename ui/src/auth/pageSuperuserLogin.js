@@ -50,20 +50,25 @@ export function pageSuperuserLogin(route) {
     return t.div(
         {
             pbEvent: "pageSuperuserLogin",
-            className: "wrapper sm m-auto p-b-base",
+            className: "wrapper sm m-auto dashboard-login",
         },
         t.header(
-            { className: "txt-center m-b-base" },
-            t.img({ className: "main-logo", src: () => app.store.mainLogo, ariaHidden: true, alt: "App logo" }),
-            t.h5(
-                { className: "m-t-10" },
-                t.span(null, () => app.store.title),
+            { className: "dashboard-login-header" },
+            t.div(
+                { className: "dashboard-login-brand" },
+                t.img({ src: () => app.store.mainLogo, alt: "" }),
+                t.span({ className: "dashboard-login-label" }, "NOVA / ACCESS"),
+            ),
+            t.h1(
+                {},
+                t.span(null, "Sign in to NovaBase"),
                 () => {
                     if (data.totalSteps > 1) {
                         return t.span(null, () => ` (${data.currentStep}/${data.totalSteps})`);
                     }
                 },
             ),
+            t.p({}, "Use your superuser account to open the workspace."),
         ),
         () => {
             if (data.isAuthMethodsLoading) {
@@ -148,6 +153,7 @@ function authWithPasswordForm(data) {
                 t.input({
                     id: "login_identity",
                     name: "identity",
+                    autocomplete: "username",
                     type: () => {
                         if (
                             data.authMethods.password.identityFields.length == 1
@@ -174,6 +180,7 @@ function authWithPasswordForm(data) {
                     t.input({
                         id: "login_pass",
                         name: "password",
+                        autocomplete: "current-password",
                         required: true,
                         type: () => (data.showPassword ? "text" : "password"),
                         value: () => data.password,

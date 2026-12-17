@@ -863,7 +863,8 @@ export function tableEditor(route) {
             t.button(
                 {
                     type: "button",
-                    className: "btn btn-sm outline",
+                    className: "btn btn-sm outline studio-footer-export",
+                    ariaLabel: "Export CSV",
                     title: "Export the current view (filter + sort) as CSV",
                     onclick: exportCSV,
                 },
@@ -871,32 +872,35 @@ export function tableEditor(route) {
                 t.span({ className: "txt" }, "Export CSV"),
             ),
             t.div({ className: "flex-fill" }),
-            t.button(
-                {
-                    type: "button",
-                    className: "btn btn-sm transparent secondary",
-                    disabled: () => data.page <= 1,
-                    onclick: () => {
-                        data.page--;
-                        load();
+            t.div(
+                { className: "studio-page-nav", role: "group", ariaLabel: "Table pages" },
+                t.button(
+                    {
+                        type: "button",
+                        className: "btn btn-sm transparent secondary",
+                        disabled: () => data.page <= 1,
+                        onclick: () => {
+                            data.page--;
+                            load();
+                        },
                     },
-                },
-                t.i({ className: "ri-arrow-left-s-line" }),
-                t.span({ className: "txt" }, "Prev"),
-            ),
-            t.span({ className: "studio-page-label" }, () => `Page ${data.page} / ${Math.max(1, data.totalPages)}`),
-            t.button(
-                {
-                    type: "button",
-                    className: "btn btn-sm transparent secondary",
-                    disabled: () => data.page >= data.totalPages,
-                    onclick: () => {
-                        data.page++;
-                        load();
+                    t.i({ className: "ri-arrow-left-s-line" }),
+                    t.span({ className: "txt" }, "Prev"),
+                ),
+                t.span({ className: "studio-page-label" }, () => `Page ${data.page} / ${Math.max(1, data.totalPages)}`),
+                t.button(
+                    {
+                        type: "button",
+                        className: "btn btn-sm transparent secondary",
+                        disabled: () => data.page >= data.totalPages,
+                        onclick: () => {
+                            data.page++;
+                            load();
+                        },
                     },
-                },
-                t.span({ className: "txt" }, "Next"),
-                t.i({ className: "ri-arrow-right-s-line" }),
+                    t.span({ className: "txt" }, "Next"),
+                    t.i({ className: "ri-arrow-right-s-line" }),
+                ),
             ),
         ),
     );

@@ -1,3 +1,5 @@
+import { dashboardFinder } from "@/base/dashboardFinder";
+
 export function appHeader() {
     return () => {
         if (!app.store._ready || !app.store.showHeader || !app.store.superuser?.id) {
@@ -8,12 +10,15 @@ export function appHeader() {
             {
                 pbEvent: "appHeader",
                 rid: "appHeader",
-                className: "app-header accent-surface",
+                className: "app-header accent-surface dashboard-header",
                 onmount: async (el) => {
                     await new Promise((r) => setTimeout(r, 0));
 
                     el._scrollToActiveMenuItem = function() {
-                        el?.querySelector(".app-main-nav .header-link.active")?.scrollIntoView();
+                        el?.querySelector(".app-main-nav .header-link.active")?.scrollIntoView({
+                            block: "nearest",
+                            inline: "nearest",
+                        });
                     };
                     el._scrollToActiveMenuItem();
                     window.addEventListener("hashchange", el._scrollToActiveMenuItem);
@@ -23,27 +28,31 @@ export function appHeader() {
                 },
             },
             t.a(
-                { href: "#/", className: "logo" },
-                t.img({ src: () => app.store.headerLogo, alt: "App logo" }),
+                { href: "#/novabase", className: "logo dashboard-brand", ariaLabel: "NovaBase dashboard" },
+                t.img({ className: "dashboard-brand-mark", src: () => app.store.headerLogo, alt: "" }),
+                t.span({ className: "dashboard-brand-type" }, t.strong({}, "NovaBase"), t.small({}, "CONTROL PLANE")),
             ),
             t.nav(
                 {
                     pbEvent: "mainNav",
                     className: "app-main-nav",
+                    ariaLabel: "Workspace",
                 },
                 () => {
                     return app.store.headerLinks.map((link) => {
                         const isLocal = link.href.startsWith("#/");
 
+                        const active = (el) => {
+                            const matched = app.utils.isActivePath(link.href);
+                            return link.isActive?.(el) ?? matched;
+                        };
                         return t.a(
                             {
                                 href: () => link.href,
                                 target: () => !isLocal ? "_blank" : undefined,
                                 rel: () => !isLocal ? "noopener noreferrer" : undefined,
-                                className: (el) => {
-                                    const isActive = link.isActive?.(el) || app.utils.isActivePath(link.href);
-                                    return `header-link ${isActive ? "active" : ""}`;
-                                },
+                                className: (el) => `header-link ${active(el) ? "active" : ""}`,
+                                "html-aria-current": (el) => active(el) ? "page" : undefined,
                             },
                             () => {
                                 if (link.icon) {
@@ -56,13 +65,16 @@ export function appHeader() {
                 },
             ),
             t.div({ className: "flex-fill app-header-separator" }),
+            ...dashboardFinder(),
             colorSchemeButton(),
             t.button(
                 {
                     type: "button",
                     className: "header-link logged-user txt-normal",
+                    ariaLabel: "Account menu",
                     "html-popovertarget": "logged-user-dropdown",
                 },
+                t.i({ className: "ri-user-3-line", ariaHidden: true }),
                 t.span({ className: "superuser-name txt-ellipsis" }, () => app.store.superuser?.email),
                 t.i({ className: "ri-arrow-drop-down-line", ariaHidden: true }),
             ),
@@ -113,6 +125,7 @@ function colorSchemeButton() {
                 className: "header-link color-scheme-picker",
                 "html-popovertarget": "color-scheme-dropdown",
                 title: "Color scheme",
+                ariaLabel: "Color scheme",
             },
             t.i({
                 className: () => app.store.activeColorScheme == "dark" ? "ri-moon-line" : "ri-sun-line",
