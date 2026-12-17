@@ -63,8 +63,8 @@ export function realtimeViewer(route) {
     }
 
     const ACTION_STYLE = {
-        create: { color: "var(--studioAccent)", label: "INSERT" },
-        update: { color: "#e5b567", label: "UPDATE" },
+        create: { color: "var(--studioSuccess)", label: "INSERT" },
+        update: { color: "var(--studioWarning)", label: "UPDATE" },
         delete: { color: "var(--studioDanger)", label: "DELETE" },
     };
 

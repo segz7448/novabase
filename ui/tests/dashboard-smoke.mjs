@@ -35,6 +35,47 @@ const go = async (p, hash) => {
     await p.waitForTimeout(110);
 };
 const observe = (page) => page.on("pageerror", (e) => errors.push([new URL(page.url()).hash, e.message]));
+async function theme(page, name) {
+    const button = page.getByRole("button", { name: "Color scheme" });
+    await button.click();
+    await page.locator("#color-scheme-dropdown").getByRole("button", { name, exact: true }).click();
+}
+
+async function verifyStudioContrast(page, scheme) {
+    await page.locator(`html[data-color-scheme="${scheme}"] .studio-page`).waitFor();
+    const checks = await page.locator(".studio-page").evaluate((el) => {
+        const color = (name) => {
+            const probe = document.createElement("span");
+            probe.style.color = `var(${name})`;
+            el.append(probe);
+            const vals = window.getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+            probe.remove();
+            return vals;
+        };
+        const luminance = ([r, g, b]) =>
+            [r, g, b].map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce(
+                (total, v, i) => total + v * [0.2126, 0.7152, 0.0722][i],
+                0,
+            );
+        return [
+            ["--studioText", "--studioBgAlt"],
+            ["--studioTextMuted", "--studioSurface"],
+            ["--studioOnAccent", "--studioAccent"],
+            ["--studioOnAccent", "--studioAccentHover"],
+            ["--workspace-on-selected", "--studioAccentDim"],
+            ["--studioDanger", "--studioBgAlt"],
+            ["--studioWarning", "--studioBgAlt"],
+            ["--studioSuccess", "--studioBgAlt"],
+        ].map(([fg, bg]) => {
+            const a = luminance(color(fg)), b = luminance(color(bg));
+            return [fg, bg, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)];
+        });
+    });
+    for (const [fg, bg, ratio] of checks) {
+        assert(ratio >= 4.5, `${scheme}: ${fg} on ${bg} has contrast ${ratio.toFixed(2)}`);
+    }
+}
+
 try {
     execFileSync(binary, [`--dir=${db}`, "superuser", "upsert", email, pass], { cwd: db });
     await access(join(db, "data.db"));
@@ -136,7 +177,9 @@ try {
         true,
     );
     assert.equal(new Set(GROUPS.flatMap(x => x.ids)).size, SECTIONS.length);
-    {
+    for (const palette of ["Light", "Dark"]) {
+        const scheme = palette.toLowerCase();
+        await theme(desktop, palette);
         for (const s of SECTIONS) {
             try {
                 await go(desktop, "#/studio/" + s.id);
@@ -148,11 +191,15 @@ try {
                 );
                 assert.equal(await desktop.locator(".studio-nav-link[aria-current=\"page\"]").isVisible(), true);
                 await width(desktop, s.id);
+                await verifyStudioContrast(desktop, scheme);
+                if (["auth-settings", "backups", "schema", "observability"].includes(s.id)) {
+                    await screen(desktop, `studio-${s.id}-${scheme}`);
+                }
             } catch (e) {
-                errors.push([s.id, e.message]);
+                errors.push([s.id, scheme, e.message]);
             }
         }
-        console.log(`${SECTIONS.length} Studio routes tested on desktop`);
+        console.log(`${SECTIONS.length} Studio routes and eight token-pair contrast checks tested in ${palette} mode`);
         for (
             const path of [
                 `collections?collection=${collection}`,
@@ -170,20 +217,29 @@ try {
             await go(desktop, "#/" + path);
             await desktop.locator(".page-content").first().waitFor();
             await width(desktop, path);
-            if (path.startsWith("collections")) await screen(desktop, "collections");
+            if (path.startsWith("collections") || path === "settings") {
+                await screen(desktop, `${path.split("?")[0]}-${scheme}`);
+            }
         }
-        console.log("10 classic admin routes tested on desktop");
+        console.log(`10 classic admin routes tested in ${palette} mode`);
     }
     await go(desktop, `#/studio/table?collection=${collection}`);
     await desktop.getByText("Orion", { exact: true }).waitFor();
-    await screen(desktop, "studio");
+    await screen(desktop, "studio-dark");
+    await theme(desktop, "Light");
+    await verifyStudioContrast(desktop, "light");
+    await screen(desktop, "studio-light");
     const group = desktop.locator(".studio-nav-group").filter({ hasText: "Operate" });
     await group.locator("summary").click();
     await group.locator("a[href=\"#/studio/observability\"]").click();
     await desktop.getByRole("heading", { name: "Observability", level: 1 }).waitFor();
-    await desktop.getByRole("button", { name: "Color scheme" }).click();
-    await desktop.locator("#color-scheme-dropdown").getByRole("button", { name: "Dark", exact: true }).click();
-    await desktop.locator("html[data-color-scheme=\"dark\"]").waitFor();
+    await theme(desktop, "Auto");
+    await desktop.emulateMedia({ colorScheme: "dark" });
+    await verifyStudioContrast(desktop, "dark");
+    await desktop.emulateMedia({ colorScheme: "light" });
+    await verifyStudioContrast(desktop, "light");
+    await theme(desktop, "Dark");
+    await verifyStudioContrast(desktop, "dark");
     await go(desktop, "#/novabase");
     await desktop.getByText("Requests per hour", { exact: true }).waitFor();
     await screen(desktop, "dark");
@@ -235,12 +291,18 @@ try {
     await mobile.getByRole("button", { name: "Studio tools" }).click();
     await mobile.getByRole("button", { name: "Close Studio tools" }).click();
     await mobile.locator("#studio-sidebar:popover-open").waitFor({ state: "hidden" });
+    await theme(mobile, "Dark");
+    await verifyStudioContrast(mobile, "dark");
+    await mobile.getByRole("button", { name: "Studio tools" }).click();
+    await mobile.locator("#studio-sidebar:popover-open").waitFor();
+    await screen(mobile, "phone-menu-dark");
+    await mobile.getByRole("button", { name: "Close Studio tools" }).click();
     await mobile.getByRole("button", { name: "Account menu" }).click();
     await mobile.getByRole("button", { name: "Logout" }).click();
     await mobile.waitForURL("**/#/login");
     assert.deepEqual(errors, [], "uncaught UI errors");
     console.log(
-        "Login, all dashboard views, finder search/keyboard, sidebar drawer, classic color switch, phone layout and logout passed",
+        "Login, all dashboard views, finder search/keyboard, sidebar drawer, Light/Dark/Auto switching, phone layout and logout passed",
     );
 } finally {
     await browser?.close();
