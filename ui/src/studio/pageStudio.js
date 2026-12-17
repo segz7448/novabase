@@ -39,161 +39,7 @@ import { ttlRules } from "@/studio/ttlRules";
 import { workflows } from "@/studio/workflows";
 import { workspaces } from "@/studio/workspaces";
 
-const SECTIONS = [
-    { id: "table", label: "Table editor", icon: "ri-table-2", hint: "Spreadsheet-style row editing" },
-    { id: "sql", label: "SQL editor", icon: "ri-code-s-slash-line", hint: "Run raw SQL against the database" },
-    { id: "realtime", label: "Realtime", icon: "ri-broadcast-line", hint: "Watch live record events" },
-    { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
-    { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
-    { id: "workspaces", label: "Workspaces", icon: "ri-team-line", hint: "Teams, tenant records and private files" },
-    { id: "app-inbox", label: "App inbox", icon: "ri-inbox-line", hint: "Publish private in-app notifications" },
-    { id: "web-push", label: "Web push", icon: "ri-notification-3-line", hint: "VAPID push to browsers and PWAs" },
-    { id: "crash-reports", label: "Crash reports", icon: "ri-bug-line", hint: "Grouped app errors with stack traces" },
-    { id: "analytics", label: "Analytics", icon: "ri-line-chart-line", hint: "Visitors, funnels and retention" },
-    { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
-    {
-        id: "s3-storage",
-        label: "S3 endpoint",
-        icon: "ri-cloud-line",
-        hint: "S3-compatible object storage with access keys",
-    },
-    {
-        id: "field-encryption",
-        label: "Field encryption",
-        icon: "ri-shield-keyhole-line",
-        hint: "AES-256-GCM per-field at rest",
-    },
-    { id: "api", label: "API reference", icon: "ri-book-open-line", hint: "Per-collection API docs" },
-    { id: "novabase", label: "NovaBase", icon: "ri-rocket-2-line", hint: "NovaBase platform features" },
-    {
-        id: "policy-tests",
-        label: "Policy tests",
-        icon: "ri-list-check-3",
-        hint: "Run saved CRUD rules using synthetic fixtures",
-    },
-    { id: "policies", label: "RLS Policies", icon: "ri-shield-keyhole-line", hint: "Per-collection API rules" },
-    { id: "logs", label: "Logs", icon: "ri-file-list-3-line", hint: "Request and audit logs" },
-    {
-        id: "schema-plan",
-        label: "Schema change plan",
-        icon: "ri-git-pull-request-line",
-        hint: "Review desired schema differences before changes",
-    },
-    { id: "schema", label: "Schema visualizer", icon: "ri-node-tree", hint: "Collections and their relations" },
-    { id: "import", label: "Import", icon: "ri-upload-2-line", hint: "CSV/JSON import with column mapping" },
-    {
-        id: "auto-expiry",
-        label: "Auto-expiry",
-        icon: "ri-timer-line",
-        hint: "TTL rules delete rows when a date passes",
-    },
-    { id: "history", label: "History", icon: "ri-history-line", hint: "Record snapshots, restore and drafts" },
-    { id: "feature-flags", label: "Feature flags", icon: "ri-flag-line", hint: "Percentage rollout and rollback" },
-    {
-        id: "remote-config",
-        label: "Remote config",
-        icon: "ri-sliders-line",
-        hint: "Versioned JSON config and A/B experiments",
-    },
-    {
-        id: "live-queries",
-        label: "Live queries",
-        icon: "ri-radar-line",
-        hint: "Subscribe to filtered lists over realtime",
-    },
-    {
-        id: "geo-search",
-        label: "Geo search",
-        icon: "ri-map-pin-line",
-        hint: "Nearby search over geoPoint fields",
-    },
-    {
-        id: "ip-firewall",
-        label: "IP firewall",
-        icon: "ri-shield-check-line",
-        hint: "Allowed and blocked API and Studio networks",
-    },
-    {
-        id: "anonymous-auth",
-        label: "Anonymous auth",
-        icon: "ri-user-add-line",
-        hint: "Guest sign-in and verified account upgrades",
-    },
-    {
-        id: "sessions",
-        label: "Sessions",
-        icon: "ri-shield-user-line",
-        hint: "List and revoke login sessions",
-    },
-    {
-        id: "request-traces",
-        label: "Request traces",
-        icon: "ri-route-line",
-        hint: "Follow calls, functions and background delivery",
-    },
-    {
-        id: "sqlite-advisor",
-        label: "SQLite advisor",
-        icon: "ri-speed-up-line",
-        hint: "Observed read latency and index candidates",
-    },
-    { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
-    { id: "backups", label: "Backups", icon: "ri-archive-line", hint: "Create, restore and schedule backups" },
-    {
-        id: "platform",
-        label: "Platform",
-        icon: "ri-apps-2-line",
-        hint: "Every feature, its status, keys, hooks, AI guardrails",
-    },
-    {
-        id: "prompt-tests",
-        label: "Prompt tests",
-        icon: "ri-test-tube-line",
-        hint: "Compare pinned prompt versions against saved test cases",
-    },
-    { id: "workflows", label: "Workflows", icon: "ri-flow-chart", hint: "Durable steps, timers and approvals" },
-    { id: "functions", label: "Edge functions", icon: "ri-functions", hint: "JS hook files + egress" },
-];
-
-const GROUPS = [
-    { name: "Build", ids: ["table", "sql", "schema", "schema-plan", "import", "auto-expiry", "history", "api"] },
-    {
-        name: "Access",
-        ids: [
-            "auth",
-            "auth-settings",
-            "policies",
-            "policy-tests",
-            "workspaces",
-            "app-inbox",
-            "web-push",
-            "storage",
-            "s3-storage",
-            "field-encryption",
-            "sessions",
-            "anonymous-auth",
-            "ip-firewall",
-        ],
-    },
-    {
-        name: "Operate",
-        ids: [
-            "observability",
-            "crash-reports",
-            "analytics",
-            "request-traces",
-            "sqlite-advisor",
-            "feature-flags",
-            "remote-config",
-            "live-queries",
-            "geo-search",
-            "logs",
-            "realtime",
-            "backups",
-        ],
-    },
-    { name: "Extend", ids: ["platform", "functions", "workflows", "prompt-tests", "novabase"] },
-];
+import { GROUPS, SECTIONS } from "@/studio/studioSections";
 
 export function pageStudio(route) {
     app.store.title = "Studio";
@@ -201,23 +47,13 @@ export function pageStudio(route) {
     const section = SECTIONS.find((s) => s.id == route.params?.section) || SECTIONS[0];
 
     const group = GROUPS.find((g) => g.ids.includes(section.id));
-    let sidebar;
-    const compact = window.matchMedia("(max-width: 760px)");
-    function closeMenu() {
-        sidebar?.closest(".studio-page")?.classList.remove("studio-menu-open");
-        menu.setAttribute("aria-expanded", "false");
-    }
+    const compact = window.matchMedia("(max-width: 900px)");
     const menu = t.button({
         type: "button",
         className: "studio-menu-toggle",
-        ariaLabel: "Studio navigation",
-        onclick: () => {
-            const open = sidebar.closest(".studio-page").classList.toggle("studio-menu-open");
-            menu.setAttribute("aria-expanded", String(open));
-        },
-    }, t.i({ className: "ri-menu-line", ariaHidden: true }));
-    menu.setAttribute("aria-expanded", "false");
-    menu.setAttribute("aria-controls", "studio-sidebar");
+        ariaLabel: "Studio tools",
+        "html-popovertarget": "studio-sidebar",
+    }, t.i({ className: "ri-menu-2-line", ariaHidden: true }));
 
     // build the section content ONCE, outside any reactive watcher, so the
     // editor's own store mutations don't rebuild the whole page
@@ -303,7 +139,7 @@ export function pageStudio(route) {
                 href: `#/studio/${s.id}`,
                 className: `studio-nav-link ${section.id == s.id ? "active" : ""}`,
                 onclick: () => {
-                    if (compact.matches) closeMenu();
+                    if (compact.matches) sidebar.hidePopover();
                 },
                 title: s.hint,
             },
@@ -314,19 +150,50 @@ export function pageStudio(route) {
         return link;
     }
 
-    sidebar = t.aside(
-        { className: "studio-sidebar", id: "studio-sidebar" },
+    const sidebar = t.aside(
+        {
+            className: "studio-sidebar",
+            id: "studio-sidebar",
+            onmount: (el) => {
+                const adapt = () => {
+                    if (compact.matches) {
+                        el.setAttribute("popover", "auto");
+                    } else if (el.hasAttribute("popover")) {
+                        el.hidePopover();
+                        el.removeAttribute("popover");
+                    }
+                };
+                adapt();
+                compact.addEventListener("change", adapt);
+                el.cleanup = () => compact.removeEventListener("change", adapt);
+            },
+            onunmount: (el) => el.cleanup?.(),
+        },
         t.div(
             { className: "studio-brand" },
-            t.span({ className: "studio-brand-mark" }, t.i({ className: "ri-flashlight-fill", ariaHidden: true })),
-            t.div({}, t.strong({}, "NovaBase"), t.span({ className: "studio-brand-kicker" }, "STUDIO / WORKSPACE")),
+            t.span({ className: "studio-brand-mark" }, t.i({ className: "ri-terminal-box-line", ariaHidden: true })),
+            t.div({}, t.strong({}, "Studio"), t.span({ className: "studio-brand-kicker" }, "Database workbench")),
+            t.button({
+                type: "button",
+                className: "studio-menu-close",
+                ariaLabel: "Close Studio tools",
+                onclick: () => {
+                    sidebar.hidePopover();
+                    menu.focus();
+                },
+            }, t.i({ className: "ri-close-line", ariaHidden: true })),
         ),
         t.nav(
-            { className: "studio-nav", ariaLabel: "Studio sections" },
-            ...GROUPS.map((g) =>
-                t.div(
-                    { className: "studio-nav-group" },
-                    t.div({ className: "studio-nav-caption" }, g.name),
+            { className: "studio-nav", ariaLabel: "Studio tools" },
+            ...GROUPS.map((g, index) =>
+                t.details(
+                    { className: "studio-nav-group", open: group === g },
+                    t.summary(
+                        { className: "studio-nav-caption" },
+                        t.span({ className: "studio-nav-index", ariaHidden: true }, `0${index + 1}`),
+                        t.span({}, g.name),
+                        t.i({ className: "ri-arrow-down-s-line studio-nav-chevron", ariaHidden: true }),
+                    ),
                     ...g.ids.map((id) => navLink(SECTIONS.find((s) => s.id === id))),
                 )
             ),
@@ -338,15 +205,7 @@ export function pageStudio(route) {
         ),
     );
     return t.div(
-        {
-            className: "page-wrapper full-height studio-page",
-            onkeydown: (e) => {
-                if (e.key === "Escape" && sidebar.closest(".studio-page").classList.contains("studio-menu-open")) {
-                    closeMenu();
-                    menu.focus();
-                }
-            },
-        },
+        { className: "page-wrapper full-height studio-page" },
         sidebar,
         t.div(
             { className: "studio-content" },
@@ -355,9 +214,9 @@ export function pageStudio(route) {
                 menu,
                 t.div(
                     { className: "studio-context-eyebrow" },
-                    group.name,
+                    "Studio",
                     t.i({ className: "ri-arrow-right-s-line", ariaHidden: true }),
-                    "WORKSPACE",
+                    group.name,
                 ),
                 t.div({ className: "studio-context-icon" }, t.i({ className: section.icon, ariaHidden: true })),
                 t.div({ className: "studio-context-copy" }, t.h1({}, section.label), t.p({}, section.hint)),
