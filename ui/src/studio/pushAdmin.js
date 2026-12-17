@@ -14,7 +14,7 @@ const errText = (err, fallback) => err?.response?.message || err?.message || fal
 const seed = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
 
-export function pushAdmin() {
+export function pushAdmin(activeProject) {
     const api = (path, opts = {}) => app.pb.send("/api/novabase/push" + path, { requestKey: null, ...opts });
     const btn = (text, fn, kind = "btn transparent") =>
         t.button({ className: kind, type: "button", onclick: fn }, text);
@@ -37,14 +37,11 @@ export function pushAdmin() {
     function view(id) {
         content.replaceChildren();
         for (const el of nav.children) el.setAttribute("aria-pressed", String(el.dataset.view === id));
-        const render = { campaigns, composer, installations, connect, transports }[id];
+        const render = { campaigns, composer, installations }[id];
         render(content);
     }
     for (
-        const [id, label] of [["campaigns", "Campaigns"], ["composer", "Compose"], ["installations", "Installations"], [
-            "connect",
-            "Connect an app",
-        ], ["transports", "Transport setup"]]
+        const [id, label] of [["campaigns", "Campaigns"], ["composer", "Compose"], ["installations", "Installations"]]
     ) {
         const button = btn(label, () => view(id));
         button.dataset.view = id;
@@ -69,7 +66,7 @@ export function pushAdmin() {
         async function load() {
             notice.textContent = "Loading campaigns…";
             try {
-                const { items } = await api("/campaigns");
+                const { items } = await api("/campaigns", { query: { project: activeProject.id } });
                 notice.textContent = "";
                 if (!items.length) {
                     rows.replaceChildren(
@@ -101,7 +98,9 @@ export function pushAdmin() {
         async function show(id) {
             details.replaceChildren(hint("Loading delivery results…"));
             try {
-                const { campaign: c, deliveries } = await api("/campaigns/" + encodeURIComponent(id));
+                const { campaign: c, deliveries } = await api("/campaigns/" + encodeURIComponent(id), {
+                    query: { project: activeProject.id },
+                });
                 const count = (state) => deliveries.filter(d => d.status === state).length;
                 const observed = (key) => deliveries.filter(d => d[key]).length;
                 const stat = (name, value) =>
@@ -120,7 +119,10 @@ export function pushAdmin() {
                     controls.append(btn("Cancel scheduled send", async () => {
                         if (!confirm("Cancel this scheduled campaign?")) return;
                         try {
-                            await api("/campaigns/" + id + "/cancel", { method: "POST" });
+                            await api("/campaigns/" + id + "/cancel", {
+                                method: "POST",
+                                query: { project: activeProject.id },
+                            });
                             await load();
                             await show(id);
                         } catch (err) {
@@ -197,7 +199,8 @@ export function pushAdmin() {
             placeholder: "{\"orderId\":\"42\"}",
         });
         const collection = input("Auth collection", "users");
-        collection.value = "users";
+        collection.value = activeProject.collection;
+        collection.readOnly = true;
         const target = select("Target type", [["user", "One user"], ["device", "One installation"], [
             "topic",
             "Opt-in topic",
@@ -213,7 +216,7 @@ export function pushAdmin() {
             }[target.value];
         };
         const project = select("Messaging app", [["", "All messaging apps"]]);
-        void api("/apps").then(({ items }) =>
+        void api("/apps", { query: { project: activeProject.id } }).then(({ items }) =>
             items.forEach(m => project.append(t.option({ value: m.id }, `${m.name} · ${names[m.platform]}`)))
         ).catch(() => {});
         const platforms = ["web", "android", "ios"].map((p, i) => {
@@ -285,6 +288,7 @@ export function pushAdmin() {
                 value: value.value.trim(),
                 collection: collection.value.trim(),
                 appId: project.value,
+                projectId: activeProject.id,
                 platforms: selected,
                 scheduleMs: time,
                 message: {
@@ -443,7 +447,12 @@ export function pushAdmin() {
             notice.textContent = "Loading installations…";
             try {
                 const { items, nextCursor } = await api("/installations", {
-                    query: { provider: filter.value, recipient: owner.value.trim(), cursor },
+                    query: {
+                        provider: filter.value,
+                        project: activeProject.id,
+                        recipient: owner.value.trim(),
+                        cursor,
+                    },
                 });
                 notice.textContent = "";
                 const rows = items.map(
@@ -487,288 +496,6 @@ export function pushAdmin() {
                 ),
                 notice,
                 box,
-            ),
-        );
-        void load();
-    }
-
-    function connect(root) {
-        const id = input("App identifier", "com.example.app");
-        const name = input("App name", "Order updates");
-        const collection = input("Auth collection", "users");
-        collection.value = "users";
-        const platform = select("Client platform", [["web", "Web"], ["pwa", "PWA"], ["android", "Android"], [
-            "ios",
-            "iOS",
-        ]]);
-        const notice = status(), output = t.div({}), saved = t.div({});
-        const fileName = (m) => `novabase-messaging-${m.platform}.json`;
-        function snippet(m) {
-            const web = ["web", "pwa"].includes(m.platform);
-            if (web) {
-                return `import cfg from './${
-                    fileName(m)
-                }' with { type: 'json' };\n// pb is your signed-in NovaBase client for cfg.serverUrl.\nconst { novaBasePush } = await import(cfg.serverUrl + '/_/novabase/push.mjs');\nconst push = novaBasePush(pb, { appId: cfg.appId });\n// Call after the user taps Enable notifications:\nawait push.subscribe();`;
-            }
-            if (m.platform === "android") {
-                return `// Kotlin: use a worker thread. cfg is the asset from ${fileName(m)}.
-// userToken, deviceToken and installationSecret come from your app.
-val cfg = org.json.JSONObject(configAssetText)
-val url = java.net.URL(cfg.getString("serverUrl") + cfg.getJSONObject("paths").getString("device"))
-val request = url.openConnection() as java.net.HttpURLConnection
-try {
-    request.requestMethod = "POST"
-    request.doOutput = true
-    request.setRequestProperty("Authorization", userToken)
-    request.setRequestProperty("Content-Type", "application/json")
-    val registration = org.json.JSONObject()
-        .put("appId", cfg.getString("appId"))
-        .put("provider", "fcm")
-        .put("token", deviceToken)
-        .put("installationSecret", installationSecret)
-    request.outputStream.use { it.write(registration.toString().toByteArray(Charsets.UTF_8)) }
-    check(request.responseCode == 200) { "NovaBase registration failed" }
-    val installation = org.json.JSONObject(request.inputStream.bufferedReader().use { it.readText() })
-    // Save installation.getString("id") to remove it or join a topic later.
-} finally { request.disconnect() }`;
-            }
-            return `// Swift: read ${fileName(m)} into configData. Run in an async context.
-import Foundation
-let cfg = try JSONSerialization.jsonObject(with: configData) as! [String: Any]
-let paths = cfg["paths"] as! [String: String]
-let endpoint = URL(string: (cfg["serverUrl"] as! String) + paths["device"]!)!
-var request = URLRequest(url: endpoint)
-request.httpMethod = "POST"
-request.setValue(userToken, forHTTPHeaderField: "Authorization")
-request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-request.httpBody = try JSONSerialization.data(withJSONObject: [
-    "appId": cfg["appId"] as! String, "provider": "apns",
-    "token": deviceTokenHex, "installationSecret": installationSecret
-])
-let (data, response) = try await URLSession.shared.data(for: request)
-guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-    throw URLError(.badServerResponse)
-}
-let installation = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-// Keep installation["id"] for opt-out, receipts, or topics.`;
-        }
-        async function show(m) {
-            const text = snippet(m);
-            const steps = m.platform === "android"
-                ? [
-                    "Add the downloaded NovaBase file to your app assets.",
-                    "For native Android FCM, configure your Android app's own provider project and get a device token. For Google-free Android, use a UnifiedPush connector and the subscription route with your distributor endpoint, encryption keys and VAPID public key.",
-                    "On sign-in, register with NovaBase; refresh after a provider token changes. Store the installation secret privately on the device.",
-                ]
-                : m.platform === "ios"
-                ? [
-                    "Add the file to your app bundle.",
-                    "Enable the Push Notifications entitlement and request permission. Convert the APNs device token bytes to hex.",
-                    "On sign-in, register with NovaBase; refresh after an APNs token change. Store the installation secret privately on the device.",
-                ]
-                : [
-                    "Copy the public file into your web project and serve it on the app origin.",
-                    "Authenticate the app user against NovaBase. For iOS PWA notifications, the supported PWA must be installed on the Home Screen.",
-                    "Show an Enable notifications button and call subscribe in that user gesture.",
-                ];
-            const download = btn("Download NovaBase config", async () => {
-                try {
-                    const manifest = await api("/client-config", { query: { platform: m.platform, appId: m.id } });
-                    const url = URL.createObjectURL(
-                        new Blob([JSON.stringify(manifest, null, 2) + "\n"], { type: "application/json" }),
-                    );
-                    const anchor = t.a({ href: url, download: fileName(m) });
-                    output.append(anchor);
-                    anchor.click();
-                    anchor.remove();
-                    setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    notice.textContent = "Public config downloaded. It contains no provider secrets.";
-                } catch (err) {
-                    notice.textContent = errText(err, "Could not download the app configuration.");
-                }
-            }, "btn btn-primary");
-            output.replaceChildren(
-                block(
-                    `${m.name} · ${names[m.platform]}`,
-                    hint(`App ID: ${m.id}. The config file contains public connection data only.`),
-                    t.ol(
-                        {},
-                        ...steps.map(s => t.li({}, s)),
-                    ),
-                    t.pre({ className: "nb-msg-snippet" }, text),
-                    t.div(
-                        { className: "nb-msg-actions" },
-                        download,
-                        btn("Copy setup snippet", async () => {
-                            try {
-                                await navigator.clipboard.writeText(text);
-                                notice.textContent = "Setup snippet copied.";
-                            } catch {
-                                notice.textContent = "Clipboard unavailable. Select and copy the setup text.";
-                            }
-                        }),
-                    ),
-                ),
-            );
-        }
-        async function load() {
-            try {
-                const { items } = await api("/apps");
-                saved.replaceChildren(
-                    items.length
-                        ? table(
-                            ["App", "ID", "Platform", ""],
-                            items.map(m => [
-                                m.name,
-                                m.id,
-                                names[m.platform],
-                                btn("Open setup", () => show(m)),
-                            ]),
-                        )
-                        : hint("No messaging apps connected yet."),
-                );
-            } catch (err) {
-                notice.textContent = errText(err, "Could not load apps.");
-            }
-        }
-        const create = btn("Create messaging app", async () => {
-            create.disabled = true;
-            try {
-                const m = await api("/apps", {
-                    method: "POST",
-                    body: {
-                        id: id.value.trim(),
-                        name: name.value.trim(),
-                        platform: platform.value,
-                        collection: collection.value.trim(),
-                    },
-                });
-                await show(m);
-                await load();
-            } catch (err) {
-                notice.textContent = errText(err, "Could not create the messaging app.");
-            } finally {
-                create.disabled = false;
-            }
-        }, "btn btn-primary");
-        root.append(
-            block(
-                "Connect an app",
-                hint(
-                    "Create a public client manifest for each app and platform. Server credentials stay on your NovaBase host.",
-                ),
-                label("App name", name),
-                label("App identifier", id),
-                label("Client platform", platform),
-                label("Auth collection", collection),
-                create,
-                notice,
-            ),
-            output,
-            block("Connected apps", saved),
-        );
-        void load();
-    }
-
-    function transports(root) {
-        const summary = status();
-        const key = input("Public VAPID key");
-        key.readOnly = true;
-        const notes = [
-            [
-                "fcm",
-                "Android push",
-                "Optional Android server adapter. Set NB_PUSH_FCM_SERVICE_ACCOUNT_FILE to your host's credential file. Configure NB_PUSH_NATIVE_COLLECTION and NB_PUSH_STORAGE_KEY. The client still uses its own signed-in NovaBase account and provider token.",
-            ],
-            [
-                "apns",
-                "iOS push",
-                "Optional native iOS adapter. Set NB_PUSH_APNS_KEY_FILE, NB_PUSH_APNS_TEAM, NB_PUSH_APNS_KEY_ID, NB_PUSH_APNS_TOPIC and NB_PUSH_APNS_ENV (sandbox or production). Also configure the native collection and storage encryption key.",
-            ],
-            [
-                "unifiedpush",
-                "Google-free Android",
-                "Optional distributor route. Set NB_PUSH_UNIFIED_ORIGINS to reviewed HTTPS distributor origins. The app obtains an endpoint and encryption keys from a compatible distributor.",
-            ],
-        ];
-        const states = new Map();
-        const health = t.div({});
-        async function load() {
-            try {
-                const { transports, dispatchPaused, items, providerAcceptanceLatency } = await api("/metrics");
-                health.replaceChildren(
-                    items.length
-                        ? table(
-                            ["Transport", "State", "Deliveries", "Attempts", "App received", "App opened"],
-                            items.map(
-                                item => [
-                                    names[item.provider] || item.provider,
-                                    item.status,
-                                    String(item.count),
-                                    String(item.attempts),
-                                    String(item.observedReceived),
-                                    String(item.observedOpened),
-                                ],
-                            ),
-                        )
-                        : hint("No recent push attempts or queued deliveries."),
-                );
-                for (const p of providerAcceptanceLatency) {
-                    health.append(
-                        hint(
-                            `${
-                                names[p.provider] || p.provider
-                            } queue to acceptance: p50 ${p.p50Ms} ms, p95 ${p.p95Ms} ms, p99 ${p.p99Ms} ms.`,
-                        ),
-                    );
-                }
-                for (const [id, node] of states) node.textContent = transports[id] ? "Configured" : "Off";
-                summary.textContent = dispatchPaused
-                    ? "Push dispatch is paused."
-                    : "Provider configuration is read from the NovaBase host.";
-                key.value = (await api("/vapid-key")).publicKey;
-            } catch (err) {
-                summary.textContent = errText(err, "Transport settings unavailable.");
-            }
-        }
-        const browser = block(
-            "Web and PWA",
-            hint("Built-in Web Push uses VAPID. This key can be included in a client's public NovaBase config."),
-            label("VAPID public key", key),
-            btn("Rotate VAPID key", async () => {
-                if (
-                    !confirm(
-                        "Rotate the public VAPID key for new registrations? Already-bound registrations keep their original key.",
-                    )
-                ) return;
-                try {
-                    key.value = (await api("/vapid/rotate", { method: "POST", body: {} })).publicKey;
-                    summary.textContent = "VAPID public key rotated.";
-                } catch (err) {
-                    summary.textContent = errText(err, "Could not rotate the key.");
-                }
-            }),
-        );
-        const grid = t.div({ className: "nb-msg-grid" }, browser);
-        for (const [id, heading, copy] of notes) {
-            const mark = t.span({ className: "nb-msg-badge" }, "Checking…");
-            states.set(id, mark);
-            grid.append(block(heading, mark, hint(copy)));
-        }
-        root.append(
-            block(
-                "Transport configuration",
-                hint(
-                    "NovaBase owns campaign delivery. Optional native transports are off until their own host credentials are configured. Never paste provider credentials into Studio or a client config file.",
-                ),
-                summary,
-                btn("Refresh status", load),
-            ),
-            grid,
-            block(
-                "Transport activity · past 24 hours",
-                hint("Phone callbacks are opt-in. Missing observations mean unknown."),
-                health,
             ),
         );
         void load();

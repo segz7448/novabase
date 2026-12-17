@@ -28,3 +28,7 @@
 .nb-msg-advanced { margin:.85rem 0; }
 .nb-msg-snippet { white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid currentColor; padding:.75rem; border-radius:.5rem; }
 @media (max-width:880px) { .nb-msg-compose { display:flex; flex-direction:column; } .nb-msg-compose>div,.nb-msg-compose>section { width:100%; } }
+.nb-msg-project-app { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.4rem; margin:.6rem 0; padding:.6rem; border:1px solid var(--studioBorder,currentColor); border-radius:.45rem; list-style:none; }
+.nb-msg-project-app p { margin:.2rem 0; }
+
+.nb-msg > button,.nb-msg-content > button { justify-self:start; }

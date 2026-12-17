@@ -2,7 +2,7 @@
 
 NovaBase owns the inbox, subscription records, authorization, SQLite outbox, retries, and delivery history. No Google or Apple account is needed to run the core, use realtime inbox updates, or use standards-based Web Push. A browser's push service still carries its Web Push messages. On iOS, Web Push is for a supported app added to the Home Screen. It is not the native APNs adapter.
 
-Open **Studio > Access > Messaging** to queue a notification, manage the VAPID public key and browser subscriptions, and check recent delivery states. App receipt counters measure only callbacks the app opted to report. A missing callback means unknown.
+Open **Studio > Access > Projects > Messaging** to queue a notification, manage the VAPID public key and browser subscriptions, and check recent delivery states. App receipt counters measure only callbacks the app opted to report. A missing callback means unknown.
 
 ## Browser subscription and VAPID
 

@@ -18,6 +18,7 @@ import { geoSearch } from "@/studio/geoSearch";
 import { inboxAdmin } from "@/studio/inboxAdmin";
 import { liveQueries } from "@/studio/liveQueries";
 import { logsViewer } from "@/studio/logsViewer";
+import { messagingProjects } from "@/studio/messagingProjects";
 import { nativeGuards } from "@/studio/nativeGuards";
 import { novaFeatures } from "@/studio/novaFeatures";
 import { novaWorkers } from "@/studio/novaWorkers";
@@ -26,7 +27,6 @@ import { platform } from "@/studio/platform";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { policyTests } from "@/studio/policyTests";
 import { promptRegressions } from "@/studio/promptRegressions";
-import { pushAdmin } from "@/studio/pushAdmin";
 import { realSpeed } from "@/studio/realSpeed";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { remoteConfig } from "@/studio/remoteConfig";
@@ -104,7 +104,7 @@ export function pageStudio(route) {
         : section.id == "crash-reports"
         ? crashReports()
         : section.id == "web-push"
-        ? pushAdmin()
+        ? messagingProjects()
         : section.id == "app-inbox"
         ? inboxAdmin()
         : section.id == "prompt-tests"

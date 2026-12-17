@@ -85,7 +85,9 @@ self.addEventListener("pushsubscriptionchange", (event) => {
     event.waitUntil(
         (async () => {
             try {
-                const res = await fetch("/api/novabase/push/vapid-key");
+                const appId = new URL(self.location.href).searchParams.get("novabaseApp");
+                const keyPath = appId ? "/api/novabase/push/apps/" + encodeURIComponent(appId) + "/vapid-key" : "/api/novabase/push/vapid-key";
+                const res = await fetch(keyPath);
                 const { publicKey } = await res.json();
                 const sub = await self.registration.pushManager.subscribe({
                     userVisibleOnly: true,
@@ -93,7 +95,7 @@ self.addEventListener("pushsubscriptionchange", (event) => {
                 });
                 const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
                 for (const client of windows) {
-                    client.postMessage({ type: "nb-push-resubscribe", subscription: { ...sub.toJSON(), applicationServerKey: publicKey } });
+                    client.postMessage({ type: "nb-push-resubscribe", subscription: { ...sub.toJSON(), applicationServerKey: publicKey, ...(appId ? { appId } : {}) } });
                 }
             } catch (err) {
                 // the next app load re-registers the subscription

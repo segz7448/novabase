@@ -126,6 +126,9 @@ func Register(app core.App) {
 		if err := initCampaigns(app); err != nil {
 			return err
 		}
+		if err := initProjects(app); err != nil {
+			return err
+		}
 		configureProviders(app)
 		return nil
 	})
@@ -141,6 +144,7 @@ func Register(app core.App) {
 		e.Router.GET(Base+"/deliveries", listDeliveries).Bind(apis.RequireSuperuserAuth())
 		registerDeviceRoutes(e)
 		registerCampaignRoutes(e)
+		registerProjectRoutes(e)
 		e.Router.GET("/nb-push-sw.js", serviceWorkerHTTP)
 		if e.Server != nil {
 			startWorker(e.App)
@@ -279,16 +283,43 @@ func subscribeHTTP(e *core.RequestEvent) error {
 	p["provider"] = in.Provider
 	p["appId"] = in.AppID
 	p["cap"] = maxDevices
-	if in.ApplicationServerKey != "" {
+	current := cfg.pubB64
+	projectID := ""
+	if in.AppID != "" {
+		m, err := loadMessagingApp(e.App, in.AppID)
+		if err != nil {
+			return e.BadRequestError("Messaging app unavailable.", nil)
+		}
+		projectID = m.Project
+	}
+	if projectID != "" {
+		project, err := loadProject(e.App, projectID)
+		if err != nil {
+			return e.BadRequestError("Messaging project unavailable.", nil)
+		}
+		current = project.VAPID
+		if in.ApplicationServerKey != current {
+			var matches int
+			p["project"] = project.ID
+			if err := e.App.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM ` + subsTable + ` s JOIN _nb_push_vapid_keys k ON k.public=s.vapid_key
+               WHERE s.auth={:c} AND s.recipient={:r} AND s.endpoint={:endpoint} AND s.app_id={:appId} AND k.owner_project={:project} AND s.vapid_key={:vapid})`).Bind(p).Row(&matches); err != nil || matches == 0 {
+				return e.BadRequestError("Use the VAPID public key from this messaging project.", nil)
+			}
+		}
+	} else if in.ApplicationServerKey != "" {
 		if _, err := loadBoundConfig(e.App, in.ApplicationServerKey); err != nil {
 			return e.BadRequestError("Unknown application server key.", nil)
+		}
+		var owned int
+		if err := e.App.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM _nb_push_vapid_keys WHERE public={:vapid} AND owner_project!='')`).Bind(p).Row(&owned); err != nil || owned != 0 {
+			return e.BadRequestError("That VAPID key belongs to a specific messaging project.", nil)
 		}
 	}
 	p["now"] = now
 	var sub Subscription
 	// Old clients omit the key. Preserve an existing binding; after a rotation
 	// never silently assign the new key to a previously registered endpoint.
-	p["current"] = cfg.pubB64
+	p["current"] = current
 	err = e.App.DB().NewQuery(`INSERT INTO ` + subsTable + `(id,auth,recipient,endpoint,p256dh,secret,expiration,agent,created,updated,vapid_key,provider,app_id)
  SELECT {:id},{:c},{:r},{:endpoint},{:p256dh},{:secret},{:expiration},{:agent},{:now},{:now},COALESCE(NULLIF({:vapid},''),{:current}),{:provider},{:appId}
  WHERE EXISTS(SELECT 1 FROM ` + subsTable + ` WHERE endpoint={:endpoint} AND auth={:c} AND recipient={:r}) OR

@@ -48,8 +48,19 @@ export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js", receipt
         // by endpoint, which also repairs a rotated subscription.
         subscribe: async () => {
             listen();
-            const { publicKey } = await api("/vapid-key");
-            await navigator.serviceWorker.register(serviceWorker);
+            let paths = serviceWorker;
+            let key;
+            if (appId) {
+                try {
+                    key = await api("/apps/" + encodeURIComponent(appId) + "/vapid-key");
+                    const workerURL = new URL(serviceWorker, location.origin);
+                    if (workerURL.origin !== location.origin) throw new Error("NovaBase requires a same-origin service worker.");
+                    workerURL.searchParams.set("novabaseApp", appId);
+                    paths = workerURL.href;
+                } catch (err) { if (err.status !== 404) throw err; } // legacy app registrations use the host key
+            }
+            const { publicKey } = key || await api("/vapid-key");
+            await navigator.serviceWorker.register(paths);
             // register() resolves before the worker is active; subscribing
             // against an inactive worker fails, so wait for readiness
             const reg = await navigator.serviceWorker.ready;

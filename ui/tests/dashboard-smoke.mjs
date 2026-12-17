@@ -197,8 +197,8 @@ try {
                 await width(desktop, s.id);
                 await verifyStudioContrast(desktop, scheme);
                 if (s.id === "web-push") {
-                    await desktop.getByRole("button", { name: "New campaign", exact: true }).waitFor();
-                    await desktop.getByRole("heading", { name: "Campaign history", exact: true }).waitFor();
+                    await desktop.getByRole("button", { name: "Create project", exact: true }).waitFor();
+                    await desktop.getByRole("heading", { name: "Your projects", exact: true }).waitFor();
                 }
                 if (["auth-settings", "backups", "schema", "observability", "web-push"].includes(s.id)) {
                     await screen(desktop, `studio-${s.id}-${scheme}`);
@@ -231,13 +231,61 @@ try {
         }
         console.log(`10 classic admin routes tested in ${palette} mode`);
     }
+    const updateSettings = await fetch(url + "/api/settings", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: auth.token },
+        body: JSON.stringify({ meta: { appURL: url } }),
+    });
+    assert.equal(updateSettings.status, 200);
     await go(desktop, "#/studio/web-push");
     await theme(desktop, "Light");
-    await desktop.getByRole("button", { name: "New campaign", exact: true }).click();
-    await desktop.getByRole("textbox", { name: "Campaign name" }).fill("Order update");
-    await desktop.getByRole("textbox", { name: "Notification title" }).fill("Your order is ready");
-    await desktop.getByRole("textbox", { name: "Notification body" }).fill("Pick it up at the front desk.");
-    await desktop.getByRole("heading", { name: "Message preview" }).waitFor();
+    await desktop.getByRole("button", { name: "Create project", exact: true }).click();
+    await desktop.getByRole("textbox", { name: "Project name" }).fill("Order notifications");
+    await desktop.getByRole("textbox", { name: "Project ID" }).fill("orders");
+    await desktop.getByRole("button", { name: "Create NovaBase project" }).click();
+    await desktop.getByRole("heading", { name: "Add an app", exact: true }).waitFor();
+    assert.equal(await desktop.getByRole("button", { name: "Compose", exact: true }).count(), 0);
+    await screen(desktop, "projects-overview");
+    async function addApp(platform, identifier, filename) {
+        await desktop.getByRole("button", { name: `Register ${platform} app`, exact: true }).click();
+        await desktop.getByRole("textbox", { name: "App name", exact: true }).fill(`Orders ${platform}`);
+        await desktop.getByRole("textbox", { name: "App ID", exact: true }).fill(identifier);
+        await desktop.getByRole("button", { name: "Register app", exact: true }).click();
+        const trigger = desktop.getByRole("button", { name: `Download ${filename}`, exact: true });
+        await trigger.waitFor();
+        const pending = desktop.waitForEvent("download");
+        await trigger.click();
+        const download = await pending;
+        assert.equal(download.suggestedFilename(), filename);
+        const raw = await readFile(await download.path(), "utf8");
+        assert.equal(/private_key|access_token|nbmsg_|installationSecret/i.test(raw), false);
+        await screen(desktop, "projects-" + platform.toLowerCase());
+        await desktop.getByRole("button", { name: "Back to project overview", exact: true }).click();
+        return raw;
+    }
+    const web = JSON.parse(await addApp("Web", "orders-web", "novabase-config.json"));
+    assert.equal(web.projectId, "orders");
+    assert.equal(web.serverUrl, url);
+    const android = JSON.parse(await addApp("Android", "com.example.orders", "novabase-services.json"));
+    assert.equal(android.project_info.project_id, "orders");
+    assert.equal(android.client[0].client_info.package_name, "com.example.orders");
+    assert.notEqual(android.client[0].client_info.app_id, web.appId);
+    const ios = await addApp("iOS", "com.example.orders", "NovaBaseService-Info.plist");
+    const iosKeys = await desktop.evaluate(raw => {
+        const nodes = new DOMParser().parseFromString(raw, "application/xml").querySelectorAll("dict key");
+        return Object.fromEntries([...nodes].map(n => [n.textContent, n.nextElementSibling.textContent]));
+    }, ios);
+    assert.equal(iosKeys.PROJECT_ID, "orders");
+    assert.equal(iosKeys.BUNDLE_ID, "com.example.orders");
+    await screen(desktop, "projects-apps");
+    await desktop.getByRole("button", { name: "Messaging settings", exact: true }).click();
+    await desktop.getByRole("textbox", { name: "Project VAPID public key" }).waitFor();
+    await desktop.getByText("Off", { exact: true }).first().waitFor();
+    await screen(desktop, "projects-messaging-settings");
+    await desktop.getByRole("button", { name: "Server credentials", exact: true }).click();
+    await desktop.getByText("No server sending credentials yet.", { exact: true }).waitFor();
+    await screen(desktop, "projects-server-credentials");
+
     const testEmail = "push-user@example.test";
     const userRes = await fetch(url + "/api/collections/users/records", {
         method: "POST",
@@ -246,61 +294,44 @@ try {
     });
     assert.equal(userRes.status, 200);
     const user = await userRes.json();
-    const userAuth = await fetch(url + "/api/collections/users/auth-with-password", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ identity: testEmail, password: pass }),
-    }).then(r => r.json());
-    assert(userAuth.token, "fixture user auth failed");
     const ecdh = createECDH("prime256v1");
-    const publicKey = ecdh.generateKeys().toString("base64url");
-    const sub = await fetch(url + "/api/novabase/push/subscriptions", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: userAuth.token },
-        body: JSON.stringify({
-            endpoint: "https://push.example.test/messaging-fixture",
-            keys: { p256dh: publicKey, auth: randomBytes(16).toString("base64url") },
-        }),
-    });
-    assert.equal(sub.status, 200);
+    const keys = { p256dh: ecdh.generateKeys().toString("base64url"), auth: randomBytes(16).toString("base64url") };
+    const installed = await desktop.evaluate(async ({ config, identity, password, keys }) => {
+        const { initializeNovaBase } = await import("/_/novabase/project.mjs");
+        const nova = initializeNovaBase(config);
+        await nova.signIn(identity, password);
+        const { publicKey } = await nova.client.send(config.paths.vapidKey);
+        const result = await nova.client.send(config.paths.subscription, {
+            method: "POST",
+            body: {
+                endpoint: "https://push.example.test/project-messaging-fixture",
+                keys,
+                appId: nova.appId,
+                applicationServerKey: publicKey,
+            },
+        });
+        return { projectId: nova.projectId, installation: result.id };
+    }, { config: web, identity: testEmail, password: pass, keys });
+    assert.equal(installed.projectId, "orders");
+    assert(installed.installation, "Web bootstrap did not register an installation");
+    await desktop.getByRole("button", { name: "Messaging", exact: true }).click();
+    await desktop.getByRole("button", { name: "New campaign", exact: true }).click();
+    await desktop.getByRole("textbox", { name: "Campaign name" }).fill("Order update");
+    await desktop.getByRole("textbox", { name: "Notification title" }).fill("Your order is ready");
+    await desktop.getByRole("textbox", { name: "Notification body" }).fill("Pick it up at the front desk.");
     await desktop.getByRole("textbox", { name: "Target value" }).fill(user.id);
     await desktop.getByRole("button", { name: "Review campaign", exact: true }).click();
     await desktop.getByText("1 installation for 1 user. Queue as soon as you confirm.").waitFor();
     await desktop.getByRole("button", { name: "Confirm and queue", exact: true }).click();
     await desktop.getByText(/Campaign saved:/).waitFor();
-
-    await screen(desktop, "messaging-compose");
     await desktop.getByRole("button", { name: "Campaigns", exact: true }).click();
     await desktop.getByRole("button", { name: "View results", exact: true }).click();
     await desktop.getByText("Campaign scheduled. 1 installation in the audience.", { exact: true }).waitFor();
-    await screen(desktop, "messaging-results");
-    await desktop.getByRole("button", { name: "Connect an app", exact: true }).click();
-    await desktop.getByRole("textbox", { name: "App name", exact: true }).fill("Order updates");
-    await desktop.getByRole("textbox", { name: "App identifier" }).fill("com.example.orders");
-    await desktop.getByRole("combobox", { name: "Client platform" }).selectOption("android");
-    await desktop.getByRole("button", { name: "Create messaging app" }).click();
-    await desktop.getByRole("button", { name: "Download NovaBase config" }).waitFor();
-    const downloadPending = desktop.waitForEvent("download");
-    await desktop.getByRole("button", { name: "Download NovaBase config" }).click();
-    const downloaded = await downloadPending;
-    assert.equal(downloaded.suggestedFilename(), "novabase-messaging-android.json");
-    const manifest = JSON.parse(await readFile(await downloaded.path(), "utf8"));
-    assert.equal(manifest.appId, "com.example.orders");
-    assert.equal(manifest.platform, "android");
-    assert.equal(manifest.transports.android, false);
-    assert.equal(Boolean(manifest.vapidPublicKey), true);
-    assert.equal(/private|credential|secret/i.test(JSON.stringify(manifest)), false);
-    await desktop.getByRole("button", { name: "Download NovaBase config" }).scrollIntoViewIfNeeded();
-    await screen(desktop, "messaging-connect");
-    await desktop.getByRole("button", { name: "Transport setup", exact: true }).click();
-    await desktop.getByRole("heading", { name: "Android push", exact: true }).waitFor();
-    await desktop.getByText("Off", { exact: true }).first().waitFor();
-    await screen(desktop, "messaging-transports");
+    await screen(desktop, "projects-messaging-tab");
     await desktop.getByRole("button", { name: "Installations", exact: true }).click();
     await desktop.getByRole("cell", { name: user.id, exact: true }).waitFor();
-    await screen(desktop, "messaging-installations");
     console.log(
-        "Messaging composer, generated app config, optional transport statuses and installation registry passed",
+        "Projects: create, register three platform apps, download and read each config, initialize the Web client, and access secondary Messaging passed",
     );
     await go(desktop, `#/studio/table?collection=${collection}`);
     await desktop.getByText("Orion", { exact: true }).waitFor();
@@ -336,11 +367,10 @@ try {
     await mobile.locator("form.auth-with-password-form button.next").click();
     await mobile.locator(".dashboard-header").waitFor();
     await go(mobile, "#/studio/web-push");
-    await mobile.getByRole("button", { name: "New campaign", exact: true }).click();
-    await mobile.getByRole("textbox", { name: "Notification title" }).waitFor();
-    await width(mobile, "phone Messaging Compose");
-    await screen(mobile, "messaging-phone-compose");
-
+    await mobile.getByRole("button", { name: "Open project", exact: true }).click();
+    await mobile.getByRole("heading", { name: "Add an app", exact: true }).waitFor();
+    await width(mobile, "phone Projects overview");
+    await screen(mobile, "projects-phone");
     await go(mobile, `#/studio/table?collection=${collection}`);
     await mobile.getByText("Orion", { exact: true }).waitFor();
     await width(mobile, "phone table");

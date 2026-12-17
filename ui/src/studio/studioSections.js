@@ -9,9 +9,9 @@ export const SECTIONS = [
     { id: "app-inbox", label: "App inbox", icon: "ri-inbox-line", hint: "Publish private in-app notifications" },
     {
         id: "web-push",
-        label: "Messaging",
+        label: "Projects",
         icon: "ri-notification-3-line",
-        hint: "Campaigns, device registrations, and app setup",
+        hint: "Register client apps, download configs, and manage project messaging",
     },
     { id: "crash-reports", label: "Crash reports", icon: "ri-bug-line", hint: "Grouped app errors with stack traces" },
     {

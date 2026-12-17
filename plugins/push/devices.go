@@ -253,9 +253,15 @@ func metricsHTTP(e *core.RequestEvent) error {
 		Opened   int    `db:"opened" json:"observedOpened"`
 		Oldest   int64  `db:"oldest" json:"oldestMs"`
 	}
+	projectID := e.Request.URL.Query().Get("project")
+	p := dbx.Params{"since": time.Now().Add(-24 * time.Hour).UnixMilli(), "project": projectID, "jobprefix": "project:" + projectID + ":"}
+	filter := ` AND ({:project}='' OR EXISTS(SELECT 1 FROM ` + jobTable + ` j WHERE j.id=d.job AND (
+        substr(j.source,1,length({:jobprefix}))={:jobprefix} OR EXISTS(SELECT 1 FROM ` + campaignTable + ` c WHERE j.source='campaign:'||c.id AND c.project={:project})
+     )) OR EXISTS(SELECT 1 FROM _nb_push_subscriptions ws JOIN ` + messagingApps + ` a ON a.id=ws.app_id WHERE a.project={:project} AND ws.id=d.subscription)
+       OR EXISTS(SELECT 1 FROM _nb_push_devices nd JOIN ` + messagingApps + ` a ON a.id=nd.app_id WHERE a.project={:project} AND nd.id=d.subscription))`
 	items := []point{}
 	if err := e.App.DB().NewQuery(`SELECT provider,status,count(*) AS count,sum(attempts) AS attempts,count(received) AS received,count(opened) AS opened,min(created) AS oldest
-  FROM ` + delTable + ` WHERE created>={:since} GROUP BY provider,status`).Bind(dbx.Params{"since": time.Now().Add(-24 * time.Hour).UnixMilli()}).All(&items); err != nil {
+  FROM ` + delTable + ` d WHERE created>={:since}` + filter + ` GROUP BY provider,status`).Bind(p).All(&items); err != nil {
 		return e.InternalServerError("Could not load push metrics.", nil)
 	}
 	type latency struct {
@@ -269,10 +275,10 @@ func metricsHTTP(e *core.RequestEvent) error {
       SELECT provider,max(0,completed-created) AS ms,
         row_number() OVER (PARTITION BY provider ORDER BY max(0,completed-created)) AS at,
         count(*) OVER(PARTITION BY provider) AS n
-      FROM ` + delTable + ` WHERE created>={:since} AND status='accepted' AND completed IS NOT NULL
+      FROM ` + delTable + ` d WHERE created>={:since} AND status='accepted' AND completed IS NOT NULL` + filter + `
     ) SELECT provider,max(CASE WHEN at=(n*50+99)/100 THEN ms END) AS p50,
       max(CASE WHEN at=(n*95+99)/100 THEN ms END) AS p95,max(CASE WHEN at=(n*99+99)/100 THEN ms END) AS p99
-      FROM delays GROUP BY provider`).Bind(dbx.Params{"since": time.Now().Add(-24 * time.Hour).UnixMilli()}).All(&values); err != nil {
+      FROM delays GROUP BY provider`).Bind(p).All(&values); err != nil {
 		return e.InternalServerError("Could not load push latencies.", nil)
 	}
 	ps := providers(e.App)

@@ -33,6 +33,7 @@ type campaignInput struct {
 	Collection  string    `json:"collection"`
 	Value       string    `json:"value"`
 	AppID       string    `json:"appId,omitempty"`
+	ProjectID   string    `json:"projectId,omitempty"`
 	AudienceKey string    `json:"audienceKey,omitempty"`
 	ApprovedIDs []string  `json:"approvedIds,omitempty"`
 	Platforms   []string  `json:"platforms"`
@@ -40,18 +41,19 @@ type campaignInput struct {
 	Message     SendInput `json:"message"`
 }
 type campaign struct {
-	ID       string `db:"id" json:"id"`
-	Name     string `db:"name" json:"name"`
-	Status   string `db:"status" json:"status"`
-	Schedule int64  `db:"schedule" json:"scheduleMs"`
-	Created  int64  `db:"created" json:"createdMs"`
-	Devices  int    `db:"devices" json:"devices"`
-	Users    int    `db:"users" json:"users"`
-	Error    string `db:"error" json:"error,omitempty"`
-	Content  string `db:"content" json:"-"`
+	ProjectID string `db:"project" json:"projectId,omitempty"`
+	ID        string `db:"id" json:"id"`
+	Name      string `db:"name" json:"name"`
+	Status    string `db:"status" json:"status"`
+	Schedule  int64  `db:"schedule" json:"scheduleMs"`
+	Created   int64  `db:"created" json:"createdMs"`
+	Devices   int    `db:"devices" json:"devices"`
+	Users     int    `db:"users" json:"users"`
+	Error     string `db:"error" json:"error,omitempty"`
+	Content   string `db:"content" json:"-"`
 }
 
-const campaignColumns = "id,name,status,schedule,created,devices,users,error,content"
+const campaignColumns = "id,name,status,schedule,created,devices,users,error,content,project"
 
 func initCampaigns(app core.App) error {
 	_, err := app.DB().NewQuery(`CREATE TABLE IF NOT EXISTS _nb_push_campaigns (
@@ -194,6 +196,17 @@ func getAudience(app core.App, in campaignInput) (audience, error) {
 		params["appId"] = in.AppID
 		where += " AND d.app_id={:appId}"
 	}
+	if in.ProjectID != "" {
+		project, err := loadProject(app, in.ProjectID)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && project.Auth != col.Id) {
+			return a, errAudience
+		}
+		if err != nil {
+			return a, err
+		}
+		params["project"] = project.ID
+		where += ` AND EXISTS(SELECT 1 FROM ` + messagingApps + ` a WHERE a.id=d.app_id AND a.project={:project})`
+	}
 	var rows []installation
 	ps := providers(app)
 	for k, v := range map[string]string{"fcm": ps.profile("fcm"), "apns": ps.profile("apns")} {
@@ -312,7 +325,7 @@ func createCampaignHTTP(e *core.RequestEvent) error {
 		in.ApprovedIDs = match.deviceIDs()
 		snapshot, _ := json.Marshal(in)
 		schedule := max(now, in.Schedule)
-		out = campaign{ID: newID(), Name: in.Name, Status: "scheduled", Schedule: schedule, Created: now, Devices: match.Devices, Users: match.Users}
+		out = campaign{ID: newID(), ProjectID: in.ProjectID, Name: in.Name, Status: "scheduled", Schedule: schedule, Created: now, Devices: match.Devices, Users: match.Users}
 		p["id"] = out.ID
 		p["name"] = out.Name
 		p["schedule"] = schedule
@@ -321,8 +334,9 @@ func createCampaignHTTP(e *core.RequestEvent) error {
 		p["devices"] = out.Devices
 		p["content"] = string(snapshot)
 		p["hash"] = digest
-		_, err = tx.DB().NewQuery(`INSERT INTO ` + campaignTable + `(id,name,status,schedule,created,devices,users,content,actor,idempotency,payload_hash)
-  VALUES({:id},{:name},'scheduled',{:schedule},{:now},{:devices},{:users},{:content},{:actor},{:key},{:hash})`).Bind(p).Execute()
+		p["project"] = in.ProjectID
+		_, err = tx.DB().NewQuery(`INSERT INTO ` + campaignTable + `(id,name,status,schedule,created,devices,users,content,actor,idempotency,payload_hash,project)
+  VALUES({:id},{:name},'scheduled',{:schedule},{:now},{:devices},{:users},{:content},{:actor},{:key},{:hash},{:project})`).Bind(p).Execute()
 		return err
 	})
 	if errors.Is(err, errAudienceChanged) {
@@ -446,7 +460,7 @@ func listCampaignsHTTP(e *core.RequestEvent) error {
 		}
 		limit = v
 	}
-	if err := e.App.DB().NewQuery(`SELECT ` + campaignColumns + ` FROM ` + campaignTable + ` ORDER BY created DESC,id LIMIT {:limit}`).Bind(dbx.Params{"limit": limit}).All(&rows); err != nil {
+	if err := e.App.DB().NewQuery(`SELECT ` + campaignColumns + ` FROM ` + campaignTable + ` WHERE ({:project}='' OR project={:project}) ORDER BY created DESC,id LIMIT {:limit}`).Bind(dbx.Params{"limit": limit, "project": e.Request.URL.Query().Get("project")}).All(&rows); err != nil {
 		return e.InternalServerError("Campaigns unavailable.", nil)
 	}
 	return e.JSON(200, map[string]any{"items": rows})
@@ -455,8 +469,8 @@ func campaignDetailHTTP(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	var c campaign
 	id := e.Request.PathValue("id")
-	p := dbx.Params{"id": id, "source": "campaign:" + id}
-	if err := e.App.DB().NewQuery(`SELECT ` + campaignColumns + ` FROM ` + campaignTable + ` WHERE id={:id}`).Bind(p).One(&c); errors.Is(err, sql.ErrNoRows) {
+	p := dbx.Params{"id": id, "source": "campaign:" + id, "project": e.Request.URL.Query().Get("project")}
+	if err := e.App.DB().NewQuery(`SELECT ` + campaignColumns + ` FROM ` + campaignTable + ` WHERE id={:id} AND ({:project}='' OR project={:project})`).Bind(p).One(&c); errors.Is(err, sql.ErrNoRows) {
 		return e.NotFoundError("Campaign not found.", nil)
 	} else if err != nil {
 		return e.InternalServerError("Campaign unavailable.", nil)
@@ -468,7 +482,7 @@ func campaignDetailHTTP(e *core.RequestEvent) error {
 	return e.JSON(200, map[string]any{"campaign": c, "deliveries": rows})
 }
 func cancelCampaignHTTP(e *core.RequestEvent) error {
-	n, err := e.App.DB().NewQuery(`UPDATE ` + campaignTable + ` SET status='canceled',content='' WHERE id={:id} AND status='scheduled'`).Bind(dbx.Params{"id": e.Request.PathValue("id")}).Execute()
+	n, err := e.App.DB().NewQuery(`UPDATE ` + campaignTable + ` SET status='canceled',content='' WHERE id={:id} AND status='scheduled' AND ({:project}='' OR project={:project})`).Bind(dbx.Params{"id": e.Request.PathValue("id"), "project": e.Request.URL.Query().Get("project")}).Execute()
 	if err != nil {
 		return e.InternalServerError("Could not cancel campaign.", nil)
 	}
@@ -518,9 +532,9 @@ func topicHTTP(add bool) func(*core.RequestEvent) error {
 func installationRegistryHTTP(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	q := e.Request.URL.Query()
-	p := dbx.Params{"now": time.Now().UnixMilli(), "collection": q.Get("collection"), "recipient": q.Get("recipient"), "provider": q.Get("provider"), "cursor": q.Get("cursor")}
+	p := dbx.Params{"now": time.Now().UnixMilli(), "collection": q.Get("collection"), "recipient": q.Get("recipient"), "provider": q.Get("provider"), "cursor": q.Get("cursor"), "project": q.Get("project")}
 	rows := []installation{}
-	if err := e.App.DB().NewQuery(`SELECT * FROM ` + installations + ` WHERE ({:collection}='' OR auth={:collection}) AND ({:recipient}='' OR recipient={:recipient}) AND ({:provider}='' OR provider={:provider}) AND id>{:cursor} ORDER BY id LIMIT 101`).Bind(p).All(&rows); err != nil {
+	if err := e.App.DB().NewQuery(`SELECT * FROM ` + installations + ` WHERE ({:collection}='' OR auth={:collection}) AND ({:recipient}='' OR recipient={:recipient}) AND ({:provider}='' OR provider={:provider}) AND ({:project}='' OR app_id IN (SELECT id FROM ` + messagingApps + ` WHERE project={:project})) AND id>{:cursor} ORDER BY id LIMIT 101`).Bind(p).All(&rows); err != nil {
 		return e.InternalServerError("Installations unavailable.", nil)
 	}
 	cursor := ""
@@ -587,7 +601,15 @@ func clientConfigHTTP(e *core.RequestEvent) error {
 	}
 	ps := providers(e.App)
 	native := nativeAuth(e.App, user{collection: col.Id}, ps)
-	out := map[string]any{"schema": "novabase.messaging.v1", "projectId": project.ID, "appId": appID, "platform": platform, "serverUrl": strings.TrimRight(u.String(), "/"), "authCollection": col.Name, "authCollectionId": col.Id, "vapidPublicKey": cfg.pubB64, "paths": map[string]string{"inbox": inboxBase, "subscription": Base + "/subscriptions", "device": Base + "/devices", "receipt": Base + "/receipts", "topic": Base + "/topics"}, "transports": map[string]bool{"web": true, "android": native && ps.fcm != nil, "ios": native && ps.apns != nil, "unifiedpush": strings.TrimSpace(os.Getenv("NB_PUSH_UNIFIED_ORIGINS")) != ""}}
+	projectID, publicKey := project.ID, cfg.pubB64
+	if project.Project != "" {
+		p, err := loadProject(e.App, project.Project)
+		if err != nil {
+			return e.NotFoundError("Project not found.", nil)
+		}
+		projectID, publicKey = p.ID, p.VAPID
+	}
+	out := map[string]any{"schema": "novabase.messaging.v1", "projectId": projectID, "appId": appID, "platform": platform, "serverUrl": strings.TrimRight(u.String(), "/"), "authCollection": col.Name, "authCollectionId": col.Id, "vapidPublicKey": publicKey, "paths": map[string]string{"inbox": inboxBase, "subscription": Base + "/subscriptions", "device": Base + "/devices", "receipt": Base + "/receipts", "topic": Base + "/topics"}, "transports": map[string]bool{"web": true, "android": native && ps.fcm != nil, "ios": native && ps.apns != nil, "unifiedpush": strings.TrimSpace(os.Getenv("NB_PUSH_UNIFIED_ORIGINS")) != ""}}
 	e.Response.Header().Set("Content-Disposition", `attachment; filename="novabase-messaging-`+platform+`.json"`)
 	return e.JSON(200, out)
 }
@@ -595,16 +617,18 @@ func clientConfigHTTP(e *core.RequestEvent) error {
 const inboxBase = "/api/novabase/inbox"
 
 type messagingApp struct {
-	ID       string `db:"id" json:"id"`
-	Name     string `db:"name" json:"name"`
-	Auth     string `db:"auth" json:"collection"`
-	Platform string `db:"platform" json:"platform"`
-	Created  int64  `db:"created" json:"createdMs"`
+	Identifier string `db:"platform_identifier" json:"identifier,omitempty"`
+	Project    string `db:"project" json:"projectId,omitempty"`
+	ID         string `db:"id" json:"id"`
+	Name       string `db:"name" json:"name"`
+	Auth       string `db:"auth" json:"collection"`
+	Platform   string `db:"platform" json:"platform"`
+	Created    int64  `db:"created" json:"createdMs"`
 }
 
 func loadMessagingApp(app core.App, id string) (messagingApp, error) {
 	var out messagingApp
-	err := app.DB().NewQuery(`SELECT id,name,auth,platform,created FROM ` + messagingApps + ` WHERE id={:id}`).Bind(dbx.Params{"id": id}).One(&out)
+	err := app.DB().NewQuery(`SELECT id,name,auth,platform,created,project,platform_identifier FROM ` + messagingApps + ` WHERE id={:id}`).Bind(dbx.Params{"id": id}).One(&out)
 	return out, err
 }
 func validAppBinding(app core.App, id, collection, provider string) bool {
@@ -633,6 +657,22 @@ func createMessagingAppHTTP(e *core.RequestEvent) error {
 	if e.BindBody(&in) != nil || !nativeID.MatchString(in.ID) || len(strings.TrimSpace(in.Name)) == 0 || len(in.Name) > 100 || !(in.Platform == "web" || in.Platform == "pwa" || in.Platform == "android" || in.Platform == "ios") {
 		return e.BadRequestError("Pass the app ID, name, platform, and auth collection.", nil)
 	}
+	in.Project = e.Request.PathValue("project")
+	if in.Project != "" {
+		if in.Platform == "android" && !androidIdentifier.MatchString(in.ID) {
+			return e.BadRequestError("Use the Android application package name, such as com.example.app.", nil)
+		}
+		if in.Platform == "ios" && !iosIdentifier.MatchString(in.ID) {
+			return e.BadRequestError("Use the iOS bundle ID, such as com.example.app.", nil)
+		}
+		p, err := loadProject(e.App, in.Project)
+		if err != nil {
+			return e.NotFoundError("Project not found.", nil)
+		}
+		in.Auth = p.Auth
+		in.Identifier = in.ID
+		in.ID = "app_" + newID()
+	}
 	col, err := e.App.FindCachedCollectionByNameOrId(in.Auth)
 	if err != nil || !col.IsAuth() || col.Name == "_superusers" {
 		return e.BadRequestError("Choose an app auth collection.", nil)
@@ -640,19 +680,19 @@ func createMessagingAppHTTP(e *core.RequestEvent) error {
 	in.Auth = col.Id
 	in.Created = time.Now().UnixMilli()
 	in.Name = strings.TrimSpace(in.Name)
-	res, err := e.App.DB().NewQuery(`INSERT OR IGNORE INTO ` + messagingApps + `(id,name,auth,platform,created) VALUES({:id},{:name},{:auth},{:platform},{:created})`).Bind(dbx.Params{"id": in.ID, "name": in.Name, "auth": in.Auth, "platform": in.Platform, "created": in.Created}).Execute()
+	res, err := e.App.DB().NewQuery(`INSERT OR IGNORE INTO ` + messagingApps + `(id,name,auth,platform,created,project,platform_identifier) VALUES({:id},{:name},{:auth},{:platform},{:created},{:project},{:identifier})`).Bind(dbx.Params{"id": in.ID, "name": in.Name, "auth": in.Auth, "platform": in.Platform, "created": in.Created, "project": in.Project, "identifier": in.Identifier}).Execute()
 	if err != nil {
 		return e.InternalServerError("Could not create messaging app.", nil)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return router.NewApiError(409, "This app ID already exists.", nil)
+		return router.NewApiError(409, "This app identifier is already registered for the selected platform.", nil)
 	}
 	return e.JSON(201, in)
 }
 func listMessagingAppsHTTP(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	rows := []messagingApp{}
-	if err := e.App.DB().NewQuery(`SELECT id,name,auth,platform,created FROM ` + messagingApps + ` ORDER BY created DESC,id LIMIT 200`).All(&rows); err != nil {
+	if err := e.App.DB().NewQuery(`SELECT id,name,auth,platform,created,project,platform_identifier FROM ` + messagingApps + ` WHERE ({:project}='' OR project={:project}) ORDER BY created DESC,id LIMIT 200`).Bind(dbx.Params{"project": e.Request.URL.Query().Get("project")}).All(&rows); err != nil {
 		return e.InternalServerError("Could not list messaging apps.", nil)
 	}
 	return e.JSON(200, map[string]any{"items": rows})
