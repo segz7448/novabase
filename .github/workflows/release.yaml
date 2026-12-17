@@ -146,11 +146,23 @@ jobs:
         run: node ui/node_modules/playwright-core/cli.js install-deps chromium
       - name: Download and verify the Playwright-pinned Chromium
         timeout-minutes: 5
-        env:
-          DEBUG: pw:install
         run: |
-          node ui/node_modules/playwright-core/cli.js install --no-shell chromium
+          # Use the locked Playwright CLI to choose the same archive; its JS
+          # extractor stalled on the hosted runner after the download completed.
+          plan=$(node ui/node_modules/playwright-core/cli.js install --dry-run --no-shell chromium)
+          archive_url=$(awk '/^[[:space:]]*Download url:/ {print $NF; exit}' <<< "$plan")
+          [[ "$archive_url" =~ ^https://cdn\.playwright\.dev/dbazure/download/playwright/builds/chromium/[0-9]+/chromium-linux\.zip$ ]]
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/novabase-playwright"
           browser=$(node --input-type=module -e 'import { chromium } from "./ui/node_modules/playwright-core/index.mjs"; console.log(chromium.executablePath());')
+          browser_dir=$(dirname "$(dirname "$browser")")
+          mkdir -p "$browser_dir"
+          archive=$(mktemp "$RUNNER_TEMP/novabase-chromium.XXXXXX.zip")
+          trap 'rm -f "$archive"' EXIT
+          printf 'Downloading %s\n' "$archive_url"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --retry 2 --retry-max-time 90 --max-time 90 --output "$archive" "$archive_url"
+          printf 'Extracting Chromium with unzip\n'
+          unzip -q "$archive" -d "$browser_dir"
           test -x "$browser"
           "$browser" --version
           printf 'CHROME_BIN=%s\n' "$browser" >> "$GITHUB_ENV"
