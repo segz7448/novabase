@@ -27,8 +27,10 @@ import { policiesEditor } from "@/studio/policiesEditor";
 import { policyTests } from "@/studio/policyTests";
 import { promptRegressions } from "@/studio/promptRegressions";
 import { pushAdmin } from "@/studio/pushAdmin";
+import { realSpeed } from "@/studio/realSpeed";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { remoteConfig } from "@/studio/remoteConfig";
+import { requestPolicy } from "@/studio/requestPolicy";
 import { requestTraces } from "@/studio/requestTraces";
 import { revisions } from "@/studio/revisions";
 import { s3Storage } from "@/studio/s3Storage";
@@ -37,6 +39,7 @@ import { schemaVisualizer } from "@/studio/schemaVisualizer";
 import { sessionsAdmin } from "@/studio/sessionsAdmin";
 import { sqlEditor } from "@/studio/sqlEditor";
 import { sqliteAdvisor } from "@/studio/sqliteAdvisor";
+import { storageLifecycle } from "@/studio/storageLifecycle";
 import { storageSettings } from "@/studio/storageSettings";
 import { tableEditor } from "@/studio/tableEditor";
 import { transports } from "@/studio/transports";
@@ -92,6 +95,10 @@ export function pageStudio(route) {
         ? frontendDeploys()
         : section.id == "s3-storage"
         ? s3Storage()
+        : section.id == "storage-lifecycle"
+        ? storageLifecycle()
+        : section.id == "real-speed"
+        ? realSpeed()
         : section.id == "analytics"
         ? analytics()
         : section.id == "crash-reports"
@@ -102,6 +109,8 @@ export function pageStudio(route) {
         ? inboxAdmin()
         : section.id == "prompt-tests"
         ? promptRegressions()
+        : section.id == "request-policy"
+        ? requestPolicy()
         : section.id == "request-traces"
         ? requestTraces()
         : section.id == "sqlite-advisor"

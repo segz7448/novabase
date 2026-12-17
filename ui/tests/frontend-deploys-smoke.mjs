@@ -20,7 +20,12 @@ const url = `http://127.0.0.1:${port}`;
 const db = await mkdtemp(tmpdir() + "/novabase-frontend-test-");
 const email = "frontend-owner@example.test";
 const password = randomBytes(24).toString("hex");
-const env = { ...process.env, NOVABASE_FRONTEND_HOST: "content.novabase.test" };
+const env = {
+    ...process.env,
+    NOVABASE_FRONTEND_HOST: "content.novabase.test",
+    NOVABASE_DOMAIN_TARGET: "ingress.novabase.test",
+    NOVABASE_DOMAIN_IPS: "192.0.2.16,2001:db8::16",
+};
 let proc, browser;
 try {
     execFileSync(binary, ["--dir=" + db, "superuser", "upsert", email, password], { env });
@@ -72,6 +77,16 @@ try {
     await desktop.getByText("December catalog", { exact: true }).waitFor();
     await desktop.getByRole("button", { name: "Activate this release" }).click();
     await desktop.getByRole("link", { name: "Open published site" }).waitFor();
+    await desktop.getByRole("textbox", { name: "Custom hostname", exact: true }).fill("shop.example.test");
+    await desktop.getByRole("button", { name: "Get DNS records" }).click();
+    await desktop.getByText("shop.example.test · Pending DNS", { exact: true }).waitFor();
+    await desktop.getByText("_novabase.shop.example.test", { exact: true }).waitFor();
+    await desktop.getByText("192.0.2.16", { exact: true }).waitFor();
+    if (out) {
+        await desktop.getByRole("heading", { name: "Custom domains" }).scrollIntoViewIfNeeded();
+        await desktop.screenshot({ path: join(out, "frontend-custom-domains.png"), animations: "disabled" });
+    }
+
     await desktop.getByRole("textbox", { name: "Redirect rules", exact: true }).fill(
         "[{\"from\":\"/old\",\"to\":\"/new\",\"code\":308}]",
     );
@@ -89,7 +104,11 @@ try {
         await desktop.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         "frontend Studio view overflows mobile width",
     );
-    if (out) await desktop.screenshot({ path: join(out, "frontend-mobile.png"), animations: "disabled" });
+    if (out) {
+        await desktop.screenshot({ path: join(out, "frontend-mobile.png"), animations: "disabled" });
+        await desktop.getByText("_novabase.shop.example.test", { exact: true }).scrollIntoViewIfNeeded();
+        await desktop.screenshot({ path: join(out, "frontend-custom-domains-mobile.png"), animations: "disabled" });
+    }
     assert.deepEqual(errors, []);
     console.log(
         "PASS: Studio created, uploaded, published, configured and previewed a site at desktop and mobile widths",

@@ -47,6 +47,7 @@ var (
 // authenticated with Signature Version 4 against keys created in Studio or
 // the admin API.
 func Register(app core.App) {
+	lifecycle := newLifecycle(app)
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
@@ -62,7 +63,10 @@ func Register(app core.App) {
    CREATE TABLE IF NOT EXISTS _nb_s3_parts (
    upload TEXT NOT NULL,bucket TEXT NOT NULL,key TEXT NOT NULL,part INTEGER NOT NULL,
    size INTEGER NOT NULL,etag TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(upload,part));`).Execute()
-		return err
+		if err != nil {
+			return err
+		}
+		return lifecycle.bootstrap()
 	})
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		// admin API (superuser): manage access keys and browse buckets
@@ -70,19 +74,21 @@ func Register(app core.App) {
 		e.Router.GET(Base+"-admin/keys", listKeys).Bind(apis.RequireSuperuserAuth())
 		e.Router.DELETE(Base+"-admin/keys/{id}", deleteKey).Bind(apis.RequireSuperuserAuth())
 		e.Router.GET(Base+"-admin/buckets", listBucketsAdmin).Bind(apis.RequireSuperuserAuth())
+		lifecycle.routes(e)
 		// the S3 endpoint itself: SigV4 checked inside. Register explicit
 		// methods: an Any wildcard would conflict with the static file
 		// catch-all that main.go registers at GET /{path...}.
-		e.Router.GET(Base+"/{path...}", serveS3(app))
-		e.Router.PUT(Base+"/{path...}", serveS3(app))
-		e.Router.POST(Base+"/{path...}", serveS3(app))
-		e.Router.DELETE(Base+"/{path...}", serveS3(app))
-		e.Router.GET(Base, serveS3(app))
-		e.Router.PUT(Base, serveS3(app))
-		e.Router.POST(Base, serveS3(app))
-		e.Router.DELETE(Base, serveS3(app))
+		e.Router.GET(Base+"/{path...}", serveS3(app, lifecycle))
+		e.Router.PUT(Base+"/{path...}", serveS3(app, lifecycle))
+		e.Router.POST(Base+"/{path...}", serveS3(app, lifecycle))
+		e.Router.DELETE(Base+"/{path...}", serveS3(app, lifecycle))
+		e.Router.GET(Base, serveS3(app, lifecycle))
+		e.Router.PUT(Base, serveS3(app, lifecycle))
+		e.Router.POST(Base, serveS3(app, lifecycle))
+		e.Router.DELETE(Base, serveS3(app, lifecycle))
 		return e.Next()
 	})
+	app.Cron().MustAdd("novabase-s3-lifecycle", "*/10 * * * *", lifecycle.scheduledSweep)
 }
 
 // ---- admin API -----------------------------------------------------------
@@ -335,7 +341,7 @@ type object struct {
 	Mod     int64  `db:"modified"`
 }
 
-func serveS3(app core.App) func(e *core.RequestEvent) error {
+func serveS3(app core.App, lifecycle *storageLifecycle) func(e *core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
 		w, r := e.Response, e.Request
 		payloadHash := r.Header.Get("X-Amz-Content-Sha256")
@@ -350,6 +356,11 @@ func serveS3(app core.App) func(e *core.RequestEvent) error {
 		rest = strings.TrimPrefix(rest, "/")
 		bucket, key, _ := strings.Cut(rest, "/")
 		q := r.URL.Query()
+		if bucket != "" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			guard := lifecycle.bucketLock(bucket)
+			guard.RLock()
+			defer guard.RUnlock()
+		}
 
 		switch {
 		case bucket == "":

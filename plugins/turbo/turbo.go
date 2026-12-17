@@ -33,6 +33,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tools/hook"
 )
@@ -238,7 +239,7 @@ func (r *recorder) Flush() {
 }
 
 func (c *cache) middleware(e *core.RequestEvent) error {
-	if !cacheable(e.Request) || e.Request.Header.Get("Cache-Control") == "no-cache" || e.Request.Header.Get("Cache-Control") == "no-store" {
+	if apis.IsSharedResponseCacheDisabled(e.Request) || !cacheable(e.Request) || e.Request.Header.Get("Cache-Control") == "no-cache" || e.Request.Header.Get("Cache-Control") == "no-store" {
 		return e.Next()
 	}
 	key := c.key(e)

@@ -11,8 +11,10 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"os"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,10 +29,13 @@ import (
 const adminPath = "/api/novabase/web"
 const servePath = "/sites"
 
+var errAttachedDomain = errors.New("detach the site's custom domains before deletion")
+
 var releaseID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type service struct {
 	host       string
+	domains    *domainService
 	uploads    chan struct{}
 	transforms chan struct{}
 	mu         sync.Mutex
@@ -47,19 +52,41 @@ type cacheEntry struct {
 // Register configures a dedicated content hostname. The hostname is never used
 // for Studio or APIs; a blank hostname leaves public serving disabled.
 func Register(app core.App, host string) error {
+	cfg, err := readDomainConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	return register(app, host, cfg, net.DefaultResolver)
+}
+
+func register(app core.App, host string, cfg domainConfig, resolver dnsResolver) error {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host != "" && !acceptableHost(host) {
 		return errors.New("NOVABASE_FRONTEND_HOST must be a dedicated DNS hostname without scheme, port or path")
 	}
-	p := &service{host: host, uploads: make(chan struct{}, 2), transforms: make(chan struct{}, 2), items: map[string]cacheEntry{}}
+	p := &service{host: host, domains: domainsNew(cfg, host, resolver), uploads: make(chan struct{}, 2), transforms: make(chan struct{}, 2), items: map[string]cacheEntry{}}
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return ensure(e.App)
+		if err := ensure(e.App); err != nil {
+			return err
+		}
+		if err := cfg.validateCertDirectory(e.App.DataDir()); err != nil {
+			return err
+		}
+		if err := ensureDomains(e.App); err != nil {
+			return err
+		}
+		return p.domains.reload(e.App)
 	})
+	p.domains.registerCron(app)
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		e.Router.Bind(&hook.Handler[*core.RequestEvent]{Priority: -99999, Func: p.isolate})
+		e.Router.Bind(
+			&hook.Handler[*core.RequestEvent]{Priority: -99999, Func: p.isolate},
+			&hook.Handler[*core.RequestEvent]{Priority: 9500, Func: p.serveHostedDomain},
+		)
+		p.domains.bind(e)
 		g := e.Router.Group(adminPath).Bind(apis.RequireSuperuserAuth())
 		g.GET("", p.list)
 		g.POST("", p.configure).Bind(apis.BodyLimit(128 << 10))
@@ -87,8 +114,23 @@ func (p *service) publicHost(r *http.Request) bool {
 }
 
 func (p *service) isolate(e *core.RequestEvent) error {
+	if host, err := authorityHost(e.Request.Host); err == nil {
+		if d, known := p.domains.find(host); known {
+			if !p.domains.permittedRouting(e, d) {
+				return e.NotFoundError("Not found", nil)
+			}
+			return e.Next()
+		}
+	}
 	if p.publicHost(e.Request) && (!strings.HasPrefix(e.Request.URL.Path, servePath+"/") || (e.Request.Method != http.MethodGet && e.Request.Method != http.MethodHead) || e.Request.PathValue("site") == "" || !validPath(e.Request.URL.Path)) {
 		return e.NotFoundError("Not found", nil)
+	}
+	return e.Next()
+}
+
+func (p *service) serveHostedDomain(e *core.RequestEvent) error {
+	if handled, err := p.domains.route(e, p); handled {
+		return err
 	}
 	return e.Next()
 }
@@ -113,7 +155,7 @@ func badSQL(e *core.RequestEvent, err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return e.NotFoundError("Site or release not found", nil)
 	}
-	if errors.Is(err, errLimit) || errors.Is(err, errActive) {
+	if errors.Is(err, errLimit) || errors.Is(err, errActive) || errors.Is(err, errAttachedDomain) {
 		return e.BadRequestError(err.Error(), nil)
 	}
 	return err
@@ -257,6 +299,13 @@ func (p *service) removeSite(e *core.RequestEvent) error {
 		if s.Active != "" {
 			return errActive
 		}
+		var domains int
+		if err := tx.DB().NewQuery(`SELECT count(*) FROM _nb_web_domain WHERE site={:site} AND removed=0`).Bind(dbx.Params{"site": name}).Row(&domains); err != nil {
+			return err
+		}
+		if domains > 0 {
+			return errAttachedDomain
+		}
 		for _, table := range []string{"_nb_web_asset", "_nb_web_release", "_nb_web_site"} {
 			col := "site"
 			if table == "_nb_web_site" {
@@ -385,6 +434,10 @@ func (p *service) public(e *core.RequestEvent) error {
 		return e.NotFoundError("Not found", nil)
 	}
 	name, file := e.Request.PathValue("site"), e.Request.PathValue("asset")
+	return p.serveSite(e, name, file, servePath+"/"+name)
+}
+
+func (p *service) serveSite(e *core.RequestEvent, name, file, mount string) error {
 	if !siteSlug.MatchString(name) || !validPath("/"+file) {
 		return e.NotFoundError("Not found", nil)
 	}
@@ -399,7 +452,7 @@ func (p *service) public(e *core.RequestEvent) error {
 	query := e.Request.URL.Query()
 	rules := evaluate(s.Settings, requested, query)
 	if rules.RedirectCode != 0 {
-		http.Redirect(e.Response, e.Request, servePath+"/"+name+rules.RedirectTo, rules.RedirectCode)
+		http.Redirect(e.Response, e.Request, mount+rules.RedirectTo, rules.RedirectCode)
 		return nil
 	}
 	if file == "" || strings.HasSuffix(file, "/") {
@@ -434,7 +487,7 @@ func (p *service) public(e *core.RequestEvent) error {
 	if preset != nil && e.Request.Header.Get("Cookie") == "" && e.Request.Header.Get("Authorization") == "" && e.Request.Header.Get("X-Api-Key") == "" {
 		allowed = true
 	}
-	if !allowed || strings.Contains(e.Request.Header.Get("Cache-Control"), "no-cache") || strings.Contains(e.Request.Header.Get("Cache-Control"), "no-store") {
+	if apis.IsSharedResponseCacheDisabled(e.Request) || !allowed || strings.Contains(e.Request.Header.Get("Cache-Control"), "no-cache") || strings.Contains(e.Request.Header.Get("Cache-Control"), "no-store") {
 		duration = 0
 	}
 	a, epoch, hit := p.lookup(identity)
@@ -446,6 +499,9 @@ func (p *service) public(e *core.RequestEvent) error {
 			duration = 0
 		}
 		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) && preset == nil {
+				return p.notFound(e, s)
+			}
 			return badSQL(e, err)
 		}
 		if preset != nil {
@@ -493,4 +549,34 @@ func (p *service) public(e *core.RequestEvent) error {
 	}
 	http.ServeContent(e.Response, e.Request, file, time.Time{}, bytes.NewReader(a.Data))
 	return nil
+}
+
+// notFound serves a branded error asset from the same active release. It
+// cannot redirect or cause the missing path to become a successful response.
+func (p *service) notFound(e *core.RequestEvent, s site) error {
+	if s.Settings.NotFoundPage == "" {
+		return e.NotFoundError("Asset not found", nil)
+	}
+	file := strings.TrimPrefix(s.Settings.NotFoundPage, "/")
+	a, err := getAsset(e.App, s.Name, s.Active, file)
+	if errors.Is(err, sql.ErrNoRows) {
+		return e.NotFoundError("Asset not found", nil)
+	}
+	if err != nil {
+		return err
+	}
+	formatted, _ := scriptguard.Apply(e, s.Name, file, a.Data)
+	h := e.Response.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("X-Nova-Cache", "BYPASS")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Length", strconv.Itoa(len(formatted)))
+	h.Del("ETag")
+	e.Response.WriteHeader(http.StatusNotFound)
+	if e.Request.Method == http.MethodHead {
+		return nil
+	}
+	_, err = e.Response.Write(formatted)
+	return err
 }

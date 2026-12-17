@@ -31,7 +31,9 @@ def bundle(version, extras=()):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('index.html', '<html><h1>' + version + '</h1><script>console.log(123)</script></html>')
+        archive.writestr('404.html', '<html><h1>Missing from ' + version + '</h1><form action="./"><label>Search<input name="q"></label></form></html>')
         archive.writestr('catalog.html', 'catalog ' + version)
+        archive.writestr('guarded.html', 'guarded ' + version)
         archive.writestr('private.html', 'private ' + version)
         archive.writestr('photo.png', png())
         for path, payload in extras:
@@ -46,6 +48,9 @@ def run(binary):
     env = {**os.environ, 'NOVABASE_FRONTEND_HOST': public}
     with tempfile.TemporaryDirectory(prefix='novabase-frontend-') as tmp:
         db = Path(tmp) / 'db'
+        policy = Path(tmp) / 'request-policy.json'
+        policy.write_text(json.dumps({'firewall': [{'id': 'uncached-guarded-asset', 'action': 'allow', 'match': {'hosts': [public], 'paths': ['/sites/shop/guarded.html']}}]}), encoding='utf-8')
+        env['NOVABASE_REQUEST_POLICY'] = str(policy)
         email, password = 'web-admin@example.test', secrets.token_hex(24)
         subprocess.run([binary, '--dir', str(db), 'superuser', 'upsert', email, password], check=True, env=env, capture_output=True)
         with socket.socket() as probe:
@@ -106,12 +111,14 @@ def run(binary):
                 request('GET', site + '/', 404)
                 settings = {
                     'spa': True,
+                    'notFoundPage': '/404.html',
                     'cache': [{'path': '/', 'subtree': True, 'ttl': 60}, {'path': '/private.html', 'ttl': 0}],
                     'redirects': [{'from': '/old', 'to': '/catalog.html', 'code': 308, 'keepQuery': True}],
                     'images': [{'name': 'phone', 'width': 8, 'height': 4, 'fit': 'cover', 'format': 'auto', 'quality': 73}],
                 }
                 request('POST', prefix, 400, {'name': 'shop'}, auth=True)
                 request('POST', prefix, payload={'name': 'shop', 'settings': settings}, auth=True)
+                request('POST', prefix, 400, {'name': 'shop', 'settings': {'notFoundPage':'//not-owned.example/404.html'}}, auth=True)
                 for redirects in ([{'from': '/x', 'to': '//evil.example', 'code': 302}], [{'from': '/x', 'to': '/y', 'code': 302}, {'from': '/y', 'to': '/x', 'code': 302}]):
                     request('POST', prefix, 400, {'name': 'shop', 'settings': {'redirects': redirects}}, auth=True)
                 request('POST', prefix + '/shop/releases', 400, bundle('bad', [('../outside.txt', 'no')]), auth=True)
@@ -127,6 +134,11 @@ def run(binary):
                 require(h['Location'] == site + '/catalog.html?ref=a+b', 'wrong redirect destination or query')
                 preview = json_request('POST', prefix + '/shop/preview', payload={'path': '/old'}, auth=True)
                 require(preview['redirectCode'] == 308 and preview['redirectTo'] == '/catalog.html', 'bad preview')
+                sim = json_request('POST', '/api/request-policy/simulate', payload={'host': public, 'path': site + '/catalog.html', 'method': 'GET', 'site': 'shop', 'sitePath': '/catalog.html'}, auth=True)
+                adapters = sim['adapters']
+                require(adapters[0]['decision']['nominalCacheTTL'] == 60, 'frontend simulator did not use stored cache rule')
+                _, h = request('GET', site + '/guarded.html', host=public)
+                require(h['X-Nova-Cache'] == 'BYPASS' and 'no-store' in h['Cache-Control'], 'route firewall did not suppress shared frontend caching')
                 body, h = request('GET', site + '/catalog.html', host=public)
                 require(body == b'catalog first' and h['X-Nova-Cache'] == 'MISS', 'expected fresh first release')
                 _, h = request('GET', site + '/catalog.html', host=public)
@@ -147,6 +159,10 @@ def run(binary):
                 request('GET', site + '/catalog.html?variant=phone', 400, host=public)
                 data, _ = request('GET', site + '/client/route', host=public, headers={'Accept': 'text/html'})
                 require(b'first' in data, 'SPA fallback missed active release')
+                data, h = request('GET', site + '/missing.html', 404, host=public)
+                require(b'Missing from first' in data and b'name="q"' in data and h['Cache-Control'] == 'no-store', 'branded page did not preserve a real uncached 404')
+                head_body, h = request('HEAD', site + '/missing.html', 404, host=public)
+                require(not head_body and h['Content-Length'] == str(len(data)), 'branded 404 HEAD semantics incorrect')
                 _, head = request('HEAD', site + '/', host=public)
                 html_etag = head['ETag']
                 guard = '/api/novabase/script-guard/shop'

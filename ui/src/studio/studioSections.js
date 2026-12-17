@@ -9,7 +9,19 @@ export const SECTIONS = [
     { id: "app-inbox", label: "App inbox", icon: "ri-inbox-line", hint: "Publish private in-app notifications" },
     { id: "web-push", label: "Web push", icon: "ri-notification-3-line", hint: "VAPID push to browsers and PWAs" },
     { id: "crash-reports", label: "Crash reports", icon: "ri-bug-line", hint: "Grouped app errors with stack traces" },
+    {
+        id: "real-speed",
+        label: "Real-user speed",
+        icon: "ri-speed-up-line",
+        hint: "Browser load speed, response and layout shift",
+    },
     { id: "analytics", label: "Analytics", icon: "ri-line-chart-line", hint: "Visitors, funnels and retention" },
+    {
+        id: "storage-lifecycle",
+        label: "Storage lifecycle",
+        icon: "ri-timer-line",
+        hint: "Expire S3 objects and abandoned uploads",
+    },
     { id: "storage", label: "Storage", icon: "ri-database-2-line", hint: "Filesystem / S3 / R2 storage" },
     {
         id: "s3-storage",
@@ -92,6 +104,12 @@ export const SECTIONS = [
         hint: "List and revoke login sessions",
     },
     {
+        id: "request-policy",
+        label: "Request policy",
+        icon: "ri-shield-check-line",
+        hint: "App firewall, simulator, service tokens and API discovery",
+    },
+    {
         id: "request-traces",
         label: "Request traces",
         icon: "ri-route-line",
@@ -156,10 +174,12 @@ export const GROUPS = [
             "web-push",
             "storage",
             "s3-storage",
+            "storage-lifecycle",
             "field-encryption",
             "sessions",
             "anonymous-auth",
             "ip-firewall",
+            "request-policy",
         ],
     },
     {
@@ -169,6 +189,7 @@ export const GROUPS = [
             "native-guards",
             "crash-reports",
             "analytics",
+            "real-speed",
             "request-traces",
             "sqlite-advisor",
             "feature-flags",

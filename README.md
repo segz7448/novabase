@@ -28,7 +28,7 @@ See [LICENSE](LICENSE) for NASL 1.0, [LICENSE.md](LICENSE.md) for the inherited 
 
 ## NovaBase features
 
-Everything below is built into the one binary, tested end to end, and lives in `plugins/`.
+The features below are built into the one binary. The table points to their code and how to use them.
 
 | Feature | What it does | Code | How to use it |
 | --- | --- | --- | --- |
@@ -71,7 +71,10 @@ Everything below is built into the one binary, tested end to end, and lives in `
 | NovaTunnel | [Outbound connector and dedicated self-hosted HTTPS relay](docs/novatunnel.md) | `plugins/novatunnel` | `novabase tunnel` |
 | Mail Hooks | [Inbound SMTP to durable NovaFunction jobs](docs/mail-hooks.md) | `plugins/mailhooks` | Studio → Extend → Tunnel and mail |
 | Streams and guards | [Redacted log streaming, API contract checks and script inventory and enforcement](docs/native-streams-and-guards.md) | `plugins/logstreams`, `plugins/contractguard`, `plugins/scriptguard` | Studio → Operate → Streams and guards |
-| Frontend deploys and web rules | [Immutable static releases and rollback, route cache, redirects, and responsive image presets](docs/frontend-deploys.md) | `plugins/webplatform` | Studio → Build → Frontend deploys |
+| App request policy | [App firewall, rule simulator, service JWT gates and observed API inventory](docs/request-policy.md) | `plugins/requestpolicy` | Studio → Access → Request policy |
+| Real-user speed | [Opt-in same-origin performance measurements and aggregate percentile estimates](docs/real-user-speed.md) | `plugins/realspeed` | Studio → Operate → Real-user speed |
+| S3 object lifecycle | [Disabled-by-default age and prefix storage cleanup with preview](docs/s3-endpoint.md) | `plugins/s3` | Studio → Access → Storage lifecycle |
+| Frontend deploys and web rules | [Immutable static releases, verified custom domains, true branded 404s, route cache, redirects, and image presets](docs/frontend-deploys.md) | `plugins/webplatform` | Studio → Build → Frontend deploys |
 | File version history | [Local single-file history and restore](docs/local-file-versions.md) | `plugins/fileversions` | Opt-in and retains up to ten previous versions |
 | Offline sync | [Opt-in offline lists and revision-checked creates, edits and deletes](docs/offline-sync.md) | `plugins/offlinesync`, browser SDK | Configure up to 16 base collections |
 | Vector buckets | Separate, owner-scoped [vector storage and search](docs/vector-buckets.md) | `plugins/vectorbuckets` | `/api/novabase/vector-buckets` |

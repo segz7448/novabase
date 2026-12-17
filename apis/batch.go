@@ -353,6 +353,11 @@ func processInternalRequest(
 	}
 	r.Header.Set("Content-Type", mw.FormDataContentType())
 
+	r, err = applyInternalRoutePolicy(baseEvent.Request, r)
+	if err != nil {
+		return nil, err
+	}
+
 	// construct a new RequestEvent
 	// ---------------------------------------------------------------
 	event := &core.RequestEvent{}

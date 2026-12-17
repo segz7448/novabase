@@ -41,3 +41,6 @@
     .studio-frontend .frontend-card { padding: 10px; }
     .studio-frontend .frontend-card > .studio-input:not(select) { width: 100%; margin-right: 0; }
 }
+
+.frontend-domain-records code { overflow-wrap: anywhere; }
+.studio-frontend .frontend-card h4 { margin: 0 0 6px; }

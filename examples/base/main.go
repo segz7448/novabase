@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	_ "net/http/pprof"
@@ -54,8 +55,10 @@ import (
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/push"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/plugins/realspeed"
 	"github.com/segz7448/novabase/plugins/recovery"
 	"github.com/segz7448/novabase/plugins/remoteconfig"
+	"github.com/segz7448/novabase/plugins/requestpolicy"
 	"github.com/segz7448/novabase/plugins/requesttrace"
 	"github.com/segz7448/novabase/plugins/revisions"
 	"github.com/segz7448/novabase/plugins/s3"
@@ -233,6 +236,7 @@ func main() {
 	push.Register(app)
 	crash.Register(app)
 	analytics.Register(app)
+	realspeed.Register(app)
 	s3.Register(app)
 	imports.Register(app)
 	ttl.Register(app)
@@ -289,6 +293,32 @@ func main() {
 	openapispec.Register(app.RootCmd)
 	contractguard.Register(app)
 	scriptguard.Register(app)
+	if err := requestpolicy.Register(app, requestpolicy.Config{
+		PolicyFile:  os.Getenv("NOVABASE_REQUEST_POLICY"),
+		OpenAPIFile: os.Getenv("NOVABASE_DISCOVERY_OPENAPI"),
+		Evaluators: []requestpolicy.NamedEvaluator{{Name: "frontend", Evaluate: func(ctx context.Context, s requestpolicy.Sample) (any, error) {
+			if s.Site == "" {
+				return map[string]string{"status": "not_applicable"}, nil
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			rule, err := webplatform.EvaluatePath(app, s.Site, s.SitePath, s.Query)
+			if err != nil {
+				return nil, err
+			}
+			result := map[string]any{"redirectCode": rule.RedirectCode, "redirectTo": rule.RedirectTo, "nominalCacheTTL": rule.CacheTTL, "cacheDecision": "bypass"}
+			if rule.CacheTTL > 0 && (s.Method == http.MethodGet || s.Method == http.MethodHead) && len(s.Query) == 0 && s.Headers.Get("Authorization") == "" && s.Headers.Get("Cookie") == "" && s.Headers.Get("X-Api-Key") == "" && !strings.Contains(s.Headers.Get("Cache-Control"), "no-cache") && !strings.Contains(s.Headers.Get("Cache-Control"), "no-store") {
+				result["cacheDecision"] = "eligible_subject_to_asset_and_security_policy"
+			}
+			if s.Query.Get("variant") != "" && rule.CacheTTL > 0 {
+				result["imageVariantEligibility"] = "depends_on_saved_preset_and_effective_request"
+			}
+			return result, nil
+		}}},
+	}); err != nil {
+		log.Fatal(err)
+	}
 	typedsdk.Register(app, app.RootCmd)
 	schemaplan.Register(app, app.RootCmd)
 	advisor.Register(app)

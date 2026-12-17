@@ -90,6 +90,8 @@ jobs:
           node ui/tests/frontend-deploys-smoke.mjs "$RUNNER_TEMP/novabase-integration"
           node ui/tests/novaworkers-smoke.mjs "$RUNNER_TEMP/novabase-integration"
           node ui/tests/native-guards-smoke.mjs "$RUNNER_TEMP/novabase-integration"
+          node ui/tests/request-policy-smoke.mjs "$RUNNER_TEMP/novabase-integration"
+          node ui/tests/lifecycle-speed-smoke.mjs "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/mail_hooks_smoke.py "$RUNNER_TEMP/novabase-integration"
           "$RUNNER_TEMP/novabase-browser/bin/python" examples/local-testing/calls_browser.py "$RUNNER_TEMP/novabase-integration"
           node ui/tests/dashboard-smoke.mjs "$RUNNER_TEMP/novabase-integration"

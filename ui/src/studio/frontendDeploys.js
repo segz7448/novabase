@@ -1,10 +1,16 @@
+import { domainControls } from "@/studio/domainControls";
 import "@/css/frontend-deploys.css";
 
 const root = "/api/novabase/web";
-const clean = { spa: false, cache: [], redirects: [], images: [] };
+const clean = { spa: false, notFoundPage: "", cache: [], redirects: [], images: [] };
 
 export function frontendDeploys() {
     const api = (endpoint, options = {}) => app.pb.send(root + endpoint, { ...options, requestKey: null });
+    const notFoundPage = t.input({
+        className: "studio-input",
+        ariaLabel: "Branded 404 page",
+        placeholder: "/404.html",
+    });
     const status = t.div({ ariaLive: "polite", className: "txt-hint" });
     const siteList = t.select({ className: "studio-input", ariaLabel: "Frontend site" });
     const name = t.input({ className: "studio-input", ariaLabel: "Site name", placeholder: "storefront" });
@@ -23,6 +29,9 @@ export function frontendDeploys() {
     const path = t.input({ className: "studio-input", ariaLabel: "Path to preview", placeholder: "/catalog" });
     const rows = t.div({ className: "frontend-releases" });
     const host = t.p({ className: "txt-hint" });
+    const domains = domainControls(api, (value) => {
+        status.textContent = value;
+    });
     const siteLink = t.div({ className: "frontend-open" });
     let sites = [];
     let busy = false;
@@ -96,9 +105,14 @@ export function frontendDeploys() {
     };
     const show = async (site) => {
         selected = site;
+        const domainLoad = domains.load(site);
+        domainLoad.catch((err) => {
+            if (selected == site) status.textContent = err?.response?.message || err?.message;
+        });
         const v = sites.find((v) => v.name == site);
         const s = v?.settings || clean;
         spa.checked = !!s.spa;
+        notFoundPage.value = s.notFoundPage || "";
         cache.input.value = JSON.stringify(s.cache || [], null, 2);
         redirects.input.value = JSON.stringify(s.redirects || [], null, 2);
         images.input.value = JSON.stringify(s.images || [], null, 2);
@@ -220,10 +234,16 @@ export function frontendDeploys() {
             }),
             rows,
         ),
+        domains.node,
         t.div(
             { className: "frontend-card" },
             t.h3({}, "Cache, redirects and images"),
             t.label({}, spa, " Serve index.html for browser navigation to missing app routes"),
+            t.label({}, "Branded 404 page", notFoundPage),
+            t.p(
+                { className: "txt-hint" },
+                "Optional. Put this HTML file in the release. Missing URLs still return HTTP 404. Leave blank to use the default.",
+            ),
             cache.node,
             redirects.node,
             images.node,
@@ -231,6 +251,7 @@ export function frontendDeploys() {
                 requireSite();
                 const settings = {
                     spa: spa.checked,
+                    notFoundPage: notFoundPage.value.trim(),
                     cache: JSON.parse(cache.input.value),
                     redirects: JSON.parse(redirects.input.value),
                     images: JSON.parse(images.input.value),

@@ -55,10 +55,11 @@ type ImagePreset struct {
 	Quality int    `json:"quality"`
 }
 type Settings struct {
-	SPA       bool           `json:"spa"`
-	Cache     []CacheRule    `json:"cache"`
-	Redirects []RedirectRule `json:"redirects"`
-	Images    []ImagePreset  `json:"images"`
+	NotFoundPage string         `json:"notFoundPage"`
+	SPA          bool           `json:"spa"`
+	Cache        []CacheRule    `json:"cache"`
+	Redirects    []RedirectRule `json:"redirects"`
+	Images       []ImagePreset  `json:"images"`
 }
 type site struct {
 	Name     string   `db:"name" json:"name"`
@@ -118,6 +119,9 @@ func sensitivePath(filename string) bool {
 }
 
 func validate(settings Settings) error {
+	if p := settings.NotFoundPage; p != "" && (!validPath(p) || (!strings.HasSuffix(strings.ToLower(p), ".html") && !strings.HasSuffix(strings.ToLower(p), ".htm")) || sensitivePath(strings.TrimPrefix(p, "/"))) {
+		return errors.New("the 404 page must be a local .html file in the release")
+	}
 	if len(settings.Cache) > 64 || len(settings.Redirects) > 128 || len(settings.Images) > 32 {
 		return errors.New("too many rules or image presets")
 	}
