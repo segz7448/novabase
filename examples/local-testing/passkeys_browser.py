@@ -58,7 +58,7 @@ def stop_chrome(chrome,ws):
 
 def run(binary,shot):
  with temporary_fixture() as tmp:
-  root=Path(tmp);port=free_port();cp=free_port();api=Instance(port);origin=f'http://localhost:{port}';prefix='/api/novabase/passkeys/users'
+  root=Path(tmp);port=free_port();api=Instance(port);origin=f'http://localhost:{port}';prefix='/api/novabase/passkeys/users'
   password=secrets.token_hex(20);mail='passkey-admin@example.test'; usermail='passkey-user@example.test'
   env={**os.environ,'NOVABASE_PASSKEY_ORIGIN':origin,'NOVABASE_PASSKEY_COLLECTIONS':'users'}
   live=root/'data';pub=root/'public';pub.mkdir()
@@ -66,7 +66,7 @@ def run(binary,shot):
   opts=['--dir',str(live),'--hooksWatch=false','--publicDir',str(pub),'--authMaxFailures=3','--authLockoutSec=2']
   subprocess.run([binary,'superuser','upsert',mail,password,*opts],env=env,check=True,capture_output=True)
   log=(root/'server.log').open('wb');proc=subprocess.Popen([binary,'serve',*opts,'--http',f'{HOST}:{port}'],stdout=log,stderr=log,env=env)
-  chrome=None;ws=None
+  chrome=None;ws=None;chrome_log=None
   try:
    for _ in range(100):
     expect(proc.poll() is None,'server exited')
@@ -91,12 +91,21 @@ def run(binary,shot):
    req('POST',prefix+'/login/begin',{},403,at='https://wrong.example.test')
    req('POST','/api/novabase/passkeys/_superusers/login/begin',{},404)
    req('POST','/api/novabase/passkeys/not_enabled/login/begin',{},404)
-   chrome=subprocess.Popen([os.environ.get('CHROME_BIN','google-chrome'),'--headless','--disable-dev-shm-usage','--disable-background-networking',f'--user-data-dir={root}/webauthn-chrome',f'--remote-debugging-port={cp}','--window-size=780,790',origin+'/passkeys-test.html'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+   profile=root/'webauthn-chrome';chrome_log=(root/'chrome.log').open('wb')
+   # Let Chrome bind its own port, then discover it from this isolated profile.
+   # Reserving and releasing a Python socket before launch can lose the port.
+   chrome=subprocess.Popen([os.environ.get('CHROME_BIN','google-chrome'),'--headless','--disable-dev-shm-usage','--disable-background-networking',f'--user-data-dir={profile}','--remote-debugging-port=0','--window-size=780,790',origin+'/passkeys-test.html'],stdout=chrome_log,stderr=chrome_log)
    for _ in range(100):
+    if chrome.poll() is not None:
+     chrome_log.flush()
+     raise RuntimeError(f'Chrome exited before CDP startup ({chrome.returncode}): '+(root/'chrome.log').read_text(errors='replace')[-1800:])
     try:
+     cp=int((profile/'DevToolsActivePort').read_text().splitlines()[0])
      with urlopen(f'http://{HOST}:{cp}/json/list',timeout=1) as res: tab=next(x for x in json.load(res) if x['type']=='page');break
-    except (OSError,StopIteration):time.sleep(.1)
-   else:raise RuntimeError('Chrome did not start')
+    except (OSError,StopIteration,IndexError,ValueError):time.sleep(.1)
+   else:
+    chrome_log.flush()
+    raise RuntimeError('Chrome did not start within the existing readiness budget: '+(root/'chrome.log').read_text(errors='replace')[-1800:])
    ws=create_connection(tab['webSocketDebuggerUrl'],timeout=8,suppress_origin=True);seq=0
    def call(method,args=None):
     nonlocal seq
@@ -163,7 +172,9 @@ def run(binary,shot):
    log.flush(); print((root/'server.log').read_text()[-1400:]);raise
   finally:
    try:stop_chrome(chrome,ws)
-   finally:proc.terminate();proc.wait(timeout=7);log.close()
+   finally:
+    if chrome_log:chrome_log.close()
+    proc.terminate();proc.wait(timeout=7);log.close()
  print('PASS passkeys: browser CTAP2 enrollment/login; wrong password, origin, replay, missing user verification and expiry denied; shared lockout; AuthRule; distinct MFA; revocation and password fallback')
 
 if __name__=='__main__':

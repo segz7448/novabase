@@ -23,6 +23,7 @@ const projectTable = "_nb_messaging_projects"
 const credentialTable = "_nb_messaging_credentials"
 
 var androidIdentifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+var iosStoreID = regexp.MustCompile(`^[0-9]{1,20}$`)
 var iosIdentifier = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
 
 func initProjects(app core.App) error {
@@ -72,6 +73,17 @@ func initProjects(app core.App) error {
 				return err
 			}
 		}
+		appStore := false
+		for _, c := range appColumns {
+			if c.Name == "store_id" {
+				appStore = true
+			}
+		}
+		if !appStore {
+			if _, err := tx.DB().NewQuery("ALTER TABLE " + messagingApps + " ADD COLUMN store_id TEXT NOT NULL DEFAULT ''").Execute(); err != nil {
+				return err
+			}
+		}
 		var keyColumns []struct {
 			Name string `db:"name"`
 		}
@@ -88,6 +100,32 @@ func initProjects(app core.App) error {
 			if _, err := tx.DB().NewQuery("ALTER TABLE _nb_push_vapid_keys ADD COLUMN owner_project TEXT NOT NULL DEFAULT ''").Execute(); err != nil {
 				return err
 			}
+		}
+		var projectFields []struct {
+			Name string `db:"name"`
+		}
+		if err := tx.DB().NewQuery("PRAGMA table_info(" + projectTable + ")").All(&projectFields); err != nil {
+			return err
+		}
+		for _, field := range []string{"project_number", "public_client_key"} {
+			found := false
+			for _, col := range projectFields {
+				if col.Name == field {
+					found = true
+					break
+				}
+			}
+			if !found {
+				if _, err := tx.DB().NewQuery("ALTER TABLE " + projectTable + " ADD COLUMN " + field + " TEXT NOT NULL DEFAULT ''").Execute(); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.DB().NewQuery(`UPDATE ` + projectTable + ` SET project_number=CAST(100000000000+rowid AS TEXT) WHERE project_number='';
+            UPDATE ` + projectTable + ` SET public_client_key='nbpub_'||lower(hex(randomblob(24))) WHERE public_client_key='';
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_nb_messaging_project_number ON _nb_messaging_projects(project_number) WHERE project_number!='';
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_nb_messaging_project_public_key ON _nb_messaging_projects(public_client_key) WHERE public_client_key!='';`).Execute(); err != nil {
+			return err
 		}
 		_, err = tx.DB().NewQuery(`CREATE INDEX IF NOT EXISTS idx_nb_messaging_app_project ON _nb_push_apps(project);
    CREATE UNIQUE INDEX IF NOT EXISTS idx_nb_messaging_platform_id ON _nb_push_apps(project,platform,platform_identifier) WHERE project!='';
@@ -113,15 +151,17 @@ func registerProjectRoutes(e *core.ServeEvent) {
 }
 
 type messagingProject struct {
-	ID      string `db:"id" json:"id"`
-	Name    string `db:"name" json:"name"`
-	Auth    string `db:"auth" json:"collection"`
-	VAPID   string `db:"vapid_key" json:"vapidPublicKey"`
-	Created int64  `db:"created" json:"createdMs"`
-	Apps    int    `db:"apps" json:"appCount,omitempty"`
+	Number    string `db:"project_number" json:"projectNumber"`
+	ClientKey string `db:"public_client_key" json:"publicClientKey"`
+	ID        string `db:"id" json:"id"`
+	Name      string `db:"name" json:"name"`
+	Auth      string `db:"auth" json:"collection"`
+	VAPID     string `db:"vapid_key" json:"vapidPublicKey"`
+	Created   int64  `db:"created" json:"createdMs"`
+	Apps      int    `db:"apps" json:"appCount,omitempty"`
 }
 
-const projectColumns = "id,name,auth,vapid_key,created"
+const projectColumns = "id,name,auth,vapid_key,created,project_number,public_client_key"
 
 func loadProject(app core.App, id string) (messagingProject, error) {
 	var p messagingProject
@@ -163,7 +203,7 @@ func createProjectHTTP(e *core.RequestEvent) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return errConflict
 		}
-		return nil
+		return tx.DB().NewQuery(`UPDATE `+projectTable+` SET project_number=CAST(100000000000+rowid AS TEXT),public_client_key='nbpub_'||lower(hex(randomblob(24))) WHERE id={:id} RETURNING project_number,public_client_key`).Bind(dbx.Params{"id": p.ID}).Row(&p.Number, &p.ClientKey)
 	})
 	if errors.Is(err, errConflict) {
 		return router.NewApiError(http.StatusConflict, "That project ID is already in use.", nil)
@@ -192,7 +232,7 @@ func getProjectHTTP(e *core.RequestEvent) error {
 		return e.InternalServerError("Could not load project.", nil)
 	}
 	rows := []messagingApp{}
-	if err := e.App.DB().NewQuery(`SELECT id,name,auth,platform,created,project,platform_identifier FROM ` + messagingApps + ` WHERE project={:project} ORDER BY created DESC,id LIMIT 200`).Bind(dbx.Params{"project": p.ID}).All(&rows); err != nil {
+	if err := e.App.DB().NewQuery(`SELECT id,name,auth,platform,created,project,platform_identifier,store_id FROM ` + messagingApps + ` WHERE project={:project} ORDER BY created DESC,id LIMIT 200`).Bind(dbx.Params{"project": p.ID}).All(&rows); err != nil {
 		return e.InternalServerError("Could not load project apps.", nil)
 	}
 	return e.JSON(200, map[string]any{"project": p, "apps": rows})
@@ -223,7 +263,7 @@ func projectConfigHTTP(e *core.RequestEvent) error {
 	if err != nil {
 		return e.InternalServerError("Could not load the app.", nil)
 	}
-	url, err := publicBaseURL(e.App)
+	baseURL, err := publicBaseURL(e.App)
 	if err != nil {
 		return e.BadRequestError(err.Error(), nil)
 	}
@@ -231,13 +271,42 @@ func projectConfigHTTP(e *core.RequestEvent) error {
 	if err != nil || !col.IsAuth() || col.Name == "_superusers" {
 		return e.BadRequestError("The project's auth collection no longer exists.", nil)
 	}
-	paths := map[string]string{"inbox": inboxBase, "subscription": Base + "/subscriptions", "device": Base + "/devices", "receipt": Base + "/receipts", "vapidKey": Base + "/apps/" + m.ID + "/vapid-key", "topic": Base + "/topics"}
+	httpsURL, _ := url.Parse(baseURL)
+	authDomain := httpsURL.Host
+	storageURL := baseURL + "/api/files"
+	signin := col.PasswordAuth.Enabled || col.OAuth2.Enabled || col.OTP.Enabled
+	pSet := providers(e.App)
+	nativeIOS := hasSlot(e.App, m.ID, "") || pSet.apns != nil && nativeAuth(e.App, user{collection: col.Id}, pSet)
+	paths := map[string]string{"auth": "/api/collections/" + col.Name + "/auth-with-password", "records": "/api/collections/" + col.Name + "/records", "realtime": "/api/realtime", "storage": "/api/files", "inbox": inboxBase, "subscription": Base + "/subscriptions", "device": Base + "/devices", "receipt": Base + "/receipts", "vapidKey": Base + "/apps/" + m.ID + "/vapid-key", "topic": Base + "/topics"}
+	allServices := map[string]map[string]any{
+		"auth":      {"collection": col.Name, "collection_id": col.Id, "password_path": paths["auth"], "password_enabled": col.PasswordAuth.Enabled},
+		"storage":   {"base_url": storageURL, "path": paths["storage"]},
+		"realtime":  {"path": paths["realtime"]},
+		"messaging": {"sender_id": p.Number, "inbox_path": paths["inbox"], "subscription_path": paths["subscription"], "device_path": paths["device"], "receipt_path": paths["receipt"], "vapid_key_path": paths["vapidKey"]},
+	}
 	switch m.Platform {
 	case "android":
 		e.Response.Header().Set("Content-Disposition", `attachment; filename="novabase-services.json"`)
-		return e.JSON(200, map[string]any{"schema": "novabase.android.v1", "project_info": map[string]string{"project_id": p.ID, "server_url": url, "auth_collection": col.Name}, "client": []map[string]any{{"client_info": map[string]string{"app_id": m.ID, "package_name": m.Identifier}, "services": paths}}})
+		services := map[string]any{}
+		for k, v := range paths {
+			services[k] = v
+		}
+		for k, v := range allServices {
+			services[k+"_service"] = v
+		}
+		services["messaging_service"] = map[string]any{"enabled": true, "sender_id": p.Number, "native_configured": pSet.fcm != nil && nativeAuth(e.App, user{collection: col.Id}, pSet)}
+		services["storage_service"] = map[string]string{"storage_url": storageURL}
+		return e.JSON(200, map[string]any{
+			"schema": "novabase.android.v1", "configuration_version": "1",
+			"project_info": map[string]any{"project_number": p.Number, "project_id": p.ID, "storage_bucket": nil, "storage_url": storageURL, "server_url": baseURL, "auth_domain": authDomain, "auth_collection": col.Name},
+			"client": []map[string]any{{"client_info": map[string]any{"app_id": m.ID, "package_name": m.Identifier, "android_client_info": map[string]string{"package_name": m.Identifier}},
+				"oauth_client": []any{}, "api_key": []map[string]string{{"current_key": p.ClientKey, "key_type": "public_client"}}, "services": services}},
+		})
 	case "ios":
-		pairs := [][2]string{{"SCHEMA", "novabase.ios.v1"}, {"PROJECT_ID", p.ID}, {"APP_ID", m.ID}, {"BUNDLE_ID", m.Identifier}, {"SERVER_URL", url}, {"AUTH_COLLECTION", col.Name}, {"DEVICE_PATH", paths["device"]}, {"RECEIPT_PATH", paths["receipt"]}, {"INBOX_PATH", paths["inbox"]}}
+		pairs := [][2]string{{"SCHEMA", "novabase.ios.v1"}, {"PLIST_VERSION", "1"}, {"PROJECT_ID", p.ID}, {"PROJECT_NUMBER", p.Number}, {"MESSAGING_SENDER_ID", p.Number}, {"PUBLIC_CLIENT_KEY", p.ClientKey}, {"APP_ID", m.ID}, {"NOVABASE_APP_ID", m.ID}, {"BUNDLE_ID", m.Identifier}, {"SERVER_URL", baseURL}, {"AUTH_DOMAIN", authDomain}, {"AUTH_COLLECTION", col.Name}, {"STORAGE_BUCKET", ""}, {"STORAGE_URL", storageURL}, {"DEVICE_PATH", paths["device"]}, {"RECEIPT_PATH", paths["receipt"]}, {"INBOX_PATH", paths["inbox"]}, {"AUTH_PATH", paths["auth"]}, {"RECORDS_PATH", paths["records"]}, {"REALTIME_PATH", paths["realtime"]}}
+		if m.StoreID != "" {
+			pairs = append(pairs, [2]string{"APP_STORE_ID", m.StoreID})
+		}
 		values := strings.Builder{}
 		values.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n<plist version=\"1.0\"><dict>\n")
 		for _, pair := range pairs {
@@ -245,12 +314,23 @@ func projectConfigHTTP(e *core.RequestEvent) error {
 			_ = xml.EscapeText(&values, []byte(pair[1]))
 			values.WriteString("</string>\n")
 		}
+		flags := []struct {
+			key     string
+			enabled bool
+		}{{"IS_ADS_ENABLED", false}, {"IS_ANALYTICS_ENABLED", false}, {"IS_APP_INVITE_ENABLED", false}, {"IS_MESSAGING_ENABLED", true}, {"IS_NATIVE_PUSH_CONFIGURED", nativeIOS}, {"IS_SIGNIN_ENABLED", signin}}
+		for _, flag := range flags {
+			mark := "<false/>"
+			if flag.enabled {
+				mark = "<true/>"
+			}
+			values.WriteString("<key>" + flag.key + "</key>" + mark + "\n")
+		}
 		values.WriteString("</dict></plist>\n")
 		e.Response.Header().Set("Content-Disposition", `attachment; filename="NovaBaseService-Info.plist"`)
 		return e.Blob(200, "application/x-plist", []byte(values.String()))
 	case "web", "pwa":
 		e.Response.Header().Set("Content-Disposition", `attachment; filename="novabase-config.json"`)
-		return e.JSON(200, map[string]any{"schema": "novabase.web.v1", "projectId": p.ID, "appId": m.ID, "serverUrl": url, "authCollection": col.Name, "platform": m.Platform, "appIdentifier": m.Identifier, "paths": paths})
+		return e.JSON(200, map[string]any{"schema": "novabase.web.v1", "projectId": p.ID, "appId": m.ID, "serverUrl": baseURL, "authDomain": authDomain, "authCollection": col.Name, "projectNumber": p.Number, "publicClientKey": p.ClientKey, "storageBucket": nil, "storageUrl": storageURL, "messagingSenderId": p.Number, "platform": m.Platform, "appIdentifier": m.Identifier, "paths": paths, "services": allServices})
 	}
 	return e.BadRequestError("Unsupported app platform.", nil)
 }
@@ -425,3 +505,22 @@ func projectSendHTTP(e *core.RequestEvent) error {
 }
 
 var errCredential = errors.New("invalid project sending credential")
+
+// Public identifiers help the apps catch an accidentally mixed config. A
+// matching header alone never grants access: callers still need an app user
+// token for registration or an independent server credential to send.
+func correctClientKey(e *core.RequestEvent, appID string) bool {
+	values := e.Request.Header.Values("X-NovaBase-Client-Key")
+	if len(values) == 0 {
+		return true
+	} // older SDKs and legacy manifests remain compatible
+	if len(values) != 1 || appID == "" {
+		return false
+	}
+	m, err := loadMessagingApp(e.App, appID)
+	if err != nil || m.Project == "" {
+		return false
+	}
+	project, err := loadProject(e.App, m.Project)
+	return err == nil && project.ClientKey != "" && values[0] == project.ClientKey
+}

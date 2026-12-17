@@ -32,3 +32,7 @@
 .nb-msg-project-app p { margin:.2rem 0; }
 
 .nb-msg > button,.nb-msg-content > button { justify-self:start; }
+.nb-msg-slot { border-top:1px solid var(--studioBorder,currentColor); padding:.6rem 0; }
+.nb-msg-slot h4 { margin:.45rem 0; }
+.nb-msg-dialog { max-width:min(34rem, calc(100vw - 2rem)); padding:1.1rem; border:1px solid var(--studioBorder,currentColor); border-radius:.6rem; background:var(--studioBgAlt,Canvas); color:var(--studioText,CanvasText); }
+.nb-msg-dialog::backdrop { background:#11182788; }

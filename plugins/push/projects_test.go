@@ -60,7 +60,7 @@ func TestProjectsDownloadThreePublicPlatformConfigs(t *testing.T) {
 	f := setup(t)
 	project := newProjectTest(t, f, "orders")
 	other := newProjectTest(t, f, "other")
-	if project["vapidPublicKey"] == other["vapidPublicKey"] {
+	if project["vapidPublicKey"] == other["vapidPublicKey"] || project["projectNumber"] == other["projectNumber"] || project["publicClientKey"] == other["publicClientKey"] {
 		t.Fatal("project VAPID keys are shared")
 	}
 	web := newProjectAppTest(t, f, "orders", "orders-web", "pwa")
@@ -87,13 +87,13 @@ func TestProjectsDownloadThreePublicPlatformConfigs(t *testing.T) {
 				t.Fatalf("client bootstrap includes credential material: %s", platform)
 			}
 		}
-		if platform == "web" && (payload["projectId"] != "orders" || payload["appId"] != appID || payload["serverUrl"] != "http://localhost:8090") {
+		if platform == "web" && (payload["projectId"] != "orders" || payload["appId"] != appID || payload["serverUrl"] != "http://localhost:8090" || payload["authDomain"] != "localhost:8090" || payload["publicClientKey"] != project["publicClientKey"] || payload["messagingSenderId"] != project["projectNumber"] || payload["storageUrl"] != "http://localhost:8090/api/files") {
 			t.Fatalf("web payload %+v", payload)
 		}
 		if platform == "and" {
 			p := payload["project_info"].(map[string]any)
 			c := payload["client"].([]any)[0].(map[string]any)["client_info"].(map[string]any)
-			if p["project_id"] != "orders" || c["app_id"] != appID || c["package_name"] != "com.example.orders" {
+			if p["project_id"] != "orders" || p["project_number"] != project["projectNumber"] || c["app_id"] != appID || c["android_client_info"].(map[string]any)["package_name"] != "com.example.orders" || payload["client"].([]any)[0].(map[string]any)["api_key"].([]any)[0].(map[string]any)["current_key"] != project["publicClientKey"] {
 				t.Fatalf("android payload %+v", payload)
 			}
 		}
@@ -102,7 +102,7 @@ func TestProjectsDownloadThreePublicPlatformConfigs(t *testing.T) {
 		}
 	}
 	recorder, plist := readPlist(t, f, Base+"/projects/orders/apps/"+ios["id"].(string)+"/config")
-	if recorder.Code != 200 || recorder.Header().Get("Content-Type") != "application/x-plist" || !strings.Contains(recorder.Header().Get("Content-Disposition"), "NovaBaseService-Info.plist") || plist["APP_ID"] != ios["id"] || plist["PROJECT_ID"] != "orders" || plist["BUNDLE_ID"] != "com.example.orders" {
+	if recorder.Code != 200 || recorder.Header().Get("Content-Type") != "application/x-plist" || !strings.Contains(recorder.Header().Get("Content-Disposition"), "NovaBaseService-Info.plist") || plist["APP_ID"] != ios["id"] || plist["PROJECT_ID"] != "orders" || plist["BUNDLE_ID"] != "com.example.orders" || plist["PLIST_VERSION"] != "1" || plist["PUBLIC_CLIENT_KEY"] != project["publicClientKey"] || plist["MESSAGING_SENDER_ID"] != project["projectNumber"] {
 		t.Fatalf("invalid plist %d %v", recorder.Code, plist)
 	}
 	if code, _ := do(t, f, "GET", Base+"/projects/other/apps/"+ios["id"].(string)+"/config", f.adminToken, nil); code != 404 {
@@ -135,8 +135,21 @@ func TestProjectCredentialCanQueueOnlyItsOwnAppAndRevokes(t *testing.T) {
 		t.Fatalf("cross-project VAPID used: %d", code)
 	}
 	body["applicationServerKey"] = keyData["publicKey"]
-	if code, out := do(t, f, "POST", Base+"/subscriptions", f.userToken, body); code != 200 {
-		t.Fatalf("valid VAPID registration %d %v", code, out)
+	reg := func(clientKey string) int {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest("POST", Base+"/subscriptions", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", f.userToken)
+		req.Header.Set("X-NovaBase-Client-Key", clientKey)
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := reg(other["publicClientKey"].(string)); code != 400 {
+		t.Fatalf("cross-project client key used: %d", code)
+	}
+	if code := reg(p["publicClientKey"].(string)); code != 200 {
+		t.Fatalf("valid project registration: %d", code)
 	}
 	_, rotated := do(t, f, "POST", Base+"/projects/orders/vapid/rotate", f.adminToken, nil)
 	if rotated["publicKey"] == nil || rotated["publicKey"] == keyData["publicKey"] {
@@ -163,6 +176,13 @@ func TestProjectCredentialCanQueueOnlyItsOwnAppAndRevokes(t *testing.T) {
 		response := httptest.NewRecorder()
 		f.h.ServeHTTP(response, req)
 		return response.Code
+	}
+	req := httptest.NewRequest("POST", Base+"/projects/orders/send", nil)
+	req.Header.Set("X-NovaBase-Client-Key", p["publicClientKey"].(string))
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, req)
+	if w.Code != 401 {
+		t.Fatalf("public client key was accepted as a sender key: %d", w.Code)
 	}
 	if code := send("other", otherApp["id"].(string)); code != 401 {
 		t.Fatalf("key sent in another project: %d", code)

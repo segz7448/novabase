@@ -41,11 +41,12 @@ func registerNative(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	who, ok := principal(e.Auth)
 	ps := providers(e.App)
-	if !ok || !nativeAuth(e.App, who, ps) {
+	if !ok {
 		return e.ForbiddenError("Native push is not enabled for this auth collection.", nil)
 	}
 	var in struct {
 		Provider           string `json:"provider"`
+		Environment        string `json:"environment"`
 		AppID              string `json:"appId"`
 		Token              string `json:"token"`
 		InstallationSecret string `json:"installationSecret"`
@@ -59,10 +60,27 @@ func registerNative(e *core.RequestEvent) error {
 	if !(in.Provider == "fcm" && len(in.Token) >= 20 && len(in.Token) <= 4096 && fcmToken.MatchString(in.Token) || in.Provider == "apns" && apnsToken.MatchString(in.Token) && len(in.Token)%2 == 0) {
 		return e.BadRequestError("Invalid provider or registration token.", nil)
 	}
-	if !validAppBinding(e.App, in.AppID, who.collection, in.Provider) {
+	if !validAppBinding(e.App, in.AppID, who.collection, in.Provider) || !correctClientKey(e, in.AppID) {
 		return e.BadRequestError("The messaging app does not match the account or transport.", nil)
 	}
-	profile := ps.profile(in.Provider)
+	profile := ""
+	if in.Provider == "apns" && in.AppID != "" && validAPNSEnv(in.Environment) && hasSlot(e.App, in.AppID, in.Environment) {
+		profile = slotProfile(in.AppID, in.Environment)
+	} else if nativeAuth(e.App, who, ps) {
+		profile = ps.profile(in.Provider)
+	}
+	if in.Provider == "apns" && in.AppID != "" && hasSlot(e.App, in.AppID, "") && (!validAPNSEnv(in.Environment) || !hasSlot(e.App, in.AppID, in.Environment)) {
+		return e.BadRequestError("Select a configured iOS development or production environment.", nil)
+	}
+	if in.Provider == "apns" && in.Environment != "" && profile != "" && !strings.HasPrefix(profile, apnsProfilePrefix) && ps.apns.base != apnsBase(in.Environment) {
+		return e.BadRequestError("The host APNs transport uses a different environment.", nil)
+	}
+	if in.Provider == "apns" && in.Environment != "" && !validAPNSEnv(in.Environment) {
+		return e.BadRequestError("Unknown APNs environment.", nil)
+	}
+	if !nativeAuth(e.App, who, ps) && profile == "" {
+		return e.ForbiddenError("Native push is not enabled for this auth collection.", nil)
+	}
 	if profile == "" {
 		return e.BadRequestError("This push provider is not configured.", nil)
 	}
@@ -125,7 +143,7 @@ func listNative(e *core.RequestEvent) error {
 		return e.ForbiddenError("Only app users can list their devices.", nil)
 	}
 	items := []nativeDevice{}
-	if err := e.App.DB().NewQuery(`SELECT id,provider,created FROM ` + deviceTable + ` WHERE auth={:c} AND recipient={:r} ORDER BY created`).Bind(params(who)).All(&items); err != nil {
+	if err := e.App.DB().NewQuery(`SELECT id,provider,created,app_id FROM ` + deviceTable + ` WHERE auth={:c} AND recipient={:r} ORDER BY created`).Bind(params(who)).All(&items); err != nil {
 		return e.InternalServerError("Could not list devices.", nil)
 	}
 	return e.JSON(http.StatusOK, map[string]any{"items": items})
@@ -282,5 +300,11 @@ func metricsHTTP(e *core.RequestEvent) error {
 		return e.InternalServerError("Could not load push latencies.", nil)
 	}
 	ps := providers(e.App)
-	return e.JSON(http.StatusOK, map[string]any{"windowSeconds": 86400, "receiptCoverage": "opt-in app reports; missing is unknown", "items": items, "providerAcceptanceLatency": values, "dispatchPaused": dispatchPaused(e.App), "transports": map[string]bool{"web": true, "fcm": ps.fcm != nil, "apns": ps.apns != nil, "unifiedpush": strings.TrimSpace(os.Getenv("NB_PUSH_UNIFIED_ORIGINS")) != ""}})
+	projectAPNS := 0
+	if projectID != "" && len(storageKey(e.App)) == 32 {
+		if err := e.App.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM ` + apnsSlotTable + ` s JOIN ` + messagingApps + ` a ON a.id=s.app_id WHERE a.project={:project})`).Bind(p).Row(&projectAPNS); err != nil {
+			return e.InternalServerError("Could not load project transport status.", nil)
+		}
+	}
+	return e.JSON(http.StatusOK, map[string]any{"windowSeconds": 86400, "receiptCoverage": "opt-in app reports; missing is unknown", "items": items, "providerAcceptanceLatency": values, "dispatchPaused": dispatchPaused(e.App), "transports": map[string]bool{"web": true, "fcm": ps.fcm != nil, "apns": ps.apns != nil || projectAPNS > 0, "unifiedpush": strings.TrimSpace(os.Getenv("NB_PUSH_UNIFIED_ORIGINS")) != ""}})
 }

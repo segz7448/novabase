@@ -119,21 +119,22 @@ func newFCM(client *http.Client, path, project string) (*fcmProvider, error) {
 	}}, nil
 }
 
+func apnsBase(environment string) string {
+	if environment == "sandbox" {
+		return "https://api.sandbox.push.apple.com"
+	}
+	return "https://api.push.apple.com"
+}
 func newAPNS(client *http.Client, path, team, keyID, topic, environment string) (*apnsProvider, error) {
-	if !nativeID.MatchString(team) || !nativeID.MatchString(keyID) || !nativeID.MatchString(topic) {
-		return nil, errors.New("invalid APNs team/key ID/topic")
-	}
-	base := "https://api.push.apple.com"
-	switch environment {
-	case "production":
-	case "sandbox":
-		base = "https://api.sandbox.push.apple.com"
-	default:
-		return nil, errors.New("explicit APNs sandbox or production environment is required")
-	}
 	b, err := readKeyFile(path)
 	if err != nil {
 		return nil, err
+	}
+	return apnsWithKey(client, b, team, keyID, topic, environment)
+}
+func apnsWithKey(client *http.Client, b []byte, team, keyID, topic, environment string) (*apnsProvider, error) {
+	if !nativeID.MatchString(team) || !nativeID.MatchString(keyID) || !nativeID.MatchString(topic) || !validAPNSEnv(environment) {
+		return nil, errors.New("invalid APNs team/key ID/topic/environment")
 	}
 	block, _ := pem.Decode(b)
 	if block == nil {
@@ -144,7 +145,7 @@ func newAPNS(client *http.Client, path, team, keyID, topic, environment string) 
 	if err != nil || !ok || key.Curve.Params().Name != "P-256" {
 		return nil, errors.New("expected APNs P-256 PKCS8 key")
 	}
-	return &apnsProvider{client: client, base: base, team: team, keyID: keyID, topic: topic, key: key}, nil
+	return &apnsProvider{client: client, base: apnsBase(environment), team: team, keyID: keyID, topic: topic, key: key}, nil
 }
 
 func (p *fcmProvider) bearer(ctx context.Context) (string, error) {
@@ -205,11 +206,12 @@ type nativeDevice struct {
 	Target   string `db:"target" json:"-"`
 	Profile  string `db:"profile" json:"-"`
 	Created  int64  `db:"created" json:"createdMs"`
+	AppID    string `db:"app_id" json:"appId,omitempty"`
 }
 
 func transmitNative(ctx context.Context, app core.App, row claim, params dbx.Params, content map[string]json.RawMessage, opt SendOptions) DeliveryResult {
 	var d nativeDevice
-	err := app.DB().NewQuery(`SELECT id,provider,target,profile,created FROM ` + deviceTable + ` WHERE id={:id} AND auth={:c} AND recipient={:r}`).Bind(params).One(&d)
+	err := app.DB().NewQuery(`SELECT id,provider,target,profile,created,app_id FROM ` + deviceTable + ` WHERE id={:id} AND auth={:c} AND recipient={:r}`).Bind(params).One(&d)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeliveryResult{Status: StatusGone, Error: "installation no longer registered"}
 	}
@@ -217,7 +219,13 @@ func transmitNative(ctx context.Context, app core.App, row claim, params dbx.Par
 		return DeliveryResult{Status: StatusFailed, Error: "could not load installation", retry: true}
 	}
 	ps := providers(app)
-	if !nativeAuth(app, user{row.Auth, row.Recipient}, ps) || ps.profile(d.Provider) != d.Profile {
+	apns := ps.apns
+	if d.Provider == "apns" && strings.HasPrefix(d.Profile, apnsProfilePrefix) {
+		apns, err = slotFromProfile(app, d.AppID, d.Profile, row.Auth)
+		if err != nil {
+			return DeliveryResult{Status: StatusFailed, Error: "iOS app transport disabled or credential cannot be opened"}
+		}
+	} else if !nativeAuth(app, user{row.Auth, row.Recipient}, ps) || ps.profile(d.Provider) != d.Profile {
 		return DeliveryResult{Status: StatusFailed, Error: "installation transport profile disabled or changed"}
 	}
 	if decoded, err := base64.StdEncoding.DecodeString(d.Target); err != nil || len(decoded) < 29 {
@@ -232,7 +240,7 @@ func transmitNative(ctx context.Context, app core.App, row claim, params dbx.Par
 	case "fcm":
 		return ps.fcm.send(ctx, string(plaintext), content, opt)
 	case "apns":
-		return ps.apns.send(ctx, string(plaintext), content, opt, row.Expires, row.ID)
+		return apns.send(ctx, string(plaintext), content, opt, row.Expires, row.ID)
 	}
 	return DeliveryResult{Status: StatusFailed, Error: "transport is not configured"}
 }
@@ -322,7 +330,11 @@ func (p *fcmProvider) send(ctx context.Context, target string, content map[strin
 }
 
 func (p *apnsProvider) send(ctx context.Context, target string, content map[string]json.RawMessage, opt SendOptions, expires int64, id string) DeliveryResult {
-	bearer, err := p.bearer()
+	bearer := ""
+	var err error
+	if p.key != nil {
+		bearer, err = p.bearer()
+	}
 	if err != nil {
 		return DeliveryResult{Status: StatusFailed, Error: "could not sign APNs provider token"}
 	}
@@ -350,7 +362,9 @@ func (p *apnsProvider) send(ctx context.Context, target string, content map[stri
 		return DeliveryResult{Status: StatusFailed, Error: "invalid APNs request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "bearer "+bearer)
+	if bearer != "" {
+		req.Header.Set("Authorization", "bearer "+bearer)
+	}
 	req.Header.Set("apns-topic", p.topic)
 	req.Header.Set("apns-push-type", "alert")
 	priority := "5"

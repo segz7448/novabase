@@ -8,28 +8,32 @@ const fileNames = {
     ios: "NovaBaseService-Info.plist",
 };
 const setupSnippet = {
-    web: `import config from './novabase-config.json' with { type: 'json' };
-import { initializeNovaBase } from '/_/novabase/project.mjs';
-const nova = initializeNovaBase(config);
+    web: `// Paste novaBaseConfig from step 1. Import initializeNovaBase using step 2.
+const nova = initializeNovaBase(novaBaseConfig);
+// Reuse the initialized client for auth, records, file URLs and realtime setup.
 // Once your app user signs in, bind their normal NovaBase token:
 nova.setAuthToken(appUserToken);
-// Call inside the user's Enable notifications button handler:
-const push = nova.messaging();
-await push.subscribe();`,
+// Optional: call inside the user's Enable notifications button handler:
+await nova.messaging().subscribe();`,
     android: `// In app assets: novabase-services.json. You still need a user and provider token.
 val cfg = org.json.JSONObject(context.assets.open("novabase-services.json").bufferedReader().use { it.readText() })
 val project = cfg.getJSONObject("project_info")
 val client = cfg.getJSONArray("client").getJSONObject(0)
+val publicKey = client.getJSONArray("api_key").getJSONObject(0).getString("current_key")
 val endpoint = java.net.URL(project.getString("server_url") + client.getJSONObject("services").getString("device"))
 val body = org.json.JSONObject()
     .put("appId", client.getJSONObject("client_info").getString("app_id"))
     .put("provider", "fcm")
     .put("token", providerDeviceToken)
     .put("installationSecret", installationSecret)
-// In a worker: POST body as application/json to endpoint with Authorization: appUserToken.`,
+// In a worker, POST the JSON to endpoint. Include headers:
+// Authorization: appUserToken
+// X-NovaBase-Client-Key: publicKey
+// Content-Type: application/json`,
     ios: `import Foundation
 struct NovaBaseBootstrap: Decodable {
-    let PROJECT_ID: String, APP_ID: String, SERVER_URL: String, DEVICE_PATH: String
+    let PROJECT_ID: String, NOVABASE_APP_ID: String, SERVER_URL: String, DEVICE_PATH: String
+    let PUBLIC_CLIENT_KEY: String
 }
 let file = Bundle.main.url(forResource: "NovaBaseService-Info", withExtension: "plist")!
 let cfg = try PropertyListDecoder().decode(NovaBaseBootstrap.self, from: Data(contentsOf: file))
@@ -37,9 +41,10 @@ let endpoint = URL(string: cfg.SERVER_URL + cfg.DEVICE_PATH)!
 var request = URLRequest(url: endpoint)
 request.httpMethod = "POST"
 request.setValue(appUserToken, forHTTPHeaderField: "Authorization")
+request.setValue(cfg.PUBLIC_CLIENT_KEY, forHTTPHeaderField: "X-NovaBase-Client-Key")
 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 request.httpBody = try JSONSerialization.data(withJSONObject: [
-    "appId": cfg.APP_ID, "provider": "apns", "token": deviceTokenHex,
+    "appId": cfg.NOVABASE_APP_ID, "provider": "apns", "environment": apnsEnvironment, "token": deviceTokenHex,
     "installationSecret": installationSecret
 ])
 let (receipt, response) = try await URLSession.shared.data(for: request)
@@ -150,6 +155,7 @@ export function messagingProjects() {
             const nav = t.div({ className: "nb-msg-tabs", ariaLabel: "Project sections" });
             const sections = {
                 overview: overview,
+                general: generalSettings,
                 settings: messagingSettings,
                 credentials,
                 messaging: () => area.replaceChildren(pushAdmin(project)),
@@ -160,10 +166,13 @@ export function messagingProjects() {
                 sections[name](area, project, apps);
             }
             for (
-                const [id, label] of [["overview", "Project overview"], ["settings", "Messaging settings"], [
-                    "credentials",
-                    "Server credentials",
-                ], ["messaging", "Messaging"]]
+                const [id, label] of [
+                    ["overview", "Project overview"],
+                    ["general", "General settings"],
+                    ["settings", "Messaging settings"],
+                    ["credentials", "Service accounts"],
+                    ["messaging", "Messaging"],
+                ]
             ) {
                 const tab = button(label, () => view(id));
                 tab.dataset.view = id;
@@ -171,7 +180,7 @@ export function messagingProjects() {
             }
             screen.replaceChildren(
                 button("All projects", projectList),
-                hero("PROJECT", project.name, `Project ID: ${project.id}`),
+                hero("PROJECT", project.name, `Project ID: ${project.id} · Project number: ${project.projectNumber}`),
                 nav,
                 area,
             );
@@ -226,9 +235,56 @@ export function messagingProjects() {
             card("Registered apps", connected),
         );
     }
+    function generalSettings(root, project, apps) {
+        const list = apps.length
+            ? t.ul(
+                {},
+                ...apps.map(m =>
+                    t.li(
+                        { className: "nb-msg-project-app" },
+                        t.div(
+                            {},
+                            t.strong({}, m.name),
+                            text(
+                                `${platformName[m.platform]} · ${m.identifier || m.id}${
+                                    m.storeId ? " · App Store ID " + m.storeId : ""
+                                }`,
+                            ),
+                        ),
+                        button(
+                            m.platform === "web" || m.platform === "pwa"
+                                ? "View and copy Web config"
+                                : "Re-download configuration",
+                            () => showApp(root, project, m, () => generalSettings(root, project, apps)),
+                        ),
+                    )
+                ),
+            )
+            : text("No apps registered. Use Project overview to add one.");
+        root.replaceChildren(
+            card(
+                "Project information",
+                label("Project ID", readonly("Project ID", project.id)),
+                label("Project number", readonly("Project number", project.projectNumber)),
+                label("Public client key", readonly("Public client key", project.publicClientKey)),
+            ),
+            card(
+                "Your registered apps",
+                text("Open an app to retrieve its public configuration and SDK setup again."),
+                list,
+            ),
+        );
+    }
+    function readonly(name, value) {
+        const el = field(name, value);
+        el.readOnly = true;
+        return el;
+    }
     function registerApp(root, project, apps, platform) {
-        const name = field("App name", "", "Order updates");
-        const id = field("App ID", "", "com.example.orders");
+        const name = field("App nickname", "", "Order updates");
+        const idLabel = platform === "android" ? "Android package name" : "Apple bundle ID";
+        const id = field(idLabel, "", "com.example.orders");
+        const store = field("App Store ID", "", "Optional, e.g. 1234567890");
         const result = status();
         const pwa = t.input({ type: "checkbox" });
         const submit = button("Register app", async () => {
@@ -237,8 +293,9 @@ export function messagingProjects() {
                 const m = await api(path(project.id) + "/apps", {
                     method: "POST",
                     body: {
-                        id: id.value.trim(),
                         name: name.value.trim(),
+                        ...(platform !== "web" ? { id: id.value.trim() } : {}),
+                        ...(platform === "ios" ? { storeId: store.value.trim() } : {}),
                         platform: platform === "web" && pwa.checked ? "pwa" : platform,
                     },
                 });
@@ -253,20 +310,19 @@ export function messagingProjects() {
             card(
                 "Register " + platformName[platform] + " app",
                 text(
-                    platform === "android"
-                        ? "Use your Android application package name for the app ID."
-                        : platform === "ios"
-                        ? "Use the exact iOS bundle ID for the app ID."
-                        : "Choose a stable identifier for this web app.",
+                    platform === "web"
+                        ? "Give the Web app a nickname. NovaBase creates its public app ID."
+                        : "Use the exact identifier from your native app project.",
                 ),
-                label("App name", name),
-                label("App ID", id),
+                ...(platform !== "web" ? [label(idLabel, id)] : []),
+                label(platform === "web" ? "App nickname" : "App nickname (optional)", name),
+                ...(platform === "ios" ? [label("App Store ID (optional)", store)] : []),
                 ...(platform === "web" ? [t.label({ className: "nb-msg-option" }, pwa, "Installable PWA")] : []),
                 submit,
                 result,
             ),
         );
-        name.focus();
+        (platform === "web" ? name : id).focus();
     }
     function showApp(root, project, m, back) {
         const current = status();
@@ -277,9 +333,10 @@ export function messagingProjects() {
             ? (m.platform === "android"
                 ? "Add the JSON file to your app assets. If you use the optional FCM adapter, your Android app also needs its own provider registration. For UnifiedPush, register via your distributor and NovaBase subscription path."
                 : "Add the plist to your app target and enable Push Notifications. Register with the app user's token after the OS gives you an APNs device token.")
-            : "Save the JSON to your project and serve your app on the NovaBase origin. Initialize the client before prompting for notification permission; the service worker retrieves the project's current public key.";
+            : "Copy this config object into your app. It initializes NovaBase auth, storage, realtime and optional messaging. Web Push uses a same-origin service worker and the project’s current public key.";
         const configURL = "/api/novabase/push" + path(project.id) + "/apps/" + slug(m.id) + "/config";
         const configText = t.pre({ className: "nb-msg-snippet" }, "Loading config…");
+        const sdkHost = t.pre({ className: "nb-msg-snippet" }, "Loading SDK instructions…");
         let publicFile;
         const retrieve = async () => {
             const response = await fetch(configURL, {
@@ -292,7 +349,12 @@ export function messagingProjects() {
             }
             const raw = await response.text();
             publicFile = m.platform === "ios" ? raw : JSON.stringify(JSON.parse(raw), null, 2) + "\n";
-            configText.textContent = publicFile;
+            configText.textContent = native ? publicFile : "const novaBaseConfig = " + publicFile.trim() + ";";
+            if (!native) {
+                const origin = JSON.parse(publicFile).serverUrl;
+                sdkHost.textContent =
+                    `npm install ${origin}/_/novabase/novabase-client.tgz\nimport { initializeNovaBase } from '@novabase/client';\n\n// Or import from your NovaBase CDN/module URL:\nimport { initializeNovaBase } from '${origin}/_/novabase/project.mjs';`;
+            }
             return publicFile;
         };
         async function copy(value, notice) {
@@ -328,10 +390,14 @@ export function messagingProjects() {
                 text(details),
                 t.div(
                     { className: "nb-msg-actions" },
-                    download,
-                    button("Copy configuration", async () => {
+                    ...(native ? [download] : []),
+                    button(native ? "Copy configuration" : "Copy Web config object", async () => {
                         try {
-                            await copy(publicFile || await retrieve(), "Public configuration copied.");
+                            const raw = publicFile || await retrieve();
+                            await copy(
+                                native ? raw : "const novaBaseConfig = " + raw.trim() + ";",
+                                "Public configuration copied.",
+                            );
                         } catch (err) {
                             current.textContent = error(err);
                         }
@@ -341,7 +407,21 @@ export function messagingProjects() {
                 current,
             ),
             card(
-                "2. Initialize NovaBase",
+                "2. Add the SDK",
+                native
+                    ? text(
+                        "Add the file to the native app bundle. The snippet below uses the platform's SDK and standard HTTPS networking; no third-party client is bundled by NovaBase.",
+                    )
+                    : t.div(
+                        {},
+                        text(
+                            "Choose the self-hosted npm package or the browser module. Both come from your NovaBase server; no public package registry is needed.",
+                        ),
+                        sdkHost,
+                    ),
+            ),
+            card(
+                "3. Initialize NovaBase",
                 t.pre({ className: "nb-msg-snippet" }, snippet),
                 button("Copy initialization snippet", () => copy(snippet, "Initialization snippet copied.")),
             ),
@@ -350,9 +430,9 @@ export function messagingProjects() {
         retrieve().catch(err => {
             configText.textContent = error(err);
         });
-        download.focus();
+        if (native) download.focus();
     }
-    function messagingSettings(root, project) {
+    function messagingSettings(root, project, apps) {
         const notification = status();
         const rawKey = field("Project VAPID public key", project.vapidPublicKey);
         rawKey.readOnly = true;
@@ -364,7 +444,7 @@ export function messagingProjects() {
         ], [
             "apns",
             "iOS transport",
-            "Install the APNs .p8 file on the host. Set NB_PUSH_APNS_KEY_FILE, NB_PUSH_APNS_TEAM, NB_PUSH_APNS_KEY_ID, NB_PUSH_APNS_TOPIC and NB_PUSH_APNS_ENV.",
+            "Configure a development or production slot for each registered iOS app below. Existing environment-configured host accounts remain supported.",
         ], [
             "unifiedpush",
             "UnifiedPush",
@@ -402,7 +482,7 @@ export function messagingProjects() {
                         ),
                     );
                 }
-                for (const [name, node] of states) node.textContent = transports[name] ? "Configured on host" : "Off";
+                for (const [name, node] of states) node.textContent = transports[name] ? "Configured" : "Off";
                 notification.textContent = dispatchPaused
                     ? "Dispatch is paused."
                     : "Native settings belong to the server; provider private keys never enter the client config.";
@@ -416,6 +496,7 @@ export function messagingProjects() {
                 text(
                     "This project's public key is used by its browser service worker. Signing keys remain on the server.",
                 ),
+                label("Sender ID (project number)", readonly("Sender ID (project number)", project.projectNumber)),
                 label("Project VAPID public key", rawKey),
                 t.div(
                     { className: "nb-msg-actions" },
@@ -427,7 +508,7 @@ export function messagingProjects() {
                             notification.textContent = "Select and copy the public key.";
                         }
                     }),
-                    button("Rotate project key", async () => {
+                    button("Generate new Web Push key pair", async () => {
                         if (
                             !confirm(
                                 "Rotate this project's key? Existing subscriptions keep their original signing key.",
@@ -452,6 +533,7 @@ export function messagingProjects() {
                 button("Refresh host status", refresh),
             ),
             blocks,
+            apnsSetup(project, apps, refresh),
             card(
                 "Project activity · past 24 hours",
                 text("App reports are opt-in. Missing observations mean unknown."),
@@ -459,6 +541,143 @@ export function messagingProjects() {
             ),
         );
         void refresh();
+    }
+    function apnsSetup(project, apps, refreshTransportStatus) {
+        const ios = apps.filter(app => app.platform === "ios");
+        const pane = t.div({ className: "nb-msg" });
+        if (!ios.length) {
+            return card(
+                "Apple APNs configuration",
+                text("Register an iOS app to configure its Apple Push Authentication Key or Certificate."),
+            );
+        }
+        const picker = t.select(
+            { className: "studio-input", ariaLabel: "iOS app for APNs" },
+            ...ios.map(app => t.option({ value: app.id }, `${app.name} · ${app.identifier}`)),
+        );
+        const result = status();
+        const controls = t.div({ className: "nb-msg-grid" });
+        const address = (id) => path(project.id) + "/apps/" + slug(id) + "/apns";
+        async function show() {
+            const id = picker.value;
+            controls.replaceChildren();
+            try {
+                const { items, storageReady } = await api(address(id));
+                if (id !== picker.value) return;
+                for (const env of ["sandbox", "production"]) {
+                    const entries = [];
+                    for (const kind of ["key", "certificate"]) {
+                        const saved = items.find(i => i.environment === env && i.kind === kind);
+                        const credentialLabel = kind === "key" ? "APNs Authentication Key" : "APNs Certificate";
+                        const file = t.input({
+                            type: "file",
+                            ariaLabel: credentialLabel + " file",
+                            accept: kind === "key" ? ".p8,.pem" : ".p12,.pfx,.pem",
+                        });
+                        const team = field("Team ID"), keyID = field("Key ID");
+                        const password = t.input({
+                            type: "password",
+                            ariaLabel: "Certificate password",
+                            autocomplete: "off",
+                            className: "studio-input",
+                        });
+                        const save = button("Save " + credentialLabel, async () => {
+                            const selected = file.files[0];
+                            if (!selected || selected.size > 65536) {
+                                result.textContent = "Choose the appropriate credential file (64 KB maximum).";
+                                return;
+                            }
+                            if (
+                                saved
+                                && !confirm(
+                                    "Replace this server-only APNs credential? New sends will use the replacement.",
+                                )
+                            ) return;
+                            save.disabled = true;
+                            try {
+                                const buffer = new Uint8Array(await selected.arrayBuffer());
+                                let raw = "";
+                                for (const byte of buffer) raw += String.fromCharCode(byte);
+                                await api(address(id) + "/" + env + "/" + kind, {
+                                    method: "PUT",
+                                    body: {
+                                        data: btoa(raw),
+                                        teamId: team.value.trim(),
+                                        keyId: keyID.value.trim(),
+                                        password: password.value,
+                                    },
+                                });
+                                file.value = "";
+                                password.value = "";
+                                result.textContent =
+                                    "Credential saved on the server. Private content is never returned.";
+                                await show();
+                                await refreshTransportStatus();
+                            } catch (err) {
+                                result.textContent = error(err);
+                            } finally {
+                                save.disabled = !storageReady;
+                            }
+                        }, true);
+                        save.disabled = !storageReady;
+                        entries.push(
+                            t.div(
+                                { className: "nb-msg-slot" },
+                                t.h4({}, credentialLabel),
+                                text(
+                                    saved
+                                        ? ("Installed" + (saved.keyId ? " · Key ID " + saved.keyId : ""))
+                                        : "Not configured",
+                                ),
+                                label("Credential file", file),
+                                ...(kind === "key"
+                                    ? [label("Key ID", keyID), label("Team ID", team)]
+                                    : [label("Certificate password (if needed)", password)]),
+                                t.div(
+                                    { className: "nb-msg-actions" },
+                                    save,
+                                    ...(saved
+                                        ? [button("Remove credential", async () => {
+                                            if (
+                                                !confirm("Remove this APNs credential from the selected environment?")
+                                            ) return;
+                                            try {
+                                                await api(address(id) + "/" + env + "/" + kind, { method: "DELETE" });
+                                                result.textContent = "Credential removed.";
+                                                await show();
+                                                await refreshTransportStatus();
+                                            } catch (err) {
+                                                result.textContent = error(err);
+                                            }
+                                        })]
+                                        : []),
+                                ),
+                            ),
+                        );
+                    }
+                    controls.append(card(env === "sandbox" ? "Development (sandbox)" : "Production", ...entries));
+                }
+                if (!storageReady) {
+                    result.textContent =
+                        "Set the 32-byte push storage encryption key on the host to enable these uploads.";
+                }
+            } catch (err) {
+                result.textContent = error(err);
+            }
+        }
+        picker.onchange = () => {
+            result.textContent = "";
+            void show();
+        };
+        pane.append(label("iOS app", picker), result, controls);
+        void show();
+        return card(
+            "Apple APNs configuration",
+            text(
+                "Manage separate credentials per iOS app and environment. A signing key takes priority over a certificate when both are installed. Private material is encrypted on your NovaBase host.",
+            ),
+            pane,
+        );
     }
     function credentials(root, project) {
         const name = field("Credential name", "", "Order backend");
@@ -510,7 +729,16 @@ export function messagingProjects() {
                 result.textContent = error(err);
             }
         }
-        const issue = button("Create server credential", async () => {
+        const warning = t.dialog({ className: "nb-msg-dialog", ariaLabel: "Generate a server-only private key" });
+        const issue = button("Generate new private key", () => {
+            if (!name.value.trim()) {
+                result.textContent = "Enter a credential name first.";
+                return;
+            }
+            warning.showModal();
+        }, true);
+        const generate = button("Confirm and generate", async () => {
+            warning.close();
             issue.disabled = true;
             try {
                 const { key } = await api(endpoint, { method: "POST", body: { name: name.value.trim() } });
@@ -539,6 +767,17 @@ export function messagingProjects() {
                                     result.textContent = "Clipboard blocked. Use Show and copy it before closing.";
                                 }
                             }),
+                            button("Download private key file", () => {
+                                const file = { type: "novabase_messaging_service_account", projectId: project.id, key };
+                                const link = URL.createObjectURL(
+                                    new Blob([JSON.stringify(file, null, 2) + "\n"], { type: "application/json" }),
+                                );
+                                const anchor = t.a({ href: link, download: "novabase-service-account.json" });
+                                issued.append(anchor);
+                                anchor.click();
+                                anchor.remove();
+                                setTimeout(() => URL.revokeObjectURL(link), 1000);
+                            }),
                             button("Show / hide", () => {
                                 sealed.type = sealed.type === "password" ? "text" : "password";
                             }),
@@ -553,14 +792,22 @@ export function messagingProjects() {
                 issue.disabled = false;
             }
         }, true);
+        warning.append(
+            t.h3({}, "Generate a server-only private key"),
+            text(
+                "This key is confidential and cannot be recovered once you close this screen. Store it in your backend secret manager. Do not embed it in client apps or commit it to source control.",
+            ),
+            t.div({ className: "nb-msg-actions" }, button("Cancel", () => warning.close()), generate),
+        );
         root.append(
             card(
-                "Server-only sending credentials",
+                "NovaBase service accounts",
                 text(
                     "Use this optional project-scoped key on your backend to queue a notification. Apps never use this key.",
                 ),
                 label("Credential name", name),
                 issue,
+                warning,
                 result,
                 issued,
                 t.pre(

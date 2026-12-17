@@ -18,6 +18,9 @@ export function initializeNovaBase(config, { fetch: fetcher = globalThis.fetch }
             for (const [k, v] of Object.entries(query)) if (v != null && v !== "") target.searchParams.set(k, String(v));
             const headers = {};
             if (token) headers.Authorization = token;
+            if (config.publicClientKey && (path === config.paths?.subscription || path === config.paths?.device)) {
+                headers["X-NovaBase-Client-Key"] = config.publicClientKey;
+            }
             if (body !== undefined) headers["Content-Type"] = "application/json";
             const response = await fetcher(target, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: "error" });
             if (response.status === 204) return null;
@@ -29,6 +32,8 @@ export function initializeNovaBase(config, { fetch: fetcher = globalThis.fetch }
     return {
         projectId: config.projectId,
         appId: config.appId,
+        projectNumber:config.projectNumber,
+        services:config.services || {},
         client,
         setAuthToken(value) { token = typeof value === "string" ? value : ""; },
         async signIn(identity, password) {

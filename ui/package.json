@@ -4,7 +4,7 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "dprint fmt && vite build",
+        "build": "dprint fmt && node scripts/pack-client.mjs && vite build",
         "test:dashboard": "node tests/dashboard-smoke.mjs"
     },
     "dependencies": {

@@ -218,7 +218,7 @@ func getAudience(app core.App, in campaignInput) (audience, error) {
 		params["apns"] = ""
 	}
 	sqlQuery := `SELECT d.* FROM ` + installations + ` d WHERE d.auth={:collection} AND d.provider IN (` + strings.Join(selectProviders, ",") + `)` + where + `
-  AND (d.provider NOT IN ('fcm','apns') OR (d.provider='fcm' AND profile={:fcm} AND {:fcm}!='') OR (d.provider='apns' AND profile={:apns} AND {:apns}!=''))
+  AND (d.provider NOT IN ('fcm','apns') OR (d.provider='fcm' AND profile={:fcm} AND {:fcm}!='') OR (d.provider='apns' AND ((profile={:apns} AND {:apns}!='') OR EXISTS(SELECT 1 FROM ` + apnsSlotTable + ` a WHERE a.app_id=d.app_id AND d.profile='project-apns:'||d.app_id||':'||a.environment))))
   ORDER BY d.id LIMIT {:limit}`
 	if err := app.DB().NewQuery(sqlQuery).Bind(params).All(&rows); err != nil {
 		return a, err
@@ -617,6 +617,7 @@ func clientConfigHTTP(e *core.RequestEvent) error {
 const inboxBase = "/api/novabase/inbox"
 
 type messagingApp struct {
+	StoreID    string `db:"store_id" json:"storeId,omitempty"`
 	Identifier string `db:"platform_identifier" json:"identifier,omitempty"`
 	Project    string `db:"project" json:"projectId,omitempty"`
 	ID         string `db:"id" json:"id"`
@@ -628,7 +629,7 @@ type messagingApp struct {
 
 func loadMessagingApp(app core.App, id string) (messagingApp, error) {
 	var out messagingApp
-	err := app.DB().NewQuery(`SELECT id,name,auth,platform,created,project,platform_identifier FROM ` + messagingApps + ` WHERE id={:id}`).Bind(dbx.Params{"id": id}).One(&out)
+	err := app.DB().NewQuery(`SELECT id,name,auth,platform,created,project,platform_identifier,store_id FROM ` + messagingApps + ` WHERE id={:id}`).Bind(dbx.Params{"id": id}).One(&out)
 	return out, err
 }
 func validAppBinding(app core.App, id, collection, provider string) bool {
@@ -654,10 +655,29 @@ func validAppBinding(app core.App, id, collection, provider string) bool {
 }
 func createMessagingAppHTTP(e *core.RequestEvent) error {
 	var in messagingApp
-	if e.BindBody(&in) != nil || !nativeID.MatchString(in.ID) || len(strings.TrimSpace(in.Name)) == 0 || len(in.Name) > 100 || !(in.Platform == "web" || in.Platform == "pwa" || in.Platform == "android" || in.Platform == "ios") {
-		return e.BadRequestError("Pass the app ID, name, platform, and auth collection.", nil)
+	if e.BindBody(&in) != nil || len(in.Name) > 100 || !(in.Platform == "web" || in.Platform == "pwa" || in.Platform == "android" || in.Platform == "ios") {
+		return e.BadRequestError("Choose a supported app platform.", nil)
 	}
+	in.Name = strings.TrimSpace(in.Name)
 	in.Project = e.Request.PathValue("project")
+	if in.Project == "" && (!nativeID.MatchString(in.ID) || in.Name == "") {
+		return e.BadRequestError("Pass the app identifier and name.", nil)
+	}
+	if in.Project != "" && (in.Platform == "web" || in.Platform == "pwa") && in.ID == "" {
+		in.ID = "web_" + newID()
+	}
+	if !nativeID.MatchString(in.ID) {
+		return e.BadRequestError("Pass a valid app identifier.", nil)
+	}
+	if in.Name == "" {
+		if in.Platform == "web" || in.Platform == "pwa" {
+			return e.BadRequestError("Choose a nickname for the web app.", nil)
+		}
+		in.Name = in.ID
+	}
+	if in.StoreID != "" && (in.Platform != "ios" || !iosStoreID.MatchString(in.StoreID)) {
+		return e.BadRequestError("The optional App Store ID must consist of digits.", nil)
+	}
 	if in.Project != "" {
 		if in.Platform == "android" && !androidIdentifier.MatchString(in.ID) {
 			return e.BadRequestError("Use the Android application package name, such as com.example.app.", nil)
@@ -680,7 +700,7 @@ func createMessagingAppHTTP(e *core.RequestEvent) error {
 	in.Auth = col.Id
 	in.Created = time.Now().UnixMilli()
 	in.Name = strings.TrimSpace(in.Name)
-	res, err := e.App.DB().NewQuery(`INSERT OR IGNORE INTO ` + messagingApps + `(id,name,auth,platform,created,project,platform_identifier) VALUES({:id},{:name},{:auth},{:platform},{:created},{:project},{:identifier})`).Bind(dbx.Params{"id": in.ID, "name": in.Name, "auth": in.Auth, "platform": in.Platform, "created": in.Created, "project": in.Project, "identifier": in.Identifier}).Execute()
+	res, err := e.App.DB().NewQuery(`INSERT OR IGNORE INTO ` + messagingApps + `(id,name,auth,platform,created,project,platform_identifier,store_id) VALUES({:id},{:name},{:auth},{:platform},{:created},{:project},{:identifier},{:store})`).Bind(dbx.Params{"id": in.ID, "name": in.Name, "auth": in.Auth, "platform": in.Platform, "created": in.Created, "project": in.Project, "identifier": in.Identifier, "store": in.StoreID}).Execute()
 	if err != nil {
 		return e.InternalServerError("Could not create messaging app.", nil)
 	}
@@ -692,7 +712,7 @@ func createMessagingAppHTTP(e *core.RequestEvent) error {
 func listMessagingAppsHTTP(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	rows := []messagingApp{}
-	if err := e.App.DB().NewQuery(`SELECT id,name,auth,platform,created,project,platform_identifier FROM ` + messagingApps + ` WHERE ({:project}='' OR project={:project}) ORDER BY created DESC,id LIMIT 200`).Bind(dbx.Params{"project": e.Request.URL.Query().Get("project")}).All(&rows); err != nil {
+	if err := e.App.DB().NewQuery(`SELECT id,name,auth,platform,created,project,platform_identifier,store_id FROM ` + messagingApps + ` WHERE ({:project}='' OR project={:project}) ORDER BY created DESC,id LIMIT 200`).Bind(dbx.Params{"project": e.Request.URL.Query().Get("project")}).All(&rows); err != nil {
 		return e.InternalServerError("Could not list messaging apps.", nil)
 	}
 	return e.JSON(200, map[string]any{"items": rows})

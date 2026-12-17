@@ -6,33 +6,38 @@ Start in **Studio > Access > Projects**. Create a project, open **Project overvi
 
 1. Set the NovaBase public **App URL** in Settings. Use HTTPS in production or loopback HTTP in development.
 2. Create a project and choose the app auth collection. In its overview, register the platforms you need. Use the exact Android package or iOS bundle ID. For a PWA pick **Web**, then mark it installable.
-3. Download the file for each registered app and use its initialization snippet:
+3. Copy the Web config object or download the native app file, add the SDK or platform setup, then initialize. Open **General settings** to copy or re-download the configuration for existing apps.
 
 | Platform | File | What it contains |
 | --- | --- | --- |
-| Web / PWA | `novabase-config.json` | Project/app IDs, NovaBase URL, auth collection and public API paths. The Web bootstrap module is served at `/_/novabase/project.mjs`. |
-| Android | `novabase-services.json` | `project_info`, `client_info` (including Android package and NovaBase app ID), and service paths. Place it in the app assets. |
-| iOS | `NovaBaseService-Info.plist` | Native property list with project/app IDs, bundle ID, URL and service paths. Add it to the app target. |
+| Web / PWA | Copyable JavaScript object | Project number, project/app IDs, auth domain, NovaBase URL, public client key, sender ID, storage URL and public API paths. The Web bootstrap module is served at `/_/novabase/project.mjs`. |
+| Android | `novabase-services.json` | `project_info`, client entries with nested Android package info, empty `oauth_client` (NovaBase OAuth settings stay on the server), a public key record, service paths and a format version. Place it in the app assets. |
+| iOS | `NovaBaseService-Info.plist` | Native property list with project number, IDs, bundle ID, sender ID, public client key, flags, URL and service paths. Add it to the app target. |
+
+The sender ID is NovaBase's project number. The `nbpub_` client key can detect accidentally mixed project files on registration; it is not authentication or send permission. `storageBucket` is empty/null because these projects use NovaBase's configured file endpoint, not a separately provisioned public cloud bucket. `storageUrl` points to that real endpoint. Provider-specific OAuth, analytics, ads and app-invite integrations are not activated by the project file. Web also offers a copy-ready JavaScript config object.
 
 These are **public client settings**. Do not add server sending credentials, signed-in user tokens, VAPID private keys, Firebase service accounts or Apple `.p8` files. A NovaBase config does not activate Firebase or Apple by itself. On sign-in, the app still needs its own NovaBase user authentication. When it opts in to push, Android and iOS also need the ordinary platform registration, notification permission and device token. UnifiedPush instead needs a compatible distributor and connector. Web Push runs on the NovaBase origin using that project's public VAPID key and service worker. Only one root-scope service worker controls a given browser origin; use separate app origins or your own scoped integration if several web apps need independent browser subscriptions.
 
 ```js
-import cfg from './novabase-config.json' with { type: 'json' };
 import { initializeNovaBase } from '/_/novabase/project.mjs';
-const nova = initializeNovaBase(cfg);
+// Paste novaBaseConfig from General settings or app registration.
+const nova = initializeNovaBase(novaBaseConfig);
 // Once the user signs in through your app:
 nova.setAuthToken(appUserToken);
 // Call from the user's Enable notifications button:
 await nova.messaging().subscribe();
 ```
 
+For bundled Web apps, install `npm install https://YOUR_NOVABASE_HOST/_/novabase/novabase-client.tgz` and import from `@novabase/client`. This is served by your own NovaBase host, not a public npm registry. The `/_/novabase/project.mjs` URL is the browser module alternative. Raw config can be copied independently. The admin export endpoint still accepts Web config reads for tooling.
+
 `initializeNovaBase` also provides an optional password sign-in helper or accepts an app token from another NovaBase auth method. The app config is reusable for normal NovaBase API calls such as the inbox, not just enabling push. The administrative equivalents are `POST /api/novabase/push/projects`, `POST /api/novabase/push/projects/{project}/apps` and `GET /api/novabase/push/projects/{project}/apps/{app}/config`. The older host-level `/apps` and `/client-config` routes still support legacy app setups.
 
 ## Set up Messaging separately
 
 - **Messaging settings** shows the project **public** VAPID key and supports project-scoped rotation. New Web Push registrations use the current key; old registered endpoints keep their original signing key until the client renews. Legacy apps still use the host-level key. Keep the SQLite database and its backups private.
-- **Optional mobile transports** are off by default. APNs and FCM credential files remain on the NovaBase host; the settings screen reports whether they're configured. Use host environment settings to enable them, scope native push to the app auth collection, and provide the native token storage key. The optional UnifiedPush route needs only an approved public distributor. No third-party server credential is accepted in a client manifest or stored in the web dashboard. See [native transports](native-notification-transports.md).
-- **Server credentials** can issue a project-scoped NovaBase sending key independently of any provider credential. Keep it in your backend secret manager. It allows only `POST /api/novabase/push/projects/{project}/send` for an app in that project, not administration, data reads, or other projects. Send the key in `X-NovaBase-Messaging-Key`, a retry-stable `Idempotency-Key`, and `{ "appId": "APP_ID", "recipient": "USER_RECORD_ID", "message": { "title": "…" } }`. NovaBase stores only its hash. Copy it when issued; it cannot be recovered through the listing endpoint. Revoke it from Studio when displaced or compromised. Revocation stops new sends, not requests already queued. Use HTTPS and redact this header from reverse-proxy and observability logs.
+- **Optional mobile transports** are off by default. Android FCM can be enabled using your own provider key on the host; UnifiedPush instead needs an approved distributor. Neither is required to use NovaBase auth, storage, realtime or the inbox. See [native transports](native-notification-transports.md).
+- **Apple APNs** has separate development and production slots per iOS app. Upload a `.p8` with team/key IDs or a matching `.p12`/PEM certificate and private key. APNs slots require the host's 32-byte push storage key. Files are encrypted on the host and never returned by the API. Select `sandbox` or `production` in the native registration request. A signing key wins if both slots are populated for the same environment. Host-managed APNs settings remain compatible for legacy installations.
+- **Service accounts** can issue a project-scoped NovaBase sending key independently of any provider credential. Keep it in your backend secret manager. It allows only `POST /api/novabase/push/projects/{project}/send` for an app in that project, not administration, data reads, or other projects. Send the key in `X-NovaBase-Messaging-Key`, a retry-stable `Idempotency-Key`, and `{ "appId": "APP_ID", "recipient": "USER_RECORD_ID", "message": { "title": "…" } }`. NovaBase stores only its hash. Generate it only after reading the confidentiality warning. Copy it or download the private service-account file when issued; it cannot be recovered through the listing endpoint. Revoke it from Studio when displaced or compromised. Revocation stops new sends, not requests already queued. Use HTTPS and redact this header from reverse-proxy and observability logs.
 
 ## Optional campaign and installation tools
 
@@ -44,4 +49,4 @@ Delivery results separate transport acceptance, unknown outcome, and opt-in app 
 
 ## What the tests cover
 
-Chrome creates one project, registers all three platforms, downloads and reads all three files, initializes an authenticated Web client from the downloaded settings, and reaches secondary Messaging. Go tests prove project isolation, private-key separation, preserved delivery across VAPID rotation, and server-key scope, replay and revocation. Browser/API tests use disposable local data and provider wire fixtures from the notification suite. They do not send to any real provider or establish any behavior on physical mobile devices.
+Chrome creates one project, registers all three platforms, reads the Web config object and both native downloads, initializes an authenticated Web client, checks project settings and service-account confirmation, and uploads a generated local APNs development fixture. The browser never contacts Apple. Go also verifies encrypted slots, APNs environment binding, and certificate-authenticated HTTP/2 on a local test server. Go tests prove project isolation, private-key separation, preserved delivery across VAPID rotation, and server-key scope, replay and revocation. Browser/API tests use disposable local data and provider wire fixtures from the notification suite. They do not send to any real provider or establish any behavior on physical mobile devices.

@@ -129,6 +129,9 @@ func Register(app core.App) {
 		if err := initProjects(app); err != nil {
 			return err
 		}
+		if err := initAPNSSlots(app); err != nil {
+			return err
+		}
 		configureProviders(app)
 		return nil
 	})
@@ -145,6 +148,7 @@ func Register(app core.App) {
 		registerDeviceRoutes(e)
 		registerCampaignRoutes(e)
 		registerProjectRoutes(e)
+		registerAPNSSlotRoutes(e)
 		e.Router.GET("/nb-push-sw.js", serviceWorkerHTTP)
 		if e.Server != nil {
 			startWorker(e.App)
@@ -256,7 +260,7 @@ func subscribeHTTP(e *core.RequestEvent) error {
 	if in.Provider != "web" && (in.Provider != "unifiedpush" || in.ApplicationServerKey == "" || !allowedDistributor(in.Endpoint)) {
 		return e.BadRequestError("UnifiedPush requires an approved HTTPS distributor and the negotiated VAPID key.", nil)
 	}
-	if !validAppBinding(e.App, in.AppID, who.collection, in.Provider) {
+	if !validAppBinding(e.App, in.AppID, who.collection, in.Provider) || !correctClientKey(e, in.AppID) {
 		return e.BadRequestError("The messaging app does not match the account or transport.", nil)
 	}
 	agent := e.Request.UserAgent()

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createECDH, randomBytes } from "node:crypto";
+import { createECDH, generateKeyPairSync, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -82,7 +82,7 @@ try {
     server = spawn(binary, [`--dir=${db}`, "serve", "--http", `127.0.0.1:${port}`], {
         stdio: "ignore",
         cwd: db,
-        env: { ...process.env, NB_PUSH_PAUSED: "1" },
+        env: { ...process.env, NB_PUSH_PAUSED: "1", NB_PUSH_STORAGE_KEY: randomBytes(16).toString("hex") },
     });
     for (let i = 0; i < 100; i++) {
         try {
@@ -248,27 +248,63 @@ try {
     await screen(desktop, "projects-overview");
     async function addApp(platform, identifier, filename) {
         await desktop.getByRole("button", { name: `Register ${platform} app`, exact: true }).click();
-        await desktop.getByRole("textbox", { name: "App name", exact: true }).fill(`Orders ${platform}`);
-        await desktop.getByRole("textbox", { name: "App ID", exact: true }).fill(identifier);
+        await desktop.getByRole("textbox", { name: "App nickname", exact: true }).fill(`Orders ${platform}`);
+        if (platform !== "Web") {
+            await desktop.getByRole("textbox", {
+                name: platform === "Android" ? "Android package name" : "Apple bundle ID",
+                exact: true,
+            }).fill(identifier);
+        }
+        if (platform === "iOS") {
+            await desktop.getByRole("textbox", { name: "App Store ID", exact: true }).fill("1234567890");
+        }
         await desktop.getByRole("button", { name: "Register app", exact: true }).click();
-        const trigger = desktop.getByRole("button", { name: `Download ${filename}`, exact: true });
-        await trigger.waitFor();
-        const pending = desktop.waitForEvent("download");
-        await trigger.click();
-        const download = await pending;
-        assert.equal(download.suggestedFilename(), filename);
-        const raw = await readFile(await download.path(), "utf8");
-        assert.equal(/private_key|access_token|nbmsg_|installationSecret/i.test(raw), false);
+        let raw;
+        if (platform !== "Web") {
+            const trigger = desktop.getByRole("button", { name: `Download ${filename}`, exact: true });
+            await trigger.waitFor();
+            const pending = desktop.waitForEvent("download");
+            await trigger.click();
+            const download = await pending;
+            assert.equal(download.suggestedFilename(), filename);
+            raw = await readFile(await download.path(), "utf8");
+        } else {
+            await desktop.getByRole("button", { name: "Copy Web config object", exact: true }).waitFor();
+            assert.equal(await desktop.getByRole("button", { name: /Download/ }).count(), 0);
+            await desktop.getByText(/npm install.*novabase-client.tgz/).waitFor();
+        }
         await screen(desktop, "projects-" + platform.toLowerCase());
+        await desktop.getByText("View public configuration", { exact: true }).click();
+        const pre = desktop.getByText(
+            platform === "Web"
+                ? /const novaBaseConfig/
+                : platform === "Android"
+                ? /configuration_version/
+                : /PLIST_VERSION/,
+        );
+        await pre.waitFor();
+        if (platform === "Web") {
+            raw = (await pre.textContent()).replace("const novaBaseConfig = ", "").replace(/;$/, "");
+        }
+        assert.equal(/private_key|access_token|nbmsg_|installationSecret/i.test(raw), false);
+        await desktop.getByText("View public configuration", { exact: true }).scrollIntoViewIfNeeded();
+        await screen(desktop, "projects-fields-" + platform.toLowerCase());
         await desktop.getByRole("button", { name: "Back to project overview", exact: true }).click();
         return raw;
     }
     const web = JSON.parse(await addApp("Web", "orders-web", "novabase-config.json"));
     assert.equal(web.projectId, "orders");
     assert.equal(web.serverUrl, url);
+    assert.equal(web.authDomain, new URL(url).host);
+    assert.match(web.publicClientKey, /^nbpub_[0-9a-f]{48}$/);
+    assert.equal(web.messagingSenderId, web.projectNumber);
     const android = JSON.parse(await addApp("Android", "com.example.orders", "novabase-services.json"));
     assert.equal(android.project_info.project_id, "orders");
-    assert.equal(android.client[0].client_info.package_name, "com.example.orders");
+    assert.equal(android.client[0].client_info.android_client_info.package_name, "com.example.orders");
+    assert.equal(android.project_info.project_number, web.projectNumber);
+    assert.equal(android.client[0].api_key[0].current_key, web.publicClientKey);
+    assert.deepEqual(android.client[0].oauth_client, []);
+    assert.equal(android.configuration_version, "1");
     assert.notEqual(android.client[0].client_info.app_id, web.appId);
     const ios = await addApp("iOS", "com.example.orders", "NovaBaseService-Info.plist");
     const iosKeys = await desktop.evaluate(raw => {
@@ -277,14 +313,50 @@ try {
     }, ios);
     assert.equal(iosKeys.PROJECT_ID, "orders");
     assert.equal(iosKeys.BUNDLE_ID, "com.example.orders");
+    assert.equal(iosKeys.PUBLIC_CLIENT_KEY, web.publicClientKey);
+    assert.equal(iosKeys.MESSAGING_SENDER_ID, web.projectNumber);
+    assert.equal(iosKeys.PLIST_VERSION, "1");
+    assert.equal(iosKeys.APP_STORE_ID, "1234567890");
+    assert.equal(web.services.realtime.path, "/api/realtime");
+    assert.equal(android.client[0].services.auth_service.collection, "users");
+    assert.equal(iosKeys.REALTIME_PATH, "/api/realtime");
     await screen(desktop, "projects-apps");
+    await desktop.getByRole("button", { name: "General settings", exact: true }).click();
+    await desktop.getByRole("button", { name: "Re-download configuration", exact: true }).first().waitFor();
+    await desktop.getByRole("button", { name: "View and copy Web config", exact: true }).waitFor();
+    await screen(desktop, "projects-general-settings");
     await desktop.getByRole("button", { name: "Messaging settings", exact: true }).click();
     await desktop.getByRole("textbox", { name: "Project VAPID public key" }).waitFor();
     await desktop.getByText("Off", { exact: true }).first().waitFor();
-    await screen(desktop, "projects-messaging-settings");
-    await desktop.getByRole("button", { name: "Server credentials", exact: true }).click();
+    const apns = desktop.getByRole("heading", { name: "Apple APNs configuration", exact: true });
+    await apns.waitFor();
+    const devSlot = desktop.locator("section").filter({
+        has: desktop.getByRole("heading", { name: "Development (sandbox)", exact: true }),
+    }).last();
+    const sample = generateKeyPairSync("ec", {
+        namedCurve: "prime256v1",
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+    }).privateKey;
+    await devSlot.getByLabel("APNs Authentication Key file", { exact: true }).setInputFiles({
+        name: "fixture.p8",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from(sample),
+    });
+    await devSlot.getByRole("textbox", { name: "Key ID", exact: true }).fill("KEY1234567");
+    await devSlot.getByRole("textbox", { name: "Team ID", exact: true }).fill("TEAM123456");
+    await devSlot.getByRole("button", { name: "Save APNs Authentication Key", exact: true }).click();
+    await desktop.getByText("Installed · Key ID KEY1234567", { exact: true }).waitFor();
+    await apns.scrollIntoViewIfNeeded();
+    await screen(desktop, "projects-apns-slots");
+    await desktop.getByRole("button", { name: "Service accounts", exact: true }).click();
     await desktop.getByText("No server sending credentials yet.", { exact: true }).waitFor();
-    await screen(desktop, "projects-server-credentials");
+    await desktop.getByRole("textbox", { name: "Credential name" }).fill("Fixture backend");
+    await desktop.getByRole("button", { name: "Generate new private key", exact: true }).click();
+    await desktop.getByRole("dialog", { name: "Generate a server-only private key" }).waitFor();
+    await screen(desktop, "projects-service-account-warning");
+    await desktop.getByRole("button", { name: "Cancel", exact: true }).click();
+    await desktop.getByText("No server sending credentials yet.", { exact: true }).waitFor();
 
     const testEmail = "push-user@example.test";
     const userRes = await fetch(url + "/api/collections/users/records", {
