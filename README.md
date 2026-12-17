@@ -67,7 +67,7 @@ The features below are built into the one binary. The table points to their code
 | Typed SDK generation | [TypeScript models and CRUD client from a NovaBase collection export](docs/typed-sdk.md) | `plugins/typedsdk` | Studio → API reference or `novabase sdk-ts` |
 | OpenAPI export | [Version and check collection record contracts](docs/openapi.md) | `plugins/openapispec` | `novabase openapi export`, `novabase openapi check` |
 | NovaWorkers, Stateful Rooms and Worker Rollouts | [Scoped JS, durable room state and staged code versions](docs/novaworkers.md) | `plugins/novaworkers` | Studio → Extend → NovaWorkers |
-| Calls, media forwarding and call relay | [Private browser rooms, an embedded WebRTC SFU and authenticated TURN](docs/calls.md) | `tools/calls` | Studio → Operate → Calls |
+| Calls, media forwarding and call relay | [Private browser rooms, an embedded WebRTC SFU and authenticated TURN](docs/calls.md); [planned starter templates](docs/calls/templates.md) | `tools/calls` | Studio → Operate → Calls |
 | NovaTunnel | [Outbound connector and dedicated self-hosted HTTPS relay](docs/novatunnel.md) | `plugins/novatunnel` | `novabase tunnel` |
 | Mail Hooks | [Inbound SMTP to durable NovaFunction jobs](docs/mail-hooks.md) | `plugins/mailhooks` | Studio → Extend → Tunnel and mail |
 | Streams and guards | [Redacted log streaming, API contract checks and script inventory and enforcement](docs/native-streams-and-guards.md) | `plugins/logstreams`, `plugins/contractguard`, `plugins/scriptguard` | Studio → Operate → Streams and guards |
@@ -139,7 +139,45 @@ sequenceDiagram
     R-->>U: 200 JSON
 ```
 
-### Deploy
+## NovaBase Calls
+
+Run private voice and video rooms on your own VM, PC or server. The browser Call SDK uses the WebRTC SFU and TURN relay built into NovaBase. There is no separate media provider account or NovaBase bandwidth plan. Your host's machine, uplink and network route affect call quality and capacity.
+
+| Status | Calls capabilities |
+| --- | --- |
+| **Available now** | Private rooms and browser SDK; direct media or authenticated TURN; one outgoing video slot for camera or screen sharing; DTLS-SRTP encryption between each participant and the SFU. |
+| **Planned** | Business Meeting and Personal Call starters, call-invite and ringing signals, adaptive group video delivery, and optional end-to-end encryption that the host can enable. |
+
+```mermaid
+flowchart LR
+    App[Browser Call SDK] -->|Authenticate and join| API[NovaBase signaling]
+    API -->|Room membership and session| App
+    App --> Route{Direct media reachable?}
+    Route -->|Yes| SFU[Built-in WebRTC SFU]
+    Route -->|No| TURN[Built-in TURN relay]
+    TURN --> SFU
+    SFU -->|Forward media| Peers[Other room participants]
+```
+
+Read the [self-hosting and setup guide](docs/calls.md) for HTTPS, media ports, bandwidth and browser notifications. See the [Call SDK template guide](docs/calls/templates.md) for every pictured control and which parts are planned.
+
+### Business Meeting design references
+
+The planned room-first starter: the meeting stage and bottom controls, then the share preview with chat. Sharing replaces the presenter's camera in both templates.
+
+![Business Meeting design reference: default room with centered participant tile and grouped bottom controls.](docs/calls/images/business-meeting.jpg)
+
+![Business Meeting design reference: screen sharing with a preview stage, self tile and right-side chat.](docs/calls/images/business-screen-share.jpg)
+
+### Personal Call design references
+
+The planned contact-first starter: one-to-one voice and video, plus the group voice grid. These are design references, not screenshots of shipped NovaBase screens.
+
+![Personal Call design reference: one-to-one voice with a centered avatar and video with self-view in the corner.](docs/calls/images/personal-one-to-one.jpg)
+
+![Personal Call design reference: group voice grid with active-speaker highlight and a bottom call toolbar.](docs/calls/images/personal-group-voice.jpg)
+
+## Deploy
 
 | Target | File | Notes |
 | --- | --- | --- |
