@@ -1,7 +1,7 @@
 // Web Push client. Pass an authenticated NovaBase client.
 // Registers the served service worker, subscribes with the server's VAPID
 // key, and stores the subscription against the signed-in app user.
-export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js", receipts = false } = {}) {
+export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js", receipts = false, appId = "" } = {}) {
     const api = (path, options = {}) => client.send("/api/novabase/push" + path, { ...options, requestKey: null });
     const toKey = (b64) => {
         const padding = "=".repeat((4 - (b64.length % 4)) % 4);
@@ -21,7 +21,7 @@ export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js", receipt
         // the service worker asks an open window to store a rotated subscription
         navigator.serviceWorker.addEventListener("message", (event) => {
             if (event.data?.type === "nb-push-resubscribe" && event.data.subscription) {
-                void api("/subscriptions", { method: "POST", body: event.data.subscription }).catch(() => {});
+                void api("/subscriptions", { method: "POST", body: { ...event.data.subscription, appId } }).catch(() => {});
             }
             if (receipts && event.data?.type === "nb-push-receipt") {
                 const { deliveryId, deviceId, event: kind } = event.data;
@@ -68,7 +68,7 @@ export function novaBasePush(client, { serviceWorker = "/nb-push-sw.js", receipt
             sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
             const saved = await api("/subscriptions", {
                 method: "POST",
-                body: { ...sub.toJSON(), applicationServerKey: publicKey },
+                body: { ...sub.toJSON(), applicationServerKey: publicKey, appId },
             });
             return { id: saved.id, subscription: sub };
         },

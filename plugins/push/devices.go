@@ -46,6 +46,7 @@ func registerNative(e *core.RequestEvent) error {
 	}
 	var in struct {
 		Provider           string `json:"provider"`
+		AppID              string `json:"appId"`
 		Token              string `json:"token"`
 		InstallationSecret string `json:"installationSecret"`
 	}
@@ -57,6 +58,9 @@ func registerNative(e *core.RequestEvent) error {
 	}
 	if !(in.Provider == "fcm" && len(in.Token) >= 20 && len(in.Token) <= 4096 && fcmToken.MatchString(in.Token) || in.Provider == "apns" && apnsToken.MatchString(in.Token) && len(in.Token)%2 == 0) {
 		return e.BadRequestError("Invalid provider or registration token.", nil)
+	}
+	if !validAppBinding(e.App, in.AppID, who.collection, in.Provider) {
+		return e.BadRequestError("The messaging app does not match the account or transport.", nil)
 	}
 	profile := ps.profile(in.Provider)
 	if profile == "" {
@@ -73,6 +77,7 @@ func registerNative(e *core.RequestEvent) error {
 	var d nativeDevice
 	p := params(who)
 	p["provider"] = in.Provider
+	p["appId"] = in.AppID
 	p["target"] = encrypted
 	p["hash"] = digest(in.Token)
 	p["profile"] = profile
@@ -94,10 +99,10 @@ func registerNative(e *core.RequestEvent) error {
 		if existing == 0 && av >= maxDevices {
 			return errDeviceLimit
 		}
-		return tx.DB().NewQuery(`INSERT INTO ` + deviceTable + `(id,auth,recipient,provider,profile,target,token_hash,proof,created)
-   VALUES({:id},{:c},{:r},{:provider},{:profile},{:target},{:hash},{:proof},{:now})
+		return tx.DB().NewQuery(`INSERT INTO ` + deviceTable + `(id,auth,recipient,provider,profile,target,token_hash,proof,created,app_id)
+   VALUES({:id},{:c},{:r},{:provider},{:profile},{:target},{:hash},{:proof},{:now},{:appId})
    ON CONFLICT(provider,profile,token_hash) DO UPDATE SET
-    id=CASE WHEN auth!={:c} OR recipient!={:r} THEN {:id} ELSE id END,auth={:c},recipient={:r},target={:target}
+    id=CASE WHEN auth!={:c} OR recipient!={:r} OR ({:appId}!='' AND app_id!={:appId}) THEN {:id} ELSE id END,app_id=CASE WHEN auth!={:c} OR recipient!={:r} THEN {:appId} ELSE COALESCE(NULLIF({:appId},''),app_id) END,auth={:c},recipient={:r},target={:target}
    WHERE proof={:proof} RETURNING id,provider,created`).Bind(p).One(&d)
 	})
 	switch {

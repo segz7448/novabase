@@ -58,8 +58,10 @@ func initOutbox(app core.App) error {
 			return err
 		}
 		for table, columns := range map[string][]string{
-			subsTable: {"vapid_key TEXT NOT NULL DEFAULT ''", "provider TEXT NOT NULL DEFAULT 'web'"},
-			delTable:  {"job TEXT", "provider TEXT NOT NULL DEFAULT 'web'", "provider_id TEXT NOT NULL DEFAULT ''", "due INTEGER NOT NULL DEFAULT 0", "lease INTEGER NOT NULL DEFAULT 0", "received INTEGER", "opened INTEGER", "ambiguous INTEGER NOT NULL DEFAULT 0"},
+			subsTable:   {"vapid_key TEXT NOT NULL DEFAULT ''", "provider TEXT NOT NULL DEFAULT 'web'", "app_id TEXT NOT NULL DEFAULT ''"},
+			deviceTable: {"app_id TEXT NOT NULL DEFAULT ''"},
+			jobTable:    {"required_topic TEXT NOT NULL DEFAULT ''"},
+			delTable:    {"job TEXT", "provider TEXT NOT NULL DEFAULT 'web'", "provider_id TEXT NOT NULL DEFAULT ''", "due INTEGER NOT NULL DEFAULT 0", "lease INTEGER NOT NULL DEFAULT 0", "received INTEGER", "opened INTEGER", "ambiguous INTEGER NOT NULL DEFAULT 0"},
 		} {
 			var existing []struct {
 				Name string `db:"name"`
@@ -114,9 +116,13 @@ type target struct {
 }
 
 func enqueue(app core.App, who user, in SendInput, key, source string) (Summary, error) {
+	return enqueueDevices(app, who, in, key, source, nil, 0)
+}
+
+func enqueueDevices(app core.App, who user, in SendInput, key, source string, selected map[string]bool, stableAt int64) (Summary, error) {
 	var out Summary
 	in.Title = strings.TrimSpace(in.Title)
-	if in.Title == "" || len(in.Title) > 180 || len(in.Body) > 8000 || len(in.Tag) > 64 || !validLink(in.URL) || !validLink(in.Icon) || !validLink(in.Badge) || (in.Urgency != "" && !urgencies[in.Urgency]) || (in.Topic != "" && !topicShape.MatchString(in.Topic)) || (key != "" && !keyShape.MatchString(key)) {
+	if in.Title == "" || len(in.Title) > 180 || len(in.Body) > 8000 || len(in.Tag) > 64 || !validLink(in.URL) || !validLink(in.Icon) || !validLink(in.Badge) || !validLink(in.Image) || !validTransportHints(in) || (in.Urgency != "" && !urgencies[in.Urgency]) || (in.Topic != "" && !topicShape.MatchString(in.Topic)) || (key != "" && !keyShape.MatchString(key)) {
 		return out, errSend
 	}
 	ttl := defaultTTL
@@ -163,6 +169,9 @@ func enqueue(app core.App, who user, in SendInput, key, source string) (Summary,
 			p["key"] = nil
 		}
 		now := time.Now().UnixMilli()
+		if stableAt == 0 {
+			stableAt = now
+		}
 		duration := int64(ttl) * 1000
 		if ttl == 0 {
 			duration = 5000
@@ -172,7 +181,7 @@ func enqueue(app core.App, who user, in SendInput, key, source string) (Summary,
 		p["hash"] = hash
 		p["payload"] = string(payload)
 		p["now"] = now
-		p["exp"] = now + duration
+		p["exp"] = stableAt + duration
 		p["ttl"] = ttl
 		p["urgency"] = in.Urgency
 		p["topic"] = in.Topic
@@ -184,6 +193,15 @@ func enqueue(app core.App, who user, in SendInput, key, source string) (Summary,
 		if err := tx.DB().NewQuery(`SELECT id,provider FROM ` + subsTable + ` WHERE auth={:c} AND recipient={:r} AND (expiration IS NULL OR expiration>{:now})
    UNION ALL SELECT id,provider FROM ` + deviceTable + ` WHERE auth={:c} AND recipient={:r} LIMIT 200`).Bind(p).All(&devices); err != nil {
 			return err
+		}
+		if selected != nil {
+			kept := devices[:0]
+			for _, d := range devices {
+				if selected[d.ID] {
+					kept = append(kept, d)
+				}
+			}
+			devices = kept
 		}
 		out.Subscriptions = len(devices)
 		out.Pending = len(devices)
@@ -270,19 +288,20 @@ func summarize(app core.App, out *Summary) error {
 }
 
 type claim struct {
-	ID         string `db:"id"`
-	Job        string `db:"job"`
-	Auth       string `db:"auth"`
-	Recipient  string `db:"recipient"`
-	Provider   string `db:"provider"`
-	Device     string `db:"subscription"`
-	Generation int    `db:"attempts"`
-	Ambiguous  bool   `db:"ambiguous"`
-	Payload    string `db:"payload"`
-	TTL        int    `db:"ttl"`
-	Urgency    string `db:"urgency"`
-	Topic      string `db:"topic"`
-	Expires    int64  `db:"expires"`
+	ID            string `db:"id"`
+	Job           string `db:"job"`
+	Auth          string `db:"auth"`
+	Recipient     string `db:"recipient"`
+	Provider      string `db:"provider"`
+	Device        string `db:"subscription"`
+	Generation    int    `db:"attempts"`
+	Ambiguous     bool   `db:"ambiguous"`
+	Payload       string `db:"payload"`
+	TTL           int    `db:"ttl"`
+	Urgency       string `db:"urgency"`
+	Topic         string `db:"topic"`
+	RequiredTopic string `db:"required_topic"`
+	Expires       int64  `db:"expires"`
 }
 
 func nextClaim(app core.App, now int64) (claim, error) { return claimFor(app, now, "") }
@@ -322,7 +341,7 @@ func claimFor(app core.App, now int64, provider string) (claim, error) {
 		if _, err = tx.DB().NewQuery(`INSERT INTO ` + attemptTable + `(delivery,generation,started) VALUES({:id},{:generation},{:now})`).Bind(p).Execute(); err != nil {
 			return err
 		}
-		return tx.DB().NewQuery(`SELECT payload,ttl,urgency,topic,expires FROM ` + jobTable + ` WHERE id={:job}`).Bind(p).One(&row)
+		return tx.DB().NewQuery(`SELECT payload,ttl,urgency,topic,expires,required_topic FROM ` + jobTable + ` WHERE id={:job}`).Bind(p).One(&row)
 	})
 	return row, err
 }
@@ -409,6 +428,16 @@ func transmit(ctx context.Context, app core.App, row claim) DeliveryResult {
 		return DeliveryResult{Status: StatusFailed, Error: "could not validate recipient", retry: true}
 	}
 	p := dbx.Params{"id": row.Device, "c": row.Auth, "r": row.Recipient, "now": now}
+	if row.RequiredTopic != "" {
+		p["topic"] = row.RequiredTopic
+		var still int
+		if err := app.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM ` + topicTable + ` WHERE device={:id} AND auth={:c} AND recipient={:r} AND topic={:topic})`).Bind(p).Row(&still); err != nil {
+			return DeliveryResult{Status: StatusFailed, Error: "could not recheck topic consent", retry: true}
+		}
+		if still == 0 {
+			return DeliveryResult{Status: StatusExpired, Error: "the installation left the topic"}
+		}
+	}
 	if row.Provider == "web" || row.Provider == "unifiedpush" {
 		var sub Subscription
 		err := app.DB().NewQuery(`SELECT ` + subColumns + ` FROM ` + subsTable + ` WHERE id={:id} AND auth={:c} AND recipient={:r} AND (expiration IS NULL OR expiration>{:now})`).Bind(p).One(&sub)
@@ -434,7 +463,7 @@ func startWorker(app core.App) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error { cancel(); wg.Wait(); return e.Next() })
-	for _, provider := range []string{"web", "fcm", "apns", "unifiedpush"} {
+	for _, provider := range []string{"web", "fcm", "apns", "unifiedpush", "campaign"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -444,7 +473,13 @@ func startWorker(app core.App) {
 				if ctx.Err() != nil {
 					return
 				}
-				found, err := workProvider(ctx, app, provider)
+				var found bool
+				var err error
+				if provider == "campaign" {
+					found, err = workCampaign(app)
+				} else {
+					found, err = workProvider(ctx, app, provider)
+				}
 				if err != nil {
 					app.Logger().Warn("push outbox worker", "error", "storage operation failed")
 				}

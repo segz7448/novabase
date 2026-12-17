@@ -256,7 +256,13 @@ func (p *fcmProvider) send(ctx context.Context, target string, content map[strin
 	if opt.Urgency == "high" {
 		priority = "HIGH"
 	}
-	android := map[string]any{"ttl": strconv.Itoa(opt.TTL) + "s", "priority": priority, "notification": map[string]string{"tag": textValue(content, "tag")}}
+	specific := map[string]string{}
+	for k, field := range map[string]string{"tag": "tag", "channel_id": "androidChannel", "click_action": "androidAction"} {
+		if v := textValue(content, field); v != "" {
+			specific[k] = v
+		}
+	}
+	android := map[string]any{"ttl": strconv.Itoa(opt.TTL) + "s", "priority": priority, "notification": specific}
 	if opt.Topic != "" {
 		android["collapse_key"] = opt.Topic
 	}
@@ -268,6 +274,9 @@ func (p *fcmProvider) send(ctx context.Context, target string, content map[strin
 		data["url"] = url
 	}
 	notification := map[string]string{"title": textValue(content, "title"), "body": textValue(content, "body")}
+	if image := textValue(content, "image"); image != "" {
+		notification["image"] = image
+	}
 	contentBytes, _ := json.Marshal(map[string]any{"notification": notification, "data": data})
 	if len(contentBytes) > 4096 {
 		return DeliveryResult{Status: StatusFailed, Error: "FCM payload exceeds size limit"}
@@ -317,9 +326,19 @@ func (p *apnsProvider) send(ctx context.Context, target string, content map[stri
 	if err != nil {
 		return DeliveryResult{Status: StatusFailed, Error: "could not sign APNs provider token"}
 	}
-	content["aps"], _ = json.Marshal(map[string]any{"alert": map[string]string{"title": textValue(content, "title"), "body": textValue(content, "body")}})
+	aps := map[string]any{"alert": map[string]string{"title": textValue(content, "title"), "body": textValue(content, "body")}}
+	if v := textValue(content, "iosSound"); v != "" {
+		aps["sound"] = v
+	}
+	if v := textValue(content, "iosCategory"); v != "" {
+		aps["category"] = v
+	}
+	if textValue(content, "image") != "" {
+		aps["mutable-content"] = 1
+	}
+	content["aps"], _ = json.Marshal(aps)
 	// Remove image and tag hints handled differently by native iOS apps.
-	for _, key := range []string{"title", "body", "icon", "badge", "tag"} {
+	for _, key := range []string{"title", "body", "icon", "badge", "tag", "iosSound", "iosCategory", "androidChannel", "androidAction"} {
 		delete(content, key)
 	}
 	raw, err := json.Marshal(content)

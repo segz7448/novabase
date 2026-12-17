@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,18 +16,23 @@ import (
 // SendInput is one notification to one app user, fanned out to every one of
 // their push subscriptions.
 type SendInput struct {
-	Collection string          `json:"collection"`
-	Recipient  string          `json:"recipient"`
-	Title      string          `json:"title"`
-	Body       string          `json:"body"`
-	Icon       string          `json:"icon,omitempty"`
-	Badge      string          `json:"badge,omitempty"`
-	Tag        string          `json:"tag,omitempty"`
-	URL        string          `json:"url,omitempty"`
-	Data       json.RawMessage `json:"data,omitempty"`
-	TTL        *int            `json:"ttl,omitempty"`     // seconds the push service keeps it, default 86400
-	Urgency    string          `json:"urgency,omitempty"` // very-low, low, normal, high
-	Topic      string          `json:"topic,omitempty"`   // collapse key, replaces a pending push with the same topic
+	Collection     string          `json:"collection"`
+	Recipient      string          `json:"recipient"`
+	Title          string          `json:"title"`
+	Body           string          `json:"body"`
+	Image          string          `json:"image,omitempty"`
+	AndroidChannel string          `json:"androidChannel,omitempty"`
+	AndroidAction  string          `json:"androidAction,omitempty"`
+	IOSSound       string          `json:"iosSound,omitempty"`
+	IOSCategory    string          `json:"iosCategory,omitempty"`
+	Icon           string          `json:"icon,omitempty"`
+	Badge          string          `json:"badge,omitempty"`
+	Tag            string          `json:"tag,omitempty"`
+	URL            string          `json:"url,omitempty"`
+	Data           json.RawMessage `json:"data,omitempty"`
+	TTL            *int            `json:"ttl,omitempty"`     // seconds the push service keeps it, default 86400
+	Urgency        string          `json:"urgency,omitempty"` // very-low, low, normal, high
+	Topic          string          `json:"topic,omitempty"`   // collapse key, replaces a pending push with the same topic
 }
 
 // SendOptions narrows SendInput for internal fixed payloads (test send).
@@ -98,6 +104,11 @@ func payloadFor(in SendInput) ([]byte, error) {
 		"title": in.Title,
 		"body":  in.Body,
 		"data":  object,
+	}
+	for key, val := range map[string]string{"image": in.Image, "androidChannel": in.AndroidChannel, "androidAction": in.AndroidAction, "iosSound": in.IOSSound, "iosCategory": in.IOSCategory} {
+		if val != "" {
+			payload[key] = val
+		}
 	}
 	if in.Icon != "" {
 		payload["icon"] = in.Icon
@@ -192,4 +203,15 @@ func postOnce(ctx context.Context, client *http.Client, cfg *vapidConfig, endpoi
 	default:
 		return DeliveryResult{Status: StatusFailed, HTTPStatus: resp.StatusCode, Error: "push service returned " + strconv.Itoa(resp.StatusCode), retry: transient(resp.StatusCode), retryAfter: retryAfter(resp.Header.Get("Retry-After"))}
 	}
+}
+
+var optionShape = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,100}$`)
+
+func validTransportHints(in SendInput) bool {
+	for _, v := range []string{in.AndroidChannel, in.AndroidAction, in.IOSSound, in.IOSCategory} {
+		if v != "" && !optionShape.MatchString(v) {
+			return false
+		}
+	}
+	return true
 }

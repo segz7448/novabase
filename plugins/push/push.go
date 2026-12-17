@@ -123,6 +123,9 @@ func Register(app core.App) {
 		if err := initOutbox(app); err != nil {
 			return err
 		}
+		if err := initCampaigns(app); err != nil {
+			return err
+		}
 		configureProviders(app)
 		return nil
 	})
@@ -137,6 +140,7 @@ func Register(app core.App) {
 		e.Router.POST(Base+"/test", testHTTP).Bind(apis.RequireSuperuserAuth(), apis.BodyLimit(1024))
 		e.Router.GET(Base+"/deliveries", listDeliveries).Bind(apis.RequireSuperuserAuth())
 		registerDeviceRoutes(e)
+		registerCampaignRoutes(e)
 		e.Router.GET("/nb-push-sw.js", serviceWorkerHTTP)
 		if e.Server != nil {
 			startWorker(e.App)
@@ -202,6 +206,7 @@ type subscribeInput struct {
 	ExpirationTime       *int64 `json:"expirationTime"`
 	ApplicationServerKey string `json:"applicationServerKey"`
 	Provider             string `json:"provider"`
+	AppID                string `json:"appId"`
 }
 
 func (in *subscribeInput) validate() (pub []byte, secret []byte, err error) {
@@ -247,6 +252,9 @@ func subscribeHTTP(e *core.RequestEvent) error {
 	if in.Provider != "web" && (in.Provider != "unifiedpush" || in.ApplicationServerKey == "" || !allowedDistributor(in.Endpoint)) {
 		return e.BadRequestError("UnifiedPush requires an approved HTTPS distributor and the negotiated VAPID key.", nil)
 	}
+	if !validAppBinding(e.App, in.AppID, who.collection, in.Provider) {
+		return e.BadRequestError("The messaging app does not match the account or transport.", nil)
+	}
 	agent := e.Request.UserAgent()
 	if len(agent) > 300 {
 		agent = agent[:300]
@@ -269,6 +277,7 @@ func subscribeHTTP(e *core.RequestEvent) error {
 	}
 	p["vapid"] = in.ApplicationServerKey
 	p["provider"] = in.Provider
+	p["appId"] = in.AppID
 	p["cap"] = maxDevices
 	if in.ApplicationServerKey != "" {
 		if _, err := loadBoundConfig(e.App, in.ApplicationServerKey); err != nil {
@@ -280,13 +289,13 @@ func subscribeHTTP(e *core.RequestEvent) error {
 	// Old clients omit the key. Preserve an existing binding; after a rotation
 	// never silently assign the new key to a previously registered endpoint.
 	p["current"] = cfg.pubB64
-	err = e.App.DB().NewQuery(`INSERT INTO ` + subsTable + `(id,auth,recipient,endpoint,p256dh,secret,expiration,agent,created,updated,vapid_key,provider)
- SELECT {:id},{:c},{:r},{:endpoint},{:p256dh},{:secret},{:expiration},{:agent},{:now},{:now},COALESCE(NULLIF({:vapid},''),{:current}),{:provider}
+	err = e.App.DB().NewQuery(`INSERT INTO ` + subsTable + `(id,auth,recipient,endpoint,p256dh,secret,expiration,agent,created,updated,vapid_key,provider,app_id)
+ SELECT {:id},{:c},{:r},{:endpoint},{:p256dh},{:secret},{:expiration},{:agent},{:now},{:now},COALESCE(NULLIF({:vapid},''),{:current}),{:provider},{:appId}
  WHERE EXISTS(SELECT 1 FROM ` + subsTable + ` WHERE endpoint={:endpoint} AND auth={:c} AND recipient={:r}) OR
  (SELECT count(*) FROM ` + subsTable + ` WHERE auth={:c} AND recipient={:r})<{:cap}
  ON CONFLICT(endpoint) DO UPDATE SET
- id=CASE WHEN auth != {:c} OR recipient != {:r} OR provider != {:provider} OR p256dh != {:p256dh} OR secret != {:secret} OR ({:vapid} != '' AND vapid_key != {:vapid}) THEN {:id} ELSE id END,
- auth={:c},recipient={:r},provider={:provider},p256dh={:p256dh},secret={:secret},expiration={:expiration},agent={:agent},updated={:now},
+ id=CASE WHEN auth != {:c} OR recipient != {:r} OR provider != {:provider} OR ({:appId}!='' AND app_id!={:appId}) OR p256dh != {:p256dh} OR secret != {:secret} OR ({:vapid} != '' AND vapid_key != {:vapid}) THEN {:id} ELSE id END,
+ auth={:c},recipient={:r},provider={:provider},app_id=CASE WHEN auth!={:c} OR recipient!={:r} OR provider!={:provider} THEN {:appId} ELSE COALESCE(NULLIF({:appId},''),app_id) END,p256dh={:p256dh},secret={:secret},expiration={:expiration},agent={:agent},updated={:now},
  vapid_key=COALESCE(NULLIF({:vapid},''),NULLIF(vapid_key,''),{:current})
  WHERE p256dh={:p256dh} AND secret={:secret}
  RETURNING ` + subColumns).Bind(p).One(&sub)

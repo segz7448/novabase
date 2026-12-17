@@ -28,6 +28,7 @@ self.addEventListener("push", (event) => {
     const title = notice.title || "Notification";
     const options = {
         body: notice.body || "",
+        image: notice.image || undefined,
         icon: notice.icon || undefined,
         badge: notice.badge || undefined,
         tag: notice.tag || undefined,

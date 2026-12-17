@@ -49,7 +49,7 @@ The features below are built into the one binary. The table points to their code
 | Collection aggregates | [Compute app-facing counts and numeric metrics within list rules](docs/aggregates.md) | `apis/record_aggregate.go` | API reference → Aggregates |
 | Prompt regression tests | [Compare pinned prompt versions with saved render and JSON replay checks](docs/prompt-regressions.md) | `plugins/prompts` | Studio → Extend → Prompt tests |
 | App inbox | [Private persistent notifications with unread state and realtime refresh](docs/app-inbox.md) | `plugins/inbox`, browser module | Studio → Access → App inbox |
-| Web push | [Durable device outbox, standards-based Web Push, and optional transports](docs/web-push.md) | `plugins/push`, service worker and browser module | Studio → Access → Web push |
+| Web push | [Durable device outbox, standards-based Web Push, and optional transports](docs/web-push.md) | `plugins/push`, service worker and browser module | Studio → Access → Messaging |
 | Crash reports | [Grouped client crash and error reporting](docs/crash-reports.md) | `plugins/crash`, browser module | Studio → Operate → Crash reports |
 | Product analytics | [Privacy-friendly events, funnels and weekly retention](docs/analytics.md) | `plugins/analytics`, browser module | Studio → Operate → Analytics |
 | S3 endpoint | [S3-compatible object storage (SigV4, multipart, ranges)](docs/s3-endpoint.md) | `plugins/s3` | Studio → Access → S3 endpoint |

@@ -2,7 +2,7 @@
 
 NovaBase owns the inbox, subscription records, authorization, SQLite outbox, retries, and delivery history. No Google or Apple account is needed to run the core, use realtime inbox updates, or use standards-based Web Push. A browser's push service still carries its Web Push messages. On iOS, Web Push is for a supported app added to the Home Screen. It is not the native APNs adapter.
 
-Open **Studio > Access > Web push** to queue a notification, manage the VAPID public key and browser subscriptions, and check recent delivery states. App receipt counters measure only callbacks the app opted to report. A missing callback means unknown.
+Open **Studio > Access > Messaging** to queue a notification, manage the VAPID public key and browser subscriptions, and check recent delivery states. App receipt counters measure only callbacks the app opted to report. A missing callback means unknown.
 
 ## Browser subscription and VAPID
 
@@ -75,3 +75,5 @@ A `404` or `410` retires a dead Web Push endpoint. NovaBase does not mistake gen
 With the push plugin registered, [app inbox](app-inbox.md) publication writes the inbox record and push intent in the **same** transaction (unless its data says `"push": false`). By default only a generic prompt and stable `noticeId` leave NovaBase. `"pushPreview": true` opts into title/body preview, not a copy of inbox metadata. Full private content is fetched from the authenticated inbox.
 
 Use `NB_PUSH_PAUSED=1` for staging, cloned data, manual restores, or when you need to stop all delivery without stopping the app. NovaBase's built-in restore automatically writes a private `.novabase-push-restore-paused` file into the data directory. Before removing it, review recipient ownership, installed tokens, queued work and the provider environment. The marker is not copied into normal backups. **For manual database copies, set the pause yourself before starting the copy.** Rotate/configure provider keys through the host's secret store, never through a source repository. No live service or device is needed for the local protocol fixtures.
+
+For the Studio composer and app manifests, see [NovaBase Messaging](messaging-console.md).

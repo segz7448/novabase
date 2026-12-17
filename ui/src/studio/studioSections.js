@@ -7,7 +7,12 @@ export const SECTIONS = [
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
     { id: "workspaces", label: "Workspaces", icon: "ri-team-line", hint: "Teams, tenant records and private files" },
     { id: "app-inbox", label: "App inbox", icon: "ri-inbox-line", hint: "Publish private in-app notifications" },
-    { id: "web-push", label: "Web push", icon: "ri-notification-3-line", hint: "VAPID push to browsers and PWAs" },
+    {
+        id: "web-push",
+        label: "Messaging",
+        icon: "ri-notification-3-line",
+        hint: "Campaigns, device registrations, and app setup",
+    },
     { id: "crash-reports", label: "Crash reports", icon: "ri-bug-line", hint: "Grouped app errors with stack traces" },
     {
         id: "real-speed",
