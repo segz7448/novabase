@@ -138,10 +138,18 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Install the Playwright-pinned Chromium
+      - name: Install locked browser test packages
+        timeout-minutes: 4
+        run: npm --prefix ui ci
+      - name: Check and install Chromium Linux dependencies
+        timeout-minutes: 5
+        run: node ui/node_modules/playwright-core/cli.js install-deps chromium
+      - name: Download and verify the Playwright-pinned Chromium
+        timeout-minutes: 5
+        env:
+          DEBUG: pw:install
         run: |
-          npm --prefix ui ci
-          node ui/node_modules/playwright-core/cli.js install --with-deps --no-shell chromium
+          node ui/node_modules/playwright-core/cli.js install --no-shell chromium
           browser=$(node --input-type=module -e 'import { chromium } from "./ui/node_modules/playwright-core/index.mjs"; console.log(chromium.executablePath());')
           test -x "$browser"
           "$browser" --version
