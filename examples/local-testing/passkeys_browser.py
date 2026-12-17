@@ -6,18 +6,19 @@ from contextlib import contextmanager
 import errno
 import json
 import os
+import queue
 from pathlib import Path
 import secrets
 import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import time
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 from smoke import Instance,expect,HOST
 from workflows_smoke import free_port,capture_studio
-from websocket import create_connection
 
 
 @contextmanager
@@ -42,18 +43,66 @@ def temporary_fixture():
    time.sleep(.08)
 
 
-def stop_chrome(chrome,ws):
- if ws:
+class ChromeSession:
+ """Keep Chrome on Playwright's private pipe; no free-port or localhost CDP probe."""
+ def __init__(self, root):
+  self.log_path=root/'chrome.log'
+  self.log=self.log_path.open('w',encoding='utf-8')
+  self.proc=None
+  self.reader=None
+  self.messages=queue.Queue()
+  self.seq=0
   try:
-   ws.send(json.dumps({'id':2147483647,'method':'Browser.close'}))
-  except OSError:pass
-  finally:ws.close()
- if chrome:
-  try:chrome.wait(timeout=2 if ws else 0)
-  except subprocess.TimeoutExpired:
-   chrome.terminate()
-   try:chrome.wait(timeout=4)
-   except subprocess.TimeoutExpired:chrome.kill();chrome.wait(timeout=4)
+   chrome=shutil.which(os.environ.get('CHROME_BIN','google-chrome'))
+   if not chrome:raise RuntimeError('Chrome executable not found')
+   bridge=Path(__file__).resolve().parents[2]/'ui'/'tests'/'passkeys-cdp-bridge.mjs'
+   self.proc=subprocess.Popen(['node',str(bridge),chrome],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,text=True,encoding='utf-8',bufsize=1)
+   self.reader=threading.Thread(target=self.read_responses,daemon=True)
+   self.reader.start()
+   ready=self.response(10)
+   if ready.get('ready') is not True:raise RuntimeError('Playwright did not confirm Chrome startup')
+  except BaseException:
+   self.close()
+   details=self.log_path.read_text(errors='replace')[-2400:]
+   if details:print(details)
+   raise
+
+ def read_responses(self):
+  try:
+   for line in self.proc.stdout:
+    try:self.messages.put(json.loads(line))
+    except ValueError:self.messages.put({'error':'Invalid Playwright protocol response'})
+  finally:self.messages.put(None)
+
+ def response(self, timeout):
+  try:result=self.messages.get(timeout=timeout)
+  except queue.Empty as error:raise RuntimeError('Timed out waiting on Playwright Chrome') from error
+  if result is None:raise RuntimeError('Playwright Chrome exited before returning a response')
+  return result
+
+ def call(self,method,args=None):
+  self.seq+=1
+  self.proc.stdin.write(json.dumps({'id':self.seq,'method':method,'args':args or {}})+'\n')
+  self.proc.stdin.flush()
+  result=self.response(8)
+  if result.get('id')!=self.seq or 'error' in result:raise RuntimeError(result.get('error','Unexpected Playwright CDP reply'))
+  return result.get('result',{})
+
+ def close(self):
+  if self.proc:
+   try:
+    if self.proc.poll() is None:
+     try:self.proc.stdin.write('{"stop":true}\n');self.proc.stdin.flush()
+     except OSError:pass
+     try:self.proc.wait(timeout=4)
+     except subprocess.TimeoutExpired:
+      self.proc.terminate()
+      try:self.proc.wait(timeout=4)
+      except subprocess.TimeoutExpired:self.proc.kill();self.proc.wait(timeout=4)
+   finally:
+    if self.reader:self.reader.join(timeout=1)
+    self.proc.stdin.close();self.proc.stdout.close()
+  self.log.close()
 
 
 def run(binary,shot):
@@ -66,7 +115,7 @@ def run(binary,shot):
   opts=['--dir',str(live),'--hooksWatch=false','--publicDir',str(pub),'--authMaxFailures=3','--authLockoutSec=2']
   subprocess.run([binary,'superuser','upsert',mail,password,*opts],env=env,check=True,capture_output=True)
   log=(root/'server.log').open('wb');proc=subprocess.Popen([binary,'serve',*opts,'--http',f'{HOST}:{port}'],stdout=log,stderr=log,env=env)
-  chrome=None;ws=None;chrome_log=None
+  chrome=None
   try:
    for _ in range(100):
     expect(proc.poll() is None,'server exited')
@@ -91,30 +140,8 @@ def run(binary,shot):
    req('POST',prefix+'/login/begin',{},403,at='https://wrong.example.test')
    req('POST','/api/novabase/passkeys/_superusers/login/begin',{},404)
    req('POST','/api/novabase/passkeys/not_enabled/login/begin',{},404)
-   profile=root/'webauthn-chrome';chrome_log=(root/'chrome.log').open('wb')
-   # Let Chrome bind its own port, then discover it from this isolated profile.
-   # Reserving and releasing a Python socket before launch can lose the port.
-   chrome=subprocess.Popen([os.environ.get('CHROME_BIN','google-chrome'),'--headless','--disable-dev-shm-usage','--disable-background-networking',f'--user-data-dir={profile}','--remote-debugging-port=0','--window-size=780,790',origin+'/passkeys-test.html'],stdout=chrome_log,stderr=chrome_log)
-   for _ in range(100):
-    if chrome.poll() is not None:
-     chrome_log.flush()
-     raise RuntimeError(f'Chrome exited before CDP startup ({chrome.returncode}): '+(root/'chrome.log').read_text(errors='replace')[-1800:])
-    try:
-     cp=int((profile/'DevToolsActivePort').read_text().splitlines()[0])
-     with urlopen(f'http://{HOST}:{cp}/json/list',timeout=1) as res: tab=next(x for x in json.load(res) if x['type']=='page');break
-    except (OSError,StopIteration,IndexError,ValueError):time.sleep(.1)
-   else:
-    chrome_log.flush()
-    raise RuntimeError('Chrome did not start within the existing readiness budget: '+(root/'chrome.log').read_text(errors='replace')[-1800:])
-   ws=create_connection(tab['webSocketDebuggerUrl'],timeout=8,suppress_origin=True);seq=0
-   def call(method,args=None):
-    nonlocal seq
-    seq+=1;ws.send(json.dumps({'id':seq,'method':method,'params':args or {}}))
-    while True:
-     val=json.loads(ws.recv())
-     if val.get('id')==seq:
-      if 'error' in val: raise RuntimeError(val['error'])
-      return val.get('result',{})
+   chrome=ChromeSession(root)
+   call=chrome.call
    def js(source):
     response=call('Runtime.evaluate',{'expression':f'(async()=>{{{source}}})()','awaitPromise':True,'returnByValue':True})
     if 'exceptionDetails' in response:raise RuntimeError(response.get('result',{}).get('description',response['exceptionDetails']))
@@ -164,17 +191,16 @@ def run(binary,shot):
    if shot:
     shot.parent.mkdir(parents=True,exist_ok=True);shot.write_bytes(base64.b64decode(call('Page.captureScreenshot',{'format':'png'})['data']))
     who=api.request('GET','/api/collections/_superusers/records',token=admin)['items'][0]
-    stop_chrome(chrome,ws);ws=None;chrome=None
+    chrome.close();chrome=None
     capture_studio(root,port,admin,who,shot.with_name('nova-passkey-studio.png'),'#/studio/auth-settings',
       "const s=document.querySelector('select'); if(s){const o=[...s.options].find(x=>x.text.includes('users')&&!x.text.includes('super'));if(o&&s.value!==o.value){s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}));}}",
       "(()=>{const e=[...document.querySelectorAll('p')].find(x=>x.textContent.includes('Passkey sign-in enabled for users'));if(e)e.scrollIntoView({block:'center'});return !!e;})()")
   except BaseException:
    log.flush(); print((root/'server.log').read_text()[-1400:]);raise
   finally:
-   try:stop_chrome(chrome,ws)
-   finally:
-    if chrome_log:chrome_log.close()
-    proc.terminate();proc.wait(timeout=7);log.close()
+   try:
+    if chrome:chrome.close()
+   finally:proc.terminate();proc.wait(timeout=7);log.close()
  print('PASS passkeys: browser CTAP2 enrollment/login; wrong password, origin, replay, missing user verification and expiry denied; shared lockout; AuthRule; distinct MFA; revocation and password fallback')
 
 if __name__=='__main__':
