@@ -9,30 +9,45 @@ import secrets
 import socket
 import subprocess
 import time
-from urllib.request import urlopen
 
-from passkeys_browser import stop_chrome, temporary_fixture
+from passkeys_browser import ChromeSession, temporary_fixture
 from smoke import HOST, Instance, expect
-from websocket import create_connection
 from workflows_smoke import free_port
 
 
-def free_turn_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-        tcp.bind((HOST, 0))
-        port = tcp.getsockname()[1]
-        udp.bind((HOST, port))
-        return port
+# Keep the fixture's listeners outside the relay range. In particular, an OS
+# ephemeral UDP port can land inside NovaBase's default relay range.
+RELAY_MIN, RELAY_MAX = 24000, 24127
+
+
+def free_media_ports():
+    for _ in range(20):
+        with (socket.socket(socket.AF_INET, socket.SOCK_STREAM) as turn_tcp,
+              socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as turn_udp,
+              socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as media):
+            turn_tcp.bind((HOST, 0))
+            turn_port = turn_tcp.getsockname()[1]
+            try:
+                turn_udp.bind((HOST, turn_port))
+            except OSError:
+                continue
+            media.bind((HOST, 0))
+            media_port = media.getsockname()[1]
+            if all(not RELAY_MIN <= port <= RELAY_MAX for port in (turn_port, media_port)):
+                return media_port, turn_port
+    raise RuntimeError('Could not reserve non-overlapping Calls fixture listener ports')
 
 
 def run(binary, chrome_bin, nat, screenshot, participant_count):
     with temporary_fixture() as tmp:
         root = Path(tmp)
-        port, chrome_port = free_port(), free_port()
+        port = free_port()
         api = Instance(port)
         origin = f'http://{HOST}:{port}'
-        env = {**os.environ, 'NOVABASE_CALLS': '1', 'NOVABASE_CALLS_MEDIA_PORT': '0',
-               'NOVABASE_CALLS_TURN_PORT': str(free_turn_port())}
+        media_port, turn_port = free_media_ports()
+        env = {**os.environ, 'NOVABASE_CALLS': '1', 'NOVABASE_CALLS_MEDIA_PORT': str(media_port),
+               'NOVABASE_CALLS_TURN_PORT': str(turn_port), 'NOVABASE_CALLS_RELAY_MIN': str(RELAY_MIN),
+               'NOVABASE_CALLS_RELAY_MAX': str(RELAY_MAX)}
         if nat:
             env.update(NOVABASE_CALLS_BIND_IP=HOST, NOVABASE_CALLS_ADVERTISE_IP='198.51.100.77',
                        NOVABASE_CALLS_TURN_HOST=HOST)
@@ -42,9 +57,9 @@ def run(binary, chrome_bin, nat, screenshot, participant_count):
         passwd = secrets.token_hex(20)
         admin_mail = 'call-admin@example.test'
         subprocess.run([binary, 'superuser', 'upsert', admin_mail, passwd, *opts], check=True, capture_output=True, env=env)
-        with (root / 'server.log').open('wb') as log, (root / 'chrome.log').open('wb') as browser_log:
+        with (root / 'server.log').open('wb') as log:
             process = subprocess.Popen([binary, 'serve', *opts, '--http', f'{HOST}:{port}'], stdout=log, stderr=log, env=env)
-            chrome = ws = None
+            chrome = None
             try:
                 for _ in range(100):
                     expect(process.poll() is None, 'NovaBase exited')
@@ -81,35 +96,16 @@ def run(binary, chrome_bin, nat, screenshot, participant_count):
                 api.request('POST', session + '/publish', {'sdp': 'invalid'}, token=tokens[0], status=400)
                 api.request('DELETE', session, token=tokens[0], status=204)
 
-                flags = ['--headless', '--disable-dev-shm-usage', '--disable-background-networking',
-                         '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--no-sandbox',
-                         '--window-size=1400,1290', f'--user-data-dir={root}/chrome', f'--remote-debugging-port={chrome_port}', origin]
-                chrome = subprocess.Popen([chrome_bin, *flags], stdout=browser_log, stderr=browser_log)
-                for _ in range(100):
-                    try:
-                        with urlopen(f'http://{HOST}:{chrome_port}/json/list', timeout=1) as res:
-                            tab = next(row for row in json.load(res) if row['type'] == 'page')
-                            break
-                    except (OSError, StopIteration):
-                        time.sleep(.1)
-                else:
-                    raise RuntimeError('Chrome did not start')
-                ws = create_connection(tab['webSocketDebuggerUrl'], timeout=70, suppress_origin=True)
-                seq = 0
+                chrome = ChromeSession(root, chrome_bin=chrome_bin, media=True)
+                chrome.call('Page.navigate', {'url': origin}, timeout=70)
 
                 def js(source):
-                    nonlocal seq
-                    seq += 1
-                    ws.send(json.dumps({'id': seq, 'method': 'Runtime.evaluate', 'params': {
+                    body = chrome.call('Runtime.evaluate', {
                         'expression': f'(async()=>{{{source}}})()', 'awaitPromise': True, 'returnByValue': True,
-                    }}))
-                    while True:
-                        response = json.loads(ws.recv())
-                        if response.get('id') == seq:
-                            body = response.get('result', {})
-                            if 'exceptionDetails' in body or 'error' in response:
-                                raise RuntimeError(body.get('result', {}).get('description', response))
-                            return body.get('result', {}).get('value')
+                    }, timeout=70)
+                    if 'exceptionDetails' in body:
+                        raise RuntimeError(body.get('result', {}).get('description', body['exceptionDetails']))
+                    return body.get('result', {}).get('value')
 
                 def wait_js(source):
                     for _ in range(80):
@@ -201,24 +197,20 @@ def run(binary, chrome_bin, nat, screenshot, participant_count):
                     return document.body.textContent.includes('Room saved.') && document.body.textContent.includes('Media service is on.') && document.body.textContent.includes('Support desk');''')
                     expect(outcome, 'Studio did not save and display a room')
                     screenshot.parent.mkdir(parents=True, exist_ok=True)
-                    seq += 1
-                    ws.send(json.dumps({'id': seq, 'method': 'Page.captureScreenshot', 'params': {'format': 'png'}}))
-                    while True:
-                        packet = json.loads(ws.recv())
-                        if packet.get('id') == seq:
-                            screenshot.write_bytes(base64.b64decode(packet['result']['data']))
-                            break
+                    capture = chrome.call('Page.captureScreenshot', {'format': 'png'}, timeout=70)
+                    screenshot.write_bytes(base64.b64decode(capture['data']))
                     expect(any(row['id'] == 'browser-demo' for row in api.request('GET', base + '/admin/rooms', token=admin)), 'Studio room not persisted')
                     print('PASS Studio: signed in, opened Calls, created a room and verified persisted membership')
             except BaseException:
                 log.flush()
-                browser_log.flush()
                 print((root / 'server.log').read_text()[-3500:])
-                print((root / 'chrome.log').read_text()[-1500:])
+                if (root / 'chrome.log').exists():
+                    print((root / 'chrome.log').read_text(errors='replace')[-1500:])
                 raise
             finally:
                 try:
-                    stop_chrome(chrome, ws)
+                    if chrome:
+                        chrome.close()
                 finally:
                     process.terminate()
                     process.wait(timeout=8)

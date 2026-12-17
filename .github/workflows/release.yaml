@@ -55,12 +55,6 @@ jobs:
       - name: Install pinned TypeScript checker
         run: npm install --prefix "$RUNNER_TEMP/novabase-sdk-check" --no-audit --no-fund --no-save typescript@7.0.2
 
-      - name: Prepare headless Chrome WebAuthn check
-        run: |
-          google-chrome --version
-          python3 -m venv "$RUNNER_TEMP/novabase-browser"
-          "$RUNNER_TEMP/novabase-browser/bin/pip" install websocket-client==1.9.0
-
       - name: Run tests
         run: go test ./...
 
@@ -78,7 +72,6 @@ jobs:
           python3 examples/local-testing/workspaces_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/policy_matrix_smoke.py "$RUNNER_TEMP/novabase-integration"
           TSC_BIN="$RUNNER_TEMP/novabase-sdk-check/node_modules/.bin/tsc" python3 examples/local-testing/typed_sdk_smoke.py "$RUNNER_TEMP/novabase-integration"
-          "$RUNNER_TEMP/novabase-browser/bin/python" examples/local-testing/passkeys_browser.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/schema_plan_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/sqlite_advisor_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/request_traces_smoke.py "$RUNNER_TEMP/novabase-integration"
@@ -87,15 +80,8 @@ jobs:
           python3 examples/local-testing/inbox_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/ai_guardrails_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/web_platform_smoke.py "$RUNNER_TEMP/novabase-integration"
-          node ui/tests/frontend-deploys-smoke.mjs "$RUNNER_TEMP/novabase-integration"
-          node ui/tests/novaworkers-smoke.mjs "$RUNNER_TEMP/novabase-integration"
-          node ui/tests/native-guards-smoke.mjs "$RUNNER_TEMP/novabase-integration"
-          node ui/tests/request-policy-smoke.mjs "$RUNNER_TEMP/novabase-integration"
-          node ui/tests/lifecycle-speed-smoke.mjs "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/mail_hooks_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/outbound_dns_smoke.py "$RUNNER_TEMP/novabase-integration"
-          "$RUNNER_TEMP/novabase-browser/bin/python" examples/local-testing/calls_browser.py "$RUNNER_TEMP/novabase-integration"
-          node ui/tests/dashboard-smoke.mjs "$RUNNER_TEMP/novabase-integration"
 
       - name: Build standalone Linux and Android binaries
         run: |
@@ -135,6 +121,52 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  browser-integration:
+    # Keep real browser assertions in a clean runner with the browser binary
+    # pinned by ui/package-lock.json, not the runner's changing system Chrome.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '>=25.2.1'
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install the Playwright-pinned Chromium
+        run: |
+          npm --prefix ui ci
+          node ui/node_modules/playwright-core/cli.js install --with-deps --no-shell chromium
+          browser=$(node --input-type=module -e 'import { chromium } from "./ui/node_modules/playwright-core/index.mjs"; console.log(chromium.executablePath());')
+          test -x "$browser"
+          "$browser" --version
+          printf 'CHROME_BIN=%s\n' "$browser" >> "$GITHUB_ENV"
+      - name: Build the browser fixture server
+        run: |
+          npm --prefix ui run build
+          go build -o "$RUNNER_TEMP/novabase-browser-integration" ./examples/base
+      - name: Frontend deploys browser integration
+        run: node ui/tests/frontend-deploys-smoke.mjs "$RUNNER_TEMP/novabase-browser-integration"
+      - name: NovaWorkers browser integration
+        run: node ui/tests/novaworkers-smoke.mjs "$RUNNER_TEMP/novabase-browser-integration"
+      - name: Native guards browser integration
+        run: node ui/tests/native-guards-smoke.mjs "$RUNNER_TEMP/novabase-browser-integration"
+      - name: Request policy browser integration
+        run: node ui/tests/request-policy-smoke.mjs "$RUNNER_TEMP/novabase-browser-integration"
+      - name: Lifecycle speed browser integration
+        run: node ui/tests/lifecycle-speed-smoke.mjs "$RUNNER_TEMP/novabase-browser-integration"
+      - name: Passkeys browser integration
+        run: python3 examples/local-testing/passkeys_browser.py "$RUNNER_TEMP/novabase-browser-integration"
+      - name: Calls browser integration
+        run: python3 examples/local-testing/calls_browser.py "$RUNNER_TEMP/novabase-browser-integration"
+      - name: Studio browser integration
+        run: node ui/tests/dashboard-smoke.mjs "$RUNNER_TEMP/novabase-browser-integration"
+
   windows-native:
     runs-on: windows-latest
     steps:
@@ -169,7 +201,7 @@ jobs:
 
   draft-novabase-release:
     if: (github.ref == 'refs/tags/novabase-v0.1.1' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == 'novabase-v0.1.1'))
-    needs: [goreleaser, windows-native]
+    needs: [goreleaser, windows-native, browser-integration]
     runs-on: ubuntu-latest
     permissions:
       contents: write

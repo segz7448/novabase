@@ -45,7 +45,7 @@ def temporary_fixture():
 
 class ChromeSession:
  """Keep Chrome on Playwright's private pipe; no free-port or localhost CDP probe."""
- def __init__(self, root):
+ def __init__(self, root, chrome_bin=None, media=False):
   self.log_path=root/'chrome.log'
   self.log=self.log_path.open('w',encoding='utf-8')
   self.proc=None
@@ -53,10 +53,10 @@ class ChromeSession:
   self.messages=queue.Queue()
   self.seq=0
   try:
-   chrome=shutil.which(os.environ.get('CHROME_BIN','google-chrome'))
+   chrome=shutil.which(chrome_bin or os.environ.get('CHROME_BIN','google-chrome'))
    if not chrome:raise RuntimeError('Chrome executable not found')
    bridge=Path(__file__).resolve().parents[2]/'ui'/'tests'/'passkeys-cdp-bridge.mjs'
-   self.proc=subprocess.Popen(['node',str(bridge),chrome],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,text=True,encoding='utf-8',bufsize=1)
+   self.proc=subprocess.Popen(['node',str(bridge),chrome,'media' if media else 'passkeys'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,text=True,encoding='utf-8',bufsize=1)
    self.reader=threading.Thread(target=self.read_responses,daemon=True)
    self.reader.start()
    ready=self.response(10)
@@ -80,11 +80,11 @@ class ChromeSession:
   if result is None:raise RuntimeError('Playwright Chrome exited before returning a response')
   return result
 
- def call(self,method,args=None):
+ def call(self,method,args=None,timeout=8):
   self.seq+=1
   self.proc.stdin.write(json.dumps({'id':self.seq,'method':method,'args':args or {}})+'\n')
   self.proc.stdin.flush()
-  result=self.response(8)
+  result=self.response(timeout)
   if result.get('id')!=self.seq or 'error' in result:raise RuntimeError(result.get('error','Unexpected Playwright CDP reply'))
   return result.get('result',{})
 

@@ -1,9 +1,10 @@
-// The Python integration driver owns the passkey assertions. Playwright only
+// The Python integration drivers own the passkey and call assertions. Playwright only
 // launches its local Chromium on a private pipe and relays page CDP calls.
 import { createInterface } from "node:readline";
 import { chromium } from "playwright-core";
 
 const chrome = process.argv[2];
+const media = process.argv[3] === "media";
 const write = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 const incoming = createInterface({ input: process.stdin, terminal: false });
 let browser;
@@ -12,9 +13,15 @@ try {
         executablePath: chrome,
         headless: true,
         timeout: 10000,
-        args: ["--no-sandbox", "--disable-dev-shm-usage"],
+        args: [
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            ...(media ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] : []),
+        ],
     });
-    const page = await browser.newPage({ viewport: { width: 780, height: 790 } });
+    const page = await browser.newPage({
+        viewport: media ? { width: 1400, height: 1290 } : { width: 780, height: 790 },
+    });
     const session = await page.context().newCDPSession(page);
     write({ ready: true });
     for await (const line of incoming) {
