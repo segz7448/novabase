@@ -144,7 +144,7 @@ export function observability() {
         const errTotal = m.e4 + m.e5;
         const chart = t.div({ className: "studio-obs-chart" });
         chart.innerHTML = m.reqTotal
-            ? chartSvg(state.stats, "#67edba")
+            ? chartSvg(state.stats, "var(--studioAccent)")
             : "<div class=\"studio-empty\">No requests in this range</div>";
         const maxReq = Math.max(0, ...state.stats.map((x) => x.total || 0));
         const fmt = (d) => String(d).replace("T", " ").replace(/\.\d+Z?$/, "").slice(5, 16);

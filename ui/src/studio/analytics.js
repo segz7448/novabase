@@ -30,7 +30,7 @@ export function analytics() {
                 t.div({
                     title: `${label(r)}: ${value(r)}`,
                     style:
-                        `flex:1;height:${h}%;background:var(--primary,#7c5cff);border-radius:3px 3px 0 0;min-width:6px;`,
+                        `flex:1;height:${h}%;background:var(--studioAccent);border-radius:3px 3px 0 0;min-width:6px;`,
                 }),
             );
         }

@@ -112,13 +112,13 @@ export function schemaVisualizer() {
                 const dx = same ? 50 : (x2 - x1) / 2;
                 paths += `<path d="M${x1},${y1} C${x1 + dx},${y1} ${
                     x2 - (same ? -50 : dx)
-                },${y2} ${x2},${y2}" data-rel="${c.name}.${f.name}" fill="none" stroke="#3ecf8e" stroke-opacity=".6" stroke-width="1.4" marker-end="url(#erdarrow)"/>`;
+                },${y2} ${x2},${y2}" data-rel="${c.name}.${f.name}" fill="none" stroke="var(--studioAccent)" stroke-opacity=".6" stroke-width="1.4" marker-end="url(#erdarrow)"/>`;
                 relCount++;
             });
         }
         const svg = t.div({ className: "studio-erd-lines" });
         svg.innerHTML =
-            `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><defs><marker id="erdarrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3ecf8e"/></marker></defs>${paths}</svg>`;
+            `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><defs><marker id="erdarrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--studioAccent)"/></marker></defs>${paths}</svg>`;
 
         const canvas = t.div({ className: "studio-erd-canvas" }, svg, ...cards);
         canvas.style.width = width + "px";

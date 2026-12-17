@@ -51,7 +51,7 @@ export const SECTIONS = [
     {
         id: "remote-config",
         label: "Remote config",
-        icon: "ri-sliders-line",
+        icon: "ri-equalizer-line",
         hint: "Versioned JSON config and A/B experiments",
     },
     {
