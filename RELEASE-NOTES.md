@@ -1,6 +1,6 @@
-# NovaBase v0.1.0
+# NovaBase v0.1.1
 
-The first NovaBase release. NovaBase is a single-binary SQLite backend with auth, file storage, realtime subscriptions and NovaBase Studio. It includes offline sync, passkeys, durable workflows, point-in-time recovery, S3-compatible storage and web push. APIs may change before 1.0.
+This release redesigns the NovaBase dashboard and Studio while keeping the classic admin pages. Studio has a new layout and a mobile navigation drawer. Light, Dark and Auto now apply across Studio, including tables, dialogs, charts, forms and status indicators. Auto follows the system setting.
 
 Download the archive for your platform and verify it against `checksums.txt`. The API and Studio IP firewall is off by default. Before enabling it, allow your admin and health-check networks.
 
