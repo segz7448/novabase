@@ -1,6 +1,8 @@
-# NovaBase on Android (AGT, Termux)
+# NovaBase on Android with Termux
 
-Runs the same single binary on a phone or tablet. No root. No Docker. Zero cost.
+This installer is for **Termux only**. The `deploy/agt/` directory name is historical. [AGT](https://github.com/kilomene/Agt) is a separate native Android app with its own Linux hosting runtime; see the [AGT hosting guide](host-with-agt.md) for that route.
+
+This Termux route runs the NovaBase binary on a phone or tablet without requiring root or Docker.
 
 ## One command
 

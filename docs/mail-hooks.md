@@ -15,7 +15,7 @@ export NOVABASE_MAIL_ROUTES='[{"recipient":"support@example.net","function":"sup
 novabase serve
 ```
 
-There is no listener if `NOVABASE_MAIL_LISTEN` is unset. The hostname is the SMTP greeting and STARTTLS certificate name. Routes are exact, case-folded envelope addresses; there is no catch-all. On Windows, set these in PowerShell or in the service environment. On AGT, Termux can listen on a high port; public port 25 on an owned, reachable server still needs to deliver traffic to the listener. Phone networks and some VPS providers do not allow public SMTP. NovaBase does not change those network policies.
+There is no listener if `NOVABASE_MAIL_LISTEN` is unset. The hostname is the SMTP greeting and STARTTLS certificate name. Routes are exact, case-folded envelope addresses; there is no catch-all. On Windows, set these in PowerShell or in the service environment. On [AGT](../deploy/agt/host-with-agt.md), configure the listener in your NovaBase deployment. On phone hosts, use a high port and arrange for public port 25 on an owned, reachable mail host to deliver traffic to that listener; an HTTP ingress cannot carry SMTP. Phone networks and some VPS providers do not allow public SMTP. NovaBase does not change those network policies.
 
 For STARTTLS, configure `NOVABASE_MAIL_CERT` and `NOVABASE_MAIL_KEY` with a PEM certificate chain and key covering the SMTP hostname. Set `NOVABASE_MAIL_REQUIRE_TLS=true` to reject mail without STARTTLS. With that setting, senders unable to start TLS cannot deliver. Certificates and route changes take effect on restart. If STARTTLS is not configured, mail is accepted in cleartext over SMTP; use that only where appropriate.
 

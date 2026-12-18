@@ -67,7 +67,8 @@ flowchart LR
 | Linux VM | [VM installer](deploy/install.sh) | Protect the admin UI, provision HTTPS and test a backup restore. |
 | PC / laptop | [Release binaries](https://github.com/segz7448/novabase/releases/tag/novabase-v0.1.2) or source build | Keep it awake and connected; local development does not require public access. |
 | Docker or Compose | [Dockerfile](Dockerfile) and [Compose file](deploy/docker-compose.yml) | Mount `/pb_data` on a persistent volume. The sample Compose publishes HTTP `8090`; bind to loopback or restrict ingress if your TLS proxy fronts it. |
-| Android / AGT in Termux | [Android installer and service guide](deploy/agt/README.md) | Keep Termux running, back up the data, and treat phone network and battery limits as hosting constraints. |
+| Android with AGT | [AGT hosting guide](deploy/agt/host-with-agt.md) · [AGT app](https://github.com/kilomene/Agt) | AGT is a standalone native Android app from Nova Inc. that runs and supervises deployments in its own Linux environment. Use a compatible Linux build and persistent deployment data. |
+| Android with Termux | [Separate Termux installer and service guide](deploy/agt/README.md) | Optional alternative to AGT. Keep Termux running, back up the data, and plan for device and network limits. |
 | Container host | [Fly.io config](deploy/fly.toml), [Render blueprint](render.yaml), [Koyeb guide](deploy/koyeb.md) | Check plan limits, persistent volumes and networking. An ephemeral filesystem is fine for a demo, not for data you need to keep. |
 
 ## Control plane tour
@@ -843,7 +844,7 @@ Build your static app with its own build tool. ZIP the build output with `index.
 
 **Inbound:** DNS points clients to your ingress; it does not open a firewall or create a TLS certificate. For a custom frontend hostname, configure the trusted ingress target or IPs, add the TXT ownership record and the required CNAME or A/AAAA records at your DNS provider, then click **Check DNS**. Choose native ACME, an imported certificate, or TLS at your own reverse proxy according to the [custom domain guide](docs/frontend-deploys.md#host-your-own-domain). Keep the admin origin private or appropriately restricted.
 
-**Outbound:** The server normally uses the operating system resolver on ordinary desktop/server installs. Android/AGT has an automatic transport and configurable fallbacks; this affects calls such as SMTP, object storage and webhooks. Liveness at `/api/health` does not mean that external DNS or SMTP works. Check authenticated health diagnostics and run an actual application test. [Outbound DNS and email guide](docs/android-dns-and-mail.md)
+**Outbound:** The server normally uses the operating system resolver on ordinary desktop/server installs. NovaBase can select Android DNS with configurable fallbacks for Android-native builds and supported Android-hosted Linux environments, including AGT when the process detects the Android host. This affects SMTP, object storage and webhooks. Check the guide if the Linux environment hides Android detection. Liveness at `/api/health` does not mean that external DNS or SMTP works. Check authenticated health diagnostics and run an actual application test. [Outbound DNS and email guide](docs/android-dns-and-mail.md)
 
 **Example:** Attach `shop.example.test` in a local fixture to see the generated TXT/routing values. On your own real domain, publish the values in your DNS provider, check the routing and certificate from another network, and leave the admin domain separate. The screenshot shows pending test records, not a live domain.
 

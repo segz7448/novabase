@@ -25,7 +25,7 @@ Calls are off by default. For a local browser on the same machine:
 NOVABASE_CALLS=1 ./novabase serve --http=127.0.0.1:8090
 ```
 
-In PowerShell, set `$env:NOVABASE_CALLS = "1"` before running `./novabase.exe serve --http=127.0.0.1:8090`. On AGT/Termux, set the same environment variables in the service launcher before the `exec ... novabase serve` line, then restart the service. No separate media binary is needed. On a phone, use an unprivileged listener port and keep power/network restrictions in mind. The local loopback setup is for testing; other devices cannot join it.
+In PowerShell, set `$env:NOVABASE_CALLS = "1"` before running `./novabase.exe serve --http=127.0.0.1:8090`. On [AGT](../deploy/agt/host-with-agt.md), set the variables for your supervised Linux deployment and restart it. If using the separate [Termux installer](../deploy/agt/README.md), set them in its service launcher before the `exec ... novabase serve` line. No separate media binary is needed. On a phone, use an unprivileged listener port and keep power/network restrictions in mind. The local loopback setup is for testing; other devices cannot join it.
 
 | Environment variable | Default | Purpose |
 |---|---|---|
