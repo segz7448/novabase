@@ -227,7 +227,7 @@ body:has(.studio-page) {
 .studio-context-copy h1 { font-size: clamp(20px, 2.2vw, 29px); line-height: 1.1; letter-spacing: -.035em; margin: 0; }
 .studio-context-copy p { font-size: 12px; color: var(--studioTextMuted); margin: 3px 0 0; }
 .studio-menu-toggle { display: none; }
-.studio-workbench { flex: 1 1 auto; min-height: 0; overflow: hidden; border: 1px solid var(--studioBorder); border-radius: 12px; background: var(--studioBgAlt); }
+.studio-workbench { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--studioBorder); border-radius: 12px; background: var(--studioBgAlt); }
 .studio-workbench > .studio-section { max-height: 100%; }
 .studio-workbench > :is(.studio-observability, .studio-backups-page) { overflow: auto; }
 .studio-workbench .studio-grid td { background: var(--studioBgAlt); }

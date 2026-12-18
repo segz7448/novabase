@@ -29,6 +29,29 @@ const width = async (p, name) =>
         await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         `${name} overflows the viewport`,
     );
+async function verifyVerticalScroll(container, name) {
+    const result = await container.evaluate((root) => {
+        const section = root.firstElementChild;
+        const required = Math.max(
+            root.scrollHeight,
+            section?.scrollHeight || 0,
+            section?.getBoundingClientRect().height || 0,
+        ) > root.clientHeight + 2;
+        const candidates = [root, section].filter((el) => {
+            if (!el) return false;
+            const overflow = getComputedStyle(el).overflowY;
+            return ["auto", "scroll"].includes(overflow) && el.scrollHeight > el.clientHeight + 2;
+        });
+        const moved = candidates.some((el) => {
+            el.scrollTop = el.scrollHeight;
+            const reached = el.scrollTop > 0;
+            el.scrollTop = 0;
+            return reached;
+        });
+        return { required, moved };
+    });
+    if (result.required) assert(result.moved, `${name} content extends beyond its viewport without vertical scroll`);
+}
 const go = async (p, hash) => {
     if (!p.url().startsWith(url + "/_/")) return p.goto(url + "/_/" + hash);
     await p.evaluate(hash => location.hash = hash, hash);
@@ -141,7 +164,21 @@ try {
     await desktop.locator("#login_pass").fill(pass);
     await desktop.locator("form.auth-with-password-form button.next").click();
     await desktop.locator(".dashboard-header").waitFor();
+    await desktop.waitForURL("**/#/novabase");
+    await desktop.getByRole("heading", { name: "Operations overview" }).waitFor();
+    await desktop.getByText("Requests per hour", { exact: true }).waitFor();
     assert.equal(await desktop.locator(".app-main-nav a.active").count(), 1);
+    assert.equal(await desktop.locator(".app-main-nav a[href=\"#/novabase\"]").getAttribute("href"), "#/novabase");
+    assert.deepEqual(
+        await desktop.locator(".app-main-nav .header-link").evaluateAll((links) =>
+            links.map((link) => link.getAttribute("href"))
+        ),
+        ["#/novabase", "#/collections", "#/studio/table", "#/logs", "#/settings"],
+    );
+    await screen(desktop, "post-login");
+    await desktop.locator(".app-main-nav a[href=\"#/collections\"]").click();
+    await desktop.waitForURL("**/#/collections*");
+    await desktop.locator(".page-content").first().waitFor();
     await desktop.locator(".app-main-nav a[href=\"#/novabase\"]").click();
     await desktop.getByRole("heading", { name: "Operations overview" }).waitFor();
     await desktop.getByText("Requests per hour", { exact: true }).waitFor();
@@ -194,14 +231,42 @@ try {
                     "#/studio/" + s.id,
                 );
                 assert.equal(await desktop.locator(".studio-nav-link[aria-current=\"page\"]").isVisible(), true);
+                await verifyVerticalScroll(desktop.locator(".studio-workbench"), `${s.id} Studio`);
                 await width(desktop, s.id);
                 await verifyStudioContrast(desktop, scheme);
                 if (s.id === "web-push") {
                     await desktop.getByRole("button", { name: "Create project", exact: true }).waitFor();
                     await desktop.getByRole("heading", { name: "Your projects", exact: true }).waitFor();
                 }
-                if (["auth-settings", "backups", "schema", "observability", "web-push"].includes(s.id)) {
-                    await screen(desktop, `studio-${s.id}-${scheme}`);
+                if (
+                    [
+                        "auth-settings",
+                        "backups",
+                        "schema",
+                        "observability",
+                        "web-push",
+                        "platform",
+                        "real-speed",
+                        "analytics",
+                        "frontend-deploys",
+                        "call-rooms",
+                    ].includes(s.id)
+                ) {
+                    await screen(desktop, `studio-${s.id}-${scheme}-top`);
+                    const scrollTarget = await desktop.locator(".studio-workbench").evaluate((workbench) => {
+                        const section = workbench.firstElementChild;
+                        if (workbench.scrollHeight > workbench.clientHeight + 2) return ".studio-workbench";
+                        const overflow = section && getComputedStyle(section).overflowY;
+                        return section && ["auto", "scroll"].includes(overflow)
+                                && section.scrollHeight > section.clientHeight + 2
+                            ? ".studio-workbench > *"
+                            : "";
+                    });
+                    if (scrollTarget) {
+                        await desktop.locator(scrollTarget).evaluate((el) => el.scrollTop = el.scrollHeight);
+                        await screen(desktop, `studio-${s.id}-${scheme}-bottom`);
+                        await desktop.locator(scrollTarget).evaluate((el) => el.scrollTop = 0);
+                    }
                 }
             } catch (e) {
                 errors.push([s.id, scheme, e.message]);

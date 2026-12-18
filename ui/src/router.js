@@ -15,7 +15,7 @@ import { pageStudio } from "@/studio/pageStudio";
 window.app = window.app || {};
 window.app.routes = window.app.routes || {};
 
-window.app.routes.fallbackPath = "#/collections";
+window.app.routes.fallbackPath = "#/novabase";
 
 /**
  * @callback RouteHandler

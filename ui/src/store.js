@@ -57,15 +57,15 @@ window.app.store = store({
 
     headerLinks: [
         {
+            href: "#/novabase",
+            icon: "ri-dashboard-3-line",
+            label: "Dashboard",
+        },
+        {
             // optional: isActive
             href: "#/collections",
             icon: "ri-database-2-line",
             label: "Collections",
-        },
-        {
-            href: "#/novabase",
-            icon: "ri-dashboard-3-line",
-            label: "Dashboard",
         },
         {
             href: "#/studio/table",
