@@ -58,7 +58,7 @@ The features below are built into the one binary. The table points to their code
 | Remote config + A/B tests | [Versioned JSON config and sticky experiments with metrics](docs/remote-config.md) | `plugins/remoteconfig`, browser module | Studio → Operate → Remote config |
 | Field encryption | [AES-256-GCM per-field encryption at rest](docs/field-encryption.md) | `plugins/fieldcrypt` | Studio → Access → Field encryption |
 | Record history + drafts | [Version snapshots with restore and draft/publish](docs/record-history.md) | `plugins/revisions` | Studio → Build → History |
-| Live queries | [Subscribe to filtered lists, pushed as records change](docs/live-queries.md) | `plugins/livequery`, browser module | Studio → Operate → Live queries |
+| Live queries | [Stable sorted and limited first-page subscriptions](docs/live-queries.md) | `plugins/livequery`, browser module | Studio → Operate → Live queries |
 | Geo search | [Nearby search over geoPoint fields with distances](docs/geo.md) | `plugins/geo`, browser module | Studio → Operate → Geo search |
 | Session management | [List and revoke login sessions](docs/sessions.md) | `plugins/sessions`, browser module | Studio → Access → Sessions |
 | Anonymous auth | [Guest sign-in with verified email upgrade](docs/anonymous-auth.md) | `plugins/anonymousauth`, browser module | Studio → Access → Anonymous auth |
@@ -76,7 +76,8 @@ The features below are built into the one binary. The table points to their code
 | S3 object lifecycle | [Disabled-by-default age and prefix storage cleanup with preview](docs/s3-endpoint.md) | `plugins/s3` | Studio → Access → Storage lifecycle |
 | Frontend deploys and web rules | [Immutable static releases, verified custom domains, true branded 404s, route cache, redirects, and image presets](docs/frontend-deploys.md) | `plugins/webplatform` | Studio → Build → Frontend deploys |
 | File version history | [Local single-file history and restore](docs/local-file-versions.md) | `plugins/fileversions` | Opt-in and retains up to ten previous versions |
-| Offline sync | [Opt-in offline lists and revision-checked creates, edits and deletes](docs/offline-sync.md) | `plugins/offlinesync`, browser SDK | Configure up to 16 base collections |
+| Realtime toolkit | [Live config, connection leases, local triggers, foreground campaigns, and telemetry](docs/realtime-upgrades.md) | SQLite and native realtime | Studio → Operate, Access, Extend |
+| Offline sync | [Online/offline watch and atomic revision-checked change sets](docs/offline-sync.md) | `plugins/offlinesync`, browser SDK | Configure up to 16 base collections |
 | Vector buckets | Separate, owner-scoped [vector storage and search](docs/vector-buckets.md) | `plugins/vectorbuckets` | `/api/novabase/vector-buckets` |
 | Teams and workspaces | [Tenant-scoped JSON documents, private files and team roles](docs/workspaces.md) | `plugins/workspaces` | Studio → Workspaces |
 | Policy test matrix | [Test access rules against real CRUD routes with synthetic fixtures](docs/policy-test-matrix.md) | `plugins/policytest` | Studio → Policy tests, `novabase policy-test MATRIX` |

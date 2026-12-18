@@ -29,6 +29,7 @@ import (
 	"github.com/segz7448/novabase/plugins/feeds"
 	"github.com/segz7448/novabase/plugins/fieldcrypt"
 	"github.com/segz7448/novabase/plugins/fileversions"
+	"github.com/segz7448/novabase/plugins/foreground"
 	"github.com/segz7448/novabase/plugins/fts"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/geo"
@@ -39,6 +40,7 @@ import (
 	"github.com/segz7448/novabase/plugins/ipfirewall"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/livequery"
+	"github.com/segz7448/novabase/plugins/livetelemetry"
 	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/logstreams"
 	"github.com/segz7448/novabase/plugins/mcp"
@@ -56,6 +58,7 @@ import (
 	"github.com/segz7448/novabase/plugins/push"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/realspeed"
+	"github.com/segz7448/novabase/plugins/recordtriggers"
 	"github.com/segz7448/novabase/plugins/recovery"
 	"github.com/segz7448/novabase/plugins/remoteconfig"
 	"github.com/segz7448/novabase/plugins/requestpolicy"
@@ -211,6 +214,9 @@ func main() {
 		log.Fatal(err)
 	}
 	workflows.Register(app)
+	if err := recordtriggers.Register(app); err != nil {
+		log.Fatal(err)
+	}
 	workspaces.Register(app, os.Getenv("NOVABASE_WORKSPACE_SELF_CREATE") == "1")
 	if err := passkeys.Register(app, os.Getenv("NOVABASE_PASSKEY_ORIGIN"), os.Getenv("NOVABASE_PASSKEY_COLLECTIONS")); err != nil {
 		log.Fatal(err)
@@ -237,6 +243,8 @@ func main() {
 	push.Register(app)
 	crash.Register(app)
 	analytics.Register(app)
+	foreground.Register(app)
+	livetelemetry.Register(app)
 	realspeed.Register(app)
 	s3.Register(app)
 	imports.Register(app)

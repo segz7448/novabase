@@ -118,6 +118,7 @@ func recordNotification(tx core.App, r *core.Record, transition string, now time
 				"transition": transition, "occurredAt": at,
 				"metric": r.GetString("metric"), "value": r.GetFloat("last_value"),
 				"threshold": r.GetFloat("threshold"), "requests": r.GetInt("last_requests"),
+				"clientApp": r.GetString("client_app"), "clientRelease": r.GetString("client_version"),
 			}, queues.Options{})
 			if err != nil {
 				return err

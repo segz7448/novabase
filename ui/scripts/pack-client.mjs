@@ -6,18 +6,21 @@ import { gzipSync } from "node:zlib";
 // Vite builds this same self-hosted npm archive on Linux and Windows. No
 // platform tar binaries, registry publish, clocks, or absolute paths.
 const root = fileURLToPath(new URL("../public/novabase/", import.meta.url));
+const moduleNames = ["project", "push", "offline", "livequery", "remoteconfig", "presence", "foreground", "telemetry"];
 const manifest = {
     name: "@novabase/client",
     version: "0.1.0",
     private: true,
     type: "module",
-    exports: { ".": "./project.mjs", "./push": "./push.mjs" },
+    exports: {
+        ".": "./project.mjs",
+        ...Object.fromEntries(moduleNames.slice(1).map(name => ["./" + name, "./" + name + ".mjs"])),
+    },
     description: "NovaBase project bootstrap client served by your NovaBase instance",
 };
 const files = [
     ["package.json", Buffer.from(JSON.stringify(manifest, null, 2) + "\n")],
-    ["project.mjs", await readFile(join(root, "project.mjs"))],
-    ["push.mjs", await readFile(join(root, "push.mjs"))],
+    ...await Promise.all(moduleNames.map(async name => [name + ".mjs", await readFile(join(root, name + ".mjs"))])),
 ];
 function tarEntry(name, data) {
     const header = Buffer.alloc(512);

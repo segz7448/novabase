@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:novabase_offline/novabase_offline.dart';
@@ -5,6 +6,7 @@ import 'package:novabase_offline/novabase_offline.dart';
 Future<void> main() async {
   final args = jsonDecode(await stdin.transform(utf8.decoder).join());
   final token = args['token'] as String;
+  var wireToken = token;
   final server = Uri.parse(args['origin'] as String);
   final path = args['local'] as String;
   final item = args['item'] as String;
@@ -14,7 +16,7 @@ Future<void> main() async {
     authCollectionId: args['authCollection'],
     accountId: args['account'],
     collection: c,
-    getToken: () => token,
+    getToken: () => wireToken,
   );
   var first = open('work_items');
   final other = open('notes');
@@ -38,10 +40,79 @@ Future<void> main() async {
     final refreshed = await first.list();
     if (!refreshed.any((r) => r['values']['text'] == 'created by Dart client'))
       throw StateError('Missing created record');
+    final current = refreshed.firstWhere((r) => r['id'] == item);
+    await first.queueChangeSet([
+      {
+        'kind': 'update',
+        'id': item,
+        'revision': current['revision'],
+        'values': {'text': 'atomic Dart change'},
+      },
+      {
+        'kind': 'create',
+        'collection': 'notes',
+        'id': 'dartreceipt0001',
+        'values': {'content': 'atomic Dart receipt'},
+      },
+    ]);
+    await first.close();
+    first = open('work_items');
+    if (!(await first.list()).any(
+      (r) => r['id'] == item && r['status'] == 'pending',
+    ))
+      throw StateError('Atomic outbox did not survive reopening SQLite');
+    final group = await first.sync();
+    if (group.applied != 1 || group.conflicts != 0)
+      throw StateError('Atomic change set did not commit: $group');
+    final initial = Completer<void>(),
+        updated = Completer<void>(),
+        cleared = Completer<void>();
+    final authChanges = StreamController<void>();
+    final watcher = first.watch(authChanges: authChanges.stream).listen((s) {
+      if (s.source == 'server' && !initial.isCompleted) initial.complete();
+      if (s.items.any(
+            (r) =>
+                r['status'] == 'confirmed' &&
+                r['values']['text'] == 'Remote live Dart update',
+          ) &&
+          !updated.isCompleted)
+        updated.complete();
+      if (s.source == 'signed-out' && s.items.isEmpty && !cleared.isCompleted)
+        cleared.complete();
+    });
+    try {
+      await initial.future.timeout(const Duration(seconds: 6));
+      // Allow the subscription to settle, then perform an independent HTTP
+      // write. The expected notification is quicker than periodic catch-up.
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      final http = HttpClient();
+      try {
+        final r = await http.patchUrl(
+          server.resolve('/api/collections/work_items/records/$item'),
+        );
+        r.headers.set(HttpHeaders.authorizationHeader, token);
+        r.headers.contentType = ContentType.json;
+        r.write(jsonEncode({'text': 'Remote live Dart update'}));
+        final resp = await r.close();
+        await resp.drain<void>();
+        if (resp.statusCode != 200)
+          throw StateError('Independent write blocked');
+      } finally {
+        http.close(force: true);
+      }
+      await updated.future.timeout(const Duration(seconds: 6));
+      wireToken = '';
+      authChanges.add(null);
+      await cleared.future.timeout(const Duration(seconds: 3));
+    } finally {
+      await watcher.cancel();
+      await authChanges.close();
+      wireToken = token;
+    }
     await first.purge();
     if ((await first.list()).isNotEmpty) throw StateError('Cache purge failed');
     stdout.writeln(
-      'PASS native Dart SQLite: 2 collections, queue survives reopen, 3 writes applied, no conflicts, purge confirmed',
+      'PASS native Dart SQLite: 2 collections, atomic queue survives reopen, real SSE external change, auth switch clears rows, purge confirmed',
     );
   } finally {
     await first.close();

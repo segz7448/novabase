@@ -98,14 +98,15 @@ def main():
                 api.request('GET',record_path,token=user,status=404)
                 if os.environ.get('NOVABASE_DART'):
                     native = Path(__file__).resolve().parents[2] / 'clients' / 'dart'
-                    api.request('PATCH','/api/collections/notes',{'listRule':'@request.auth.id != ""','deleteRule':'@request.auth.id != ""'},token=admin)
+                    api.request('PATCH','/api/collections/notes',{'listRule':'@request.auth.id != ""','deleteRule':'@request.auth.id != ""','createRule':'@request.auth.id != ""'},token=admin)
                     cmd = [os.environ['NOVABASE_DART'], 'run', 'tool/real_server.dart']
                     subprocess.run(cmd, cwd=native, check=True, input=json.dumps({
                         'token':user, 'account':owner, 'authCollection':api.request('GET','/api/collections/users',token=admin)['id'],
                         'origin':f'http://{HOST}:{port}', 'local':str(root/'native.sqlite'),
                         'item':'fixture00000000', 'remove':rec['id'],
                     }).encode(), timeout=40)
-                    expect(api.request('GET','/api/collections/work_items/records/fixture00000000',token=user)['text']=='changed by Dart client','native Dart write not stored')
+                    expect(api.request('GET','/api/collections/work_items/records/fixture00000000',token=user)['text']=='Remote live Dart update','native Dart write not stored')
+                    expect(api.request('GET','/api/collections/notes/records/dartreceipt0001',token=user)['content']=='atomic Dart receipt','native change set receipt missing')
                     api.request('GET',regular,token=user,status=404)
                 print('PASS expanded sync: 2 configured collections, 51 visible records across 2 pages, owner/peer isolation, field allowlist, create replay and delete conflict')
                 print('PASS offline sync wire contract: authorization, field allowlist, applied edit, fresh revision and explicit stale conflict, shared update rate limit')

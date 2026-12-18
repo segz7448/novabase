@@ -28,6 +28,7 @@ import { policiesEditor } from "@/studio/policiesEditor";
 import { policyTests } from "@/studio/policyTests";
 import { promptRegressions } from "@/studio/promptRegressions";
 import { realSpeed } from "@/studio/realSpeed";
+import { foregroundAdmin, liveTelemetryAdmin, localTriggersAdmin } from "@/studio/realtimeAdmin";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { remoteConfig } from "@/studio/remoteConfig";
 import { requestPolicy } from "@/studio/requestPolicy";
@@ -69,6 +70,12 @@ export function pageStudio(route) {
         ? nativeGuards()
         : section.id == "nova-workers"
         ? novaWorkers()
+        : section.id == "foreground-campaigns"
+        ? foregroundAdmin()
+        : section.id == "local-triggers"
+        ? localTriggersAdmin()
+        : section.id == "live-telemetry"
+        ? liveTelemetryAdmin()
         : section.id == "live-queries"
         ? liveQueries()
         : section.id == "geo-search"

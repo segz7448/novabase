@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tools/hook"
@@ -47,9 +48,10 @@ type Event struct {
 }
 
 type plugin struct {
-	app   core.App
-	mu    sync.Mutex
-	known map[string]map[key]*User // keyed by room record ID; empty means global
+	app           core.App
+	mu            sync.Mutex
+	known         map[string]map[key]*User // keyed by room record ID; empty means global
+	previousRooms map[string]*core.Record
 }
 
 func MustRegister(app core.App) {
@@ -63,6 +65,9 @@ func Register(app core.App) error {
 
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
+			return err
+		}
+		if err := ensureLifecycle(e.App); err != nil {
 			return err
 		}
 		if _, err := e.App.FindCollectionByNameOrId(RoomsCollection); err == nil {
@@ -81,6 +86,7 @@ func Register(app core.App) error {
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		e.Router.GET("/api/novabase/presence", p.list).Bind(apis.RequireSuperuserAuth())
 		e.Router.GET("/api/novabase/presence/{room}", p.list).Bind(apis.RequireAuth())
+		p.bindLifecycle(e)
 		return e.Next()
 	})
 
@@ -162,6 +168,14 @@ func Register(app core.App) error {
 	}
 	app.OnRecordAfterUpdateSuccess().BindFunc(refresh)
 	app.OnRecordAfterDeleteSuccess().BindFunc(refresh)
+	app.Cron().MustAdd("__nbPresenceCheckpoint__", "* * * * *", p.checkpointActive)
+	app.Cron().MustAdd("__nbPresenceCleanup__", "11 * * * *", func() {
+		now := time.Now()
+		_, err := app.DB().NewQuery(`DELETE FROM _nb_presence_lease WHERE expires < {:now}; DELETE FROM _nb_presence_seen WHERE seen < {:retention}; DELETE FROM _nb_presence_checkpoint WHERE seen < {:retention};`).Bind(dbx.Params{"now": now.UnixMilli(), "retention": now.Add(-30 * 24 * time.Hour).UnixMilli()}).Execute()
+		if err != nil {
+			app.Logger().Warn("Could not prune presence history", "error", err)
+		}
+	})
 	return nil
 }
 
@@ -222,10 +236,10 @@ func (p *plugin) snapshot(room *core.Record, clients map[string]subscriptions.Cl
 		if room != nil && (!subscribed(c, Topic+"/"+room.GetString("name")) || !roomAllowed(p.app, room, rec)) {
 			continue
 		}
-		k := key{rec.Collection().Name, rec.Id}
+		k := key{rec.Collection().Id, rec.Id}
 		u := out[k]
 		if u == nil {
-			u = &User{Collection: k.col, ID: k.id, Name: displayName(rec), Since: time.Now().UTC()}
+			u = &User{Collection: rec.Collection().Name, ID: k.id, Name: displayName(rec), Since: time.Now().UTC()}
 			if old := before[k]; old != nil {
 				u.Since = old.Since
 			}
@@ -263,7 +277,15 @@ func (p *plugin) sync() {
 			}
 		}
 	}
+	// Revisit an empty room once so the final departure gets persisted.
+	for _, room := range p.previousRooms {
+		name := room.GetString("name")
+		if _, exists := rooms[name]; !exists {
+			rooms[name] = findRoom(p.app, name)
+		}
+	}
 	current := map[string]map[key]*User{}
+	remember := map[string]*core.Record{}
 	for name, room := range rooms {
 		roomID, topic := "", Topic
 		if name != "" {
@@ -275,18 +297,28 @@ func (p *plugin) sync() {
 		before := p.known[roomID]
 		after := p.snapshot(room, clients, before)
 		current[roomID] = after
+		if room != nil && len(after) > 0 {
+			remember[roomID] = room
+		}
 		for k, u := range after {
 			if before[k] == nil {
+				if room != nil {
+					p.checkpoint(room, k, time.Now())
+				}
 				p.broadcast(clients, room, topic, Event{Type: "join", User: *u, Online: len(after), RoomID: roomID})
 			}
 		}
 		for k, u := range before {
 			if after[k] == nil {
+				if room != nil {
+					p.noteLastSeen(room, k)
+				}
 				p.broadcast(clients, room, topic, Event{Type: "leave", User: *u, Online: len(after), RoomID: roomID})
 			}
 		}
 	}
 	p.known = current
+	p.previousRooms = remember
 }
 
 func (p *plugin) broadcast(clients map[string]subscriptions.Client, room *core.Record, topic string, ev Event) {

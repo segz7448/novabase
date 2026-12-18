@@ -38,3 +38,17 @@ func ApplyOfflineDelete(tx core.App, event *core.RequestEvent, c *core.Collectio
 	}
 	return err
 }
+
+// ApplyOfflineUpdate runs the canonical update handler inside the caller's transaction.
+func ApplyOfflineUpdate(tx core.App, event *core.RequestEvent, c *core.Collection, id string, fields map[string]any) error {
+	if tx.TxInfo() == nil || c == nil || c.System || c.IsView() || c.IsAuth() || event.Auth == nil {
+		return errors.New("invalid offline update context")
+	}
+	r, err := processInternalRequest(tx, event, &core.InternalRequest{
+		Method: http.MethodPatch, URL: "/api/collections/" + url.PathEscape(c.Name) + "/records/" + url.PathEscape(id), Body: fields,
+	}, core.RequestInfoContextDefault, nil)
+	if err == nil && r.Status != http.StatusOK {
+		return errors.New("offline update did not complete")
+	}
+	return err
+}

@@ -120,6 +120,7 @@ func Register(app core.App) {
 		}
 		for _, q := range []string{
 			`CREATE TABLE IF NOT EXISTS _nb_workflow_runs (id TEXT PRIMARY KEY,name TEXT NOT NULL,state TEXT NOT NULL,cursor INTEGER NOT NULL,steps INTEGER NOT NULL,attempt INTEGER NOT NULL,ready INTEGER NOT NULL,updated INTEGER NOT NULL,created INTEGER NOT NULL,owner TEXT NOT NULL,job TEXT NOT NULL,version TEXT NOT NULL,definition TEXT NOT NULL)`,
+			`CREATE TABLE IF NOT EXISTS _nb_workflow_trigger_receipts (event TEXT PRIMARY KEY,run TEXT NOT NULL)`,
 			`CREATE INDEX IF NOT EXISTS _nb_workflow_schedule ON _nb_workflow_runs(state,ready)`,
 			`CREATE INDEX IF NOT EXISTS _nb_workflow_updated ON _nb_workflow_runs(updated)`,
 			`CREATE TABLE IF NOT EXISTS _nb_workflow_events (seq INTEGER PRIMARY KEY,run TEXT NOT NULL,at INTEGER NOT NULL,cursor INTEGER NOT NULL,kind TEXT NOT NULL,actor TEXT NOT NULL,detail TEXT NOT NULL,FOREIGN KEY(run) REFERENCES _nb_workflow_runs(id) ON DELETE CASCADE)`,

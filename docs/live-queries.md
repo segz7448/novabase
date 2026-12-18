@@ -14,18 +14,26 @@ Create and update carry the visible record fields. Delete carries only `{"action
 
 ## Client
 
-The module at `/_/novabase/livequery.mjs` fetches the initial list and maintains it:
+The helper at `/_/novabase/livequery.mjs` listens first, then reads the
+server-authorized first page. Realtime messages coalesce into a refresh, rather
+than splicing individual events into the wrong rank. An `id` tie-breaker is
+added when needed. Reconnect and periodic catch-up repair missed notifications.
 
 ```js
 import { novaBaseLiveQuery } from '/_/novabase/livequery.mjs';
-const live = novaBaseLiveQuery(pb);
-const stop = await live.subscribeList('orders', "status='pending'", (items) => {
-  renderOrders(items);
-});
+const stop = await novaBaseLiveQuery(client).subscribeList('orders', "status='pending'", (items, deltas) => {
+  renderOrders(items);           // Always use the authoritative ordered items.
+  renderChanges(deltas);        // add / change / move / remove with old/new indices.
+}, { sort: '-created', limit: 20 });
 // later: await stop();
 ```
 
-After a reconnect the module refetches the list and re-emits, so transient gaps heal. Events are delivered with a short blocking handoff per client (a live SSE connection always has a reader), so a wedged client can at most delay a write by 250ms before its event is dropped.
+Deltas describe the difference between consecutive first pages, not an exact
+history of every write. Indices refer to the previous and current arrays, not
+to a sequential patch order. A full snapshot contains at most 200 records.
+Create a new watch after changing the account or token. Use the separate
+[offline watch](offline-sync.md#one-onlineoffline-watch) for optimistic writes
+and conflict state.
 
 ## Studio
 

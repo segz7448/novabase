@@ -16,10 +16,12 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/subscriptions"
 )
 
 // Base is the URL prefix of the remote config routes.
 const Base = "/api/novabase/rc"
+const configTopic = "novabase-rc/"
 
 var (
 	nameShape = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
@@ -102,7 +104,7 @@ func getConfig(e *core.RequestEvent) error {
 	if err := e.App.DB().NewQuery("SELECT name,value,version,updated FROM _nb_rc_configs WHERE name={:n}").Bind(dbx.Params{"n": name}).One(&row); err != nil {
 		return e.NotFoundError("Config not found.", nil)
 	}
-	e.Response.Header().Set("Cache-Control", "public, max-age=30")
+	e.Response.Header().Set("Cache-Control", "no-cache")
 	return e.JSON(200, map[string]any{"name": row.Name, "value": json.RawMessage(row.Raw), "version": row.Version})
 }
 
@@ -139,9 +141,8 @@ func putConfig(e *core.RequestEvent) error {
 	if err != nil {
 		return e.InternalServerError("Could not save the config.", nil)
 	}
-	var row configRow
-	_ = e.App.DB().NewQuery("SELECT name,value,version,updated FROM _nb_rc_configs WHERE name={:n}").Bind(dbx.Params{"n": name}).One(&row)
-	return e.JSON(200, map[string]any{"name": row.Name, "value": json.RawMessage(row.Raw), "version": row.Version})
+	notifyVersion(e.App, name)
+	return getConfig(e)
 }
 
 func listConfigs(e *core.RequestEvent) error {
@@ -201,7 +202,19 @@ func rollbackConfig(e *core.RequestEvent) error {
 	if err != nil {
 		return e.InternalServerError("Could not roll back.", nil)
 	}
+	notifyVersion(e.App, name)
 	return e.JSON(200, map[string]any{"rolledBackTo": in.Version})
+}
+
+// Send only an invalidation, not the value. The normal public config read
+// remains the source of truth for initial load, reconnect and rollback.
+func notifyVersion(app core.App, name string) {
+	topic := configTopic + name
+	for _, c := range app.SubscriptionsBroker().Clients() {
+		for sub := range c.Subscriptions(topic + "?") {
+			subscriptions.TrySend(c, subscriptions.Message{Name: sub, Data: []byte(`{"changed":true}`)})
+		}
+	}
 }
 
 // ---- experiments ---------------------------------------------------------

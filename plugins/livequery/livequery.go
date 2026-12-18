@@ -30,6 +30,7 @@ var errInput = errors.New("invalid live query")
 type topic struct {
 	collection string
 	filter     string
+	invalidate bool
 }
 
 func parseTopic(raw string) (topic, bool) {
@@ -49,7 +50,7 @@ func parseTopic(raw string) (topic, bool) {
 	if len(filter) > maxFilter {
 		return topic{}, false
 	}
-	return topic{collection: col, filter: filter}, true
+	return topic{collection: col, filter: filter, invalidate: q.Get("invalidate") == "1"}, true
 }
 
 // Register binds the realtime hooks and the record-change dispatch.
@@ -86,7 +87,7 @@ func Register(app core.App) {
 			return e.Next()
 		}
 		guard, _ := e.Message.Guard.(string)
-		if guard == "" || guard != e.Client.Id() {
+		if guard == "" || guard != e.Client.Id() || !e.Client.HasSubscription(e.Message.Name) || e.Client.Get(apis.RealtimeClientAuthKey) == nil {
 			return nil
 		}
 		return e.Next()
@@ -131,7 +132,7 @@ func matchQuery(app core.App, col *core.Collection, auth *core.Record, filter, i
 	if auth == nil || (col.ListRule == nil && !auth.IsSuperuser()) {
 		return nil, errInput
 	}
-	requestInfo := &core.RequestInfo{Auth: auth, Method: "GET"}
+	requestInfo := &core.RequestInfo{Auth: auth, Method: "GET", Context: core.RequestInfoContextDefault}
 	resolver := core.NewRecordFieldResolver(app, col, requestInfo, true)
 	query := app.RecordQuery(col)
 	if !auth.IsSuperuser() && *col.ListRule != "" {
@@ -179,6 +180,7 @@ type target struct {
 	topic        string
 	collectionID string
 	recordID     string
+	invalidate   bool
 }
 
 func eachTarget(app core.App, rec *core.Record, fn func(target, subscriptions.Client, *core.Record, string)) {
@@ -194,10 +196,11 @@ func eachTarget(app core.App, rec *core.Record, fn func(target, subscriptions.Cl
 		if auth == nil {
 			continue
 		}
-		for sub := range client.Subscriptions(TopicPrefix + col.Name) {
+		subs := client.Subscriptions(TopicPrefix+col.Name, TopicPrefix+col.Id)
+		for sub := range subs {
 			parsed, ok := parseTopic(sub)
-			if ok && parsed.collection == col.Name {
-				fn(target{client.Id(), sub, auth.Collection().Id, auth.Id}, client, auth, parsed.filter)
+			if ok && (parsed.collection == col.Name || parsed.collection == col.Id) {
+				fn(target{client.Id(), sub, auth.Collection().Id, auth.Id, parsed.invalidate}, client, auth, parsed.filter)
 			}
 		}
 	}
@@ -222,6 +225,12 @@ func notify(app core.App, rec *core.Record, op string, before map[target]bool) {
 		var clean *core.Record
 		if op != "delete" {
 			clean, _ = matchingRecord(app, col, auth, filter, rec.Id)
+		}
+		if t.invalidate {
+			if clean != nil || before[t] {
+				subscriptions.TrySend(client, subscriptions.Message{Name: t.topic, Data: []byte(`{"action":"invalidate"}`), Guard: client.Id()})
+			}
+			return
 		}
 		if clean != nil {
 			info := &core.RequestInfo{Auth: auth, Method: "GET"}

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+
 import 'package:sqlite3/sqlite3.dart';
 
 const _alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -20,7 +21,9 @@ class OfflineCollection {
     required String accountId,
     required String collection,
     required String Function() getToken,
-  }) : _url = server.resolve('/api/novabase/sync/$collection'),
+  }) : _collection = collection,
+       _setUrl = server.resolve('/api/novabase/sync/change-sets'),
+       _url = server.resolve('/api/novabase/sync/$collection'),
        _authCollection = authCollectionId,
        _account = accountId,
        _getToken = getToken,
@@ -51,7 +54,9 @@ class OfflineCollection {
     );
   }
 
-  final Uri _url;
+  final Uri _url, _setUrl;
+  final String _collection;
+  final _changes = StreamController<bool>.broadcast();
   final String _authCollection, _account, _scope, _file;
   final String Function() _getToken;
   late final Database _db;
@@ -107,14 +112,21 @@ class OfflineCollection {
   void _purge() =>
       _db.execute('DELETE FROM offline_scopes WHERE scope=?', [_scope]);
 
-  Future<void> purge() => _serialize(_purge);
+  Future<void> purge() => _serialize(() {
+    _purge();
+    _changes.add(false);
+  });
   Future<void> close() => _serialize(() {
     _closed = true;
     _http.close(force: true);
     _db.close();
+    unawaited(_changes.close());
   });
 
-  Future<List<Map<String, dynamic>>> list() => _serialize(() {
+  Future<List<Map<String, dynamic>>> list() => _serialize(() => _state().items);
+
+  ({List<Map<String, dynamic>> items, List<Map<String, dynamic>> changes})
+  _state() {
     _token();
     final state = _load();
     final records = <String, Map<String, dynamic>>{};
@@ -122,14 +134,22 @@ class OfflineCollection {
       (id, row) =>
           records[id] = {...(row as Map<String, dynamic>), 'status': 'synced'},
     );
-    (state['pending'] as Map<String, dynamic>).forEach((id, value) {
-      final op = value as Map<String, dynamic>;
+    final changes = <Map<String, dynamic>>[];
+    void add(String id, Map<String, dynamic> op, [String? group]) {
+      changes.add({
+        'id': id,
+        'kind': op['kind'],
+        'status': op['conflict'] == null ? 'pending' : 'conflict',
+        'conflict': op['conflict'],
+        'group': group,
+      });
       if (op['kind'] == 'delete' && op['conflict'] == null) {
         records.remove(id);
         return;
       }
       records[id] = {
         'id': id,
+        'revision': records[id]?['revision'],
         'values': {
           ...?records[id]?['values'] as Map<String, dynamic>?,
           ...?op['values'] as Map<String, dynamic>?,
@@ -137,8 +157,88 @@ class OfflineCollection {
         'status': op['conflict'] == null ? 'pending' : 'conflict',
         'conflict': op['conflict'],
       };
+    }
+
+    (state['pending'] as Map<String, dynamic>).forEach(
+      (id, op) => add(id, op as Map<String, dynamic>),
+    );
+    (state['groups'] as Map<String, dynamic>?)?.forEach((group, row) {
+      for (final op in row['operations']) {
+        if (op['collection'] == _collection)
+          add(op['id'] as String, {
+            ...op as Map<String, dynamic>,
+            'conflict': row['conflict'],
+          }, group);
+      }
     });
-    return records.values.toList();
+    return (items: records.values.toList(), changes: changes);
+  }
+
+  static String _requestId() =>
+      List.generate(32, (_) => _alphabet[_random.nextInt(36)]).join();
+
+  /// Stores a group in this instance's durable outbox. Each update or delete
+  /// carries its explicit base revision; create IDs are generated if omitted.
+  Future<String> queueChangeSet(
+    List<Map<String, dynamic>> operations,
+  ) => _serialize(() {
+    _token();
+    if (operations.isEmpty || operations.length > 25)
+      throw ArgumentError('Pass 1 to 25 operations');
+    final state = _load();
+    final groups =
+        (state['groups'] ??= <String, dynamic>{}) as Map<String, dynamic>;
+    final seen = <String>{};
+    final prepared = operations.map((op) {
+      final kind = op['kind'], collection = op['collection'] ?? _collection;
+      if (!['create', 'update', 'delete'].contains(kind) ||
+          collection is! String ||
+          !RegExp(r'^[A-Za-z][A-Za-z0-9_]{0,99}$').hasMatch(collection))
+        throw ArgumentError('Invalid change set operation');
+      final id =
+          op['id'] ??
+          (kind == 'create'
+              ? List.generate(15, (_) => _alphabet[_random.nextInt(36)]).join()
+              : null);
+      final revision = op['revision'];
+      if (id is! String ||
+          !_identity.hasMatch(id) ||
+          !seen.add('$collection/$id') ||
+          (kind != 'create' && (revision is! String || revision.length != 32)))
+        throw ArgumentError(
+          'A unique record ID and base revision are required',
+        );
+      if ((collection == _collection && state['pending'][id] != null) ||
+          groups.values.any(
+            (g) => (g['operations'] as List).any(
+              (other) => other['collection'] == collection && other['id'] == id,
+            ),
+          ))
+        throw StateError('Record already has an offline write');
+      return {
+        'id': id,
+        'collection': collection,
+        'kind': kind,
+        if (kind != 'create') 'revision': revision,
+        if (kind != 'delete') 'values': op['values'] ?? <String, dynamic>{},
+      };
+    }).toList();
+    final id = _requestId();
+    groups[id] = {'operations': prepared};
+    _save(state);
+    _changes.add(true);
+    return id;
+  });
+
+  Future<void> discardChangeSet(String id) => _serialize(() {
+    _token();
+    final state = _load();
+    final group = (state['groups'] as Map?)?[id];
+    if (group?['attempted'] == true && group?['conflict'] == null)
+      throw StateError('Reconcile the attempted change set before discarding');
+    (state['groups'] as Map?)?.remove(id);
+    _save(state);
+    _changes.add(true);
   });
 
   Future<String> create(Map<String, dynamic> values) => _queue(
@@ -152,8 +252,12 @@ class OfflineCollection {
   Future<void> discard(String id) => _serialize(() {
     _token();
     final st = _load();
+    final op = (st['pending'] as Map)[id];
+    if (op?['attempted'] == true && op?['conflict'] == null)
+      throw StateError('Reconcile the attempted write before discarding');
     (st['pending'] as Map).remove(id);
     _save(st);
+    _changes.add(true);
   });
 
   Future<String> _queue(
@@ -166,13 +270,20 @@ class OfflineCollection {
     final st = _load();
     final Map<String, dynamic> pending = st['pending'];
     final Map<String, dynamic>? row = st['records'][id], prior = pending[id];
+    if ((st['groups'] as Map?)?.values.any(
+          (g) => (g['operations'] as List).any(
+            (op) => op['collection'] == _collection && op['id'] == id,
+          ),
+        ) ==
+        true)
+      throw StateError('Record belongs to an atomic change set');
     if (prior?['conflict'] != null)
       throw StateError('Resolve the conflict first');
     if (kind != 'create' && row == null && prior == null)
       throw StateError('Record is not cached');
     if (prior?['kind'] == 'delete')
       throw StateError('Record is queued for deletion');
-    if (prior?['kind'] == 'create' && prior?['attempted'] == true)
+    if (prior?['attempted'] == true)
       throw StateError('Reconnect and confirm the pending create first');
     if (kind == 'delete' && prior?['kind'] == 'create') {
       pending.remove(id);
@@ -181,11 +292,13 @@ class OfflineCollection {
       pending[id] = {
         'kind': action,
         'rev': prior?['rev'] ?? row?['revision'],
+        'requestId': prior?['requestId'] ?? _requestId(),
         if (action != 'delete')
           'values': {...?prior?['values'] as Map<String, dynamic>?, ...?values},
       };
     }
     _save(st);
+    _changes.add(true);
     return id;
   });
 
@@ -222,6 +335,36 @@ class OfflineCollection {
 
   Future<({int applied, int conflicts})> sync() => _serialize(() async {
     _token();
+    final state = _load();
+    final groups = state['groups'] as Map<String, dynamic>? ?? {};
+    final completed = <String>[];
+    var conflicts = 0;
+    for (final MapEntry(key: id, value: g) in groups.entries) {
+      if (g['conflict'] != null) {
+        conflicts++;
+        continue;
+      }
+      g['attempted'] = true;
+      _save(state);
+      final (status, data) = await _send(
+        'POST',
+        _setUrl,
+        body: {'id': id, 'operations': g['operations']},
+      );
+      if (status == 401 || status == 429 || status >= 500)
+        throw StateError('Sync paused ($status); changes remain queued');
+      if (status == 200 && data?['committed'] == true && data?['id'] == id)
+        completed.add(id);
+      else {
+        g['conflict'] = {
+          'code': data?['code'],
+          'operation': data?['operation'],
+          'message': 'Change set rejected; no rows were applied',
+        };
+        conflicts++;
+        _save(state);
+      }
+    }
     final records = <String, dynamic>{};
     var cursor = '';
     for (var page = 0; ; page++) {
@@ -242,14 +385,19 @@ class OfflineCollection {
       cursor = data['nextCursor'] as String;
       if (cursor.isEmpty) break;
     }
-    final state = _load();
+    for (final id in completed) {
+      groups.remove(id);
+    }
     final pending = state['pending'] as Map<String, dynamic>;
     pending.removeWhere(
-      (id, row) => row['kind'] != 'create' && !records.containsKey(id),
+      (id, row) =>
+          row['requestId'] == null &&
+          row['kind'] != 'create' &&
+          !records.containsKey(id),
     );
     state['records'] = records;
     _save(state);
-    var applied = 0, conflicts = 0;
+    var applied = completed.length;
     for (final id in pending.keys.toList()) {
       final op = pending[id] as Map<String, dynamic>;
       if (op['conflict'] != null) {
@@ -258,6 +406,53 @@ class OfflineCollection {
       }
       final path = _url.replace(pathSegments: [..._url.pathSegments, id]);
       final kind = op['kind'];
+      if (op['requestId'] != null) {
+        final requestId = op['requestId'];
+        op['attempted'] = true;
+        _save(state);
+        final (status, data) = await _send(
+          'POST',
+          _setUrl,
+          body: {
+            'id': requestId,
+            'operations': [
+              {
+                'id': id,
+                'collection': _collection,
+                'kind': kind,
+                if (kind != 'create') 'revision': op['rev'],
+                if (kind != 'delete') 'values': op['values'],
+              },
+            ],
+          },
+        );
+        if (status == 401 || status == 429 || status >= 500)
+          throw StateError('Sync paused ($status); changes remain queued');
+        if (status == 200 &&
+            data?['committed'] == true &&
+            data?['id'] == requestId) {
+          final (view, record) = await _send('GET', path);
+          if (view == 200 && record?['revision'] != null)
+            records[id] = record;
+          else if ([403, 404].contains(view))
+            records.remove(id);
+          else
+            throw StateError('Could not verify committed record ($view)');
+          pending.remove(id);
+          applied++;
+        } else {
+          final server = records[id] as Map<String, dynamic>?;
+          if (server == null && kind != 'create') op.remove('values');
+          op['conflict'] = {
+            ...?server,
+            'code': data?['code'],
+            'message': 'Write rejected; review current data',
+          };
+          conflicts++;
+        }
+        _save(state);
+        continue;
+      }
       if (kind == 'create') {
         op['attempted'] = true;
         _save(state);
@@ -305,4 +500,186 @@ class OfflineCollection {
     }
     return (applied: applied, conflicts: conflicts);
   });
+
+  /// One watch stream for cache, optimistic changes, confirmed rows and
+  /// conflicts. Supply authChanges from the app to clear immediately on sign-out.
+  Stream<
+    ({
+      String source,
+      List<Map<String, dynamic>> items,
+      List<Map<String, dynamic>> changes,
+    })
+  >
+  watch({Stream<void>? authChanges}) {
+    late final StreamController<
+      ({
+        String source,
+        List<Map<String, dynamic>> items,
+        List<Map<String, dynamic>> changes,
+      })
+    >
+    controller;
+    Timer? catchup, scheduled, retry;
+    StreamSubscription? edits, auth, socket;
+    HttpClient? sse;
+    var closed = false, confirmed = false, syncing = false, dirty = false;
+    var generation = 0;
+    Future<void> stop() async {
+      if (closed) return;
+      closed = true;
+      generation++;
+      catchup?.cancel();
+      scheduled?.cancel();
+      retry?.cancel();
+      sse?.close(force: true);
+      await Future.wait([
+        if (edits != null) edits!.cancel(),
+        if (auth != null) auth!.cancel(),
+        if (socket != null) socket!.cancel(),
+      ]);
+    }
+
+    Future<void> emit() async {
+      if (closed) return;
+      try {
+        final token = _token();
+        final g = ++generation;
+        final state = await _serialize(_state);
+        if (closed || g != generation || _token() != token) return;
+        for (final r in state.items) {
+          if (r['status'] == 'synced')
+            r['status'] = confirmed ? 'confirmed' : 'cached';
+        }
+        controller.add((
+          source: confirmed ? 'server' : 'cache',
+          items: state.items,
+          changes: state.changes,
+        ));
+      } on StateError {
+        if (!closed && !_closed) {
+          controller.add((source: 'signed-out', items: [], changes: []));
+          unawaited(controller.close());
+        }
+      }
+    }
+
+    void refresh() {
+      if (closed) return;
+      dirty = true;
+      if (syncing || scheduled != null) return;
+      scheduled = Timer(const Duration(milliseconds: 120), () async {
+        scheduled = null;
+        dirty = false;
+        syncing = true;
+        try {
+          await sync();
+          confirmed = true;
+        } catch (_) {
+          confirmed = false;
+        } finally {
+          syncing = false;
+          unawaited(emit());
+          if (dirty) refresh();
+        }
+      });
+    }
+
+    Future<void> connect() async {
+      if (closed) return;
+      final streamClient = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 12);
+      sse = streamClient;
+      void reconnect() {
+        streamClient.close(force: true);
+        if (closed) return;
+        confirmed = false;
+        unawaited(emit());
+        retry?.cancel();
+        retry = Timer(const Duration(seconds: 5), () => unawaited(connect()));
+      }
+
+      try {
+        final token = _token();
+        final upstream = await streamClient.getUrl(
+          _url.resolve('/api/realtime'),
+        );
+        upstream.followRedirects = false;
+        final response = await upstream.close().timeout(
+          const Duration(seconds: 12),
+        );
+        if (response.statusCode != 200 || closed) {
+          reconnect();
+          return;
+        }
+        var event = '', data = '';
+        socket = response
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .listen(
+              (line) {
+                if (line.startsWith('event:'))
+                  event = line.substring(6).trim();
+                else if (line.startsWith('data:'))
+                  data = line.substring(5).trim();
+                else if (line.isEmpty) {
+                  if (event == 'PB_CONNECT') {
+                    unawaited(() async {
+                      try {
+                        final clientId =
+                            (jsonDecode(data) as Map)['clientId'] as String;
+                        final (status, _) = await _send(
+                          'POST',
+                          _url.resolve('/api/realtime'),
+                          body: {
+                            'clientId': clientId,
+                            'subscriptions': [
+                              'novabase-live/$_collection?invalidate=1',
+                            ],
+                          },
+                        );
+                        if (status != 204 || token != _token()) {
+                          reconnect();
+                          return;
+                        }
+                        refresh();
+                      } catch (_) {
+                        reconnect();
+                      }
+                    }());
+                  } else if (event == 'novabase-live/$_collection?invalidate=1')
+                    refresh();
+                  event = '';
+                  data = '';
+                }
+              },
+              onDone: reconnect,
+              onError: (Object _) => reconnect(),
+              cancelOnError: true,
+            );
+      } catch (_) {
+        reconnect();
+      }
+    }
+
+    controller = StreamController(
+      onListen: () {
+        edits = _changes.stream.listen((local) {
+          unawaited(emit());
+          if (local) refresh();
+        }, onDone: () => unawaited(controller.close()));
+        auth = authChanges?.listen((_) {
+          unawaited(emit());
+        });
+        catchup = Timer.periodic(const Duration(seconds: 15), (_) => refresh());
+        unawaited(
+          emit().then((_) {
+            refresh();
+            return connect();
+          }),
+        );
+      },
+      onCancel: stop,
+    );
+    return controller.stream;
+  }
 }

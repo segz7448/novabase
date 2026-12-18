@@ -2,6 +2,24 @@ export const SECTIONS = [
     { id: "table", label: "Table editor", icon: "ri-table-2", hint: "Spreadsheet-style row editing" },
     { id: "sql", label: "SQL editor", icon: "ri-code-s-slash-line", hint: "Run raw SQL against the database" },
     { id: "call-rooms", label: "Calls", icon: "ri-video-chat-line", hint: "Private voice and video rooms" },
+    {
+        id: "foreground-campaigns",
+        label: "Foreground campaigns",
+        icon: "ri-chat-smile-3-line",
+        hint: "Target in-app banners and cards",
+    },
+    {
+        id: "local-triggers",
+        label: "Local triggers",
+        icon: "ri-flashlight-line",
+        hint: "Bind record events to functions and workflows",
+    },
+    {
+        id: "live-telemetry",
+        label: "Live telemetry",
+        icon: "ri-pulse-line",
+        hint: "Watch test devices and client activity",
+    },
     { id: "realtime", label: "Realtime", icon: "ri-broadcast-line", hint: "Watch live record events" },
     { id: "auth", label: "Authentication", icon: "ri-user-3-line", hint: "Manage auth users" },
     { id: "auth-settings", label: "Auth settings", icon: "ri-lock-password-line", hint: "Providers, MFA, OTP, tokens" },
@@ -176,6 +194,7 @@ export const GROUPS = [
             "policy-tests",
             "workspaces",
             "app-inbox",
+            "foreground-campaigns",
             "web-push",
             "storage",
             "s3-storage",
@@ -191,6 +210,7 @@ export const GROUPS = [
         name: "Operate",
         ids: [
             "observability",
+            "live-telemetry",
             "native-guards",
             "crash-reports",
             "analytics",
@@ -209,6 +229,15 @@ export const GROUPS = [
     },
     {
         name: "Extend",
-        ids: ["platform", "functions", "nova-workers", "transports", "workflows", "prompt-tests", "novabase"],
+        ids: [
+            "platform",
+            "functions",
+            "nova-workers",
+            "transports",
+            "workflows",
+            "local-triggers",
+            "prompt-tests",
+            "novabase",
+        ],
     },
 ];

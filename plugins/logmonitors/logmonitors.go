@@ -17,11 +17,13 @@ import (
 )
 
 const (
-	Collection  = "_nb_log_monitors"
-	countMetric = "http_5xx_count"
-	rateMetric  = "http_5xx_rate_pct"
-	maxMonitors = 25
-	settleDelay = 5 * time.Second // logger flushes accumulated rows every 3 seconds
+	Collection       = "_nb_log_monitors"
+	countMetric      = "http_5xx_count"
+	rateMetric       = "http_5xx_rate_pct"
+	crashMetric      = "client_crash_count"
+	regressionMetric = "client_crash_regressions"
+	maxMonitors      = 25
+	settleDelay      = 5 * time.Second // logger flushes accumulated rows every 3 seconds
 )
 
 var errDisabled = errors.New("request log retention is disabled")
@@ -52,7 +54,10 @@ func MustRegister(app core.App) {
 		if e.Record.GetString("metric") == rateMetric && e.Record.GetFloat("threshold") > 100 {
 			return validation.Errors{"threshold": validation.NewError("validation_rate_range", "A percentage threshold cannot exceed 100.")}
 		}
-		if e.Record.GetString("metric") == countMetric {
+		if isCrash(e.Record.GetString("metric")) && (e.Record.GetString("client_app") == "" || e.Record.GetString("client_version") == "") {
+			return validation.Errors{"client_version": validation.NewError("validation_release_required", "Enter both a client app and release.")}
+		}
+		if e.Record.GetString("metric") != rateMetric {
 			threshold := e.Record.GetFloat("threshold")
 			if threshold != float64(int(threshold)) {
 				return validation.Errors{"threshold": validation.NewError("validation_integer_required", "A count threshold must be a whole number.")}
@@ -85,7 +90,7 @@ func ptr(v float64) *float64 { return &v }
 func ensure(app core.App) error {
 	_, err := app.FindCollectionByNameOrId(Collection)
 	if err == nil {
-		return ensureBookkeeping(app)
+		return upgradeMetrics(app)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -95,7 +100,7 @@ func ensure(app core.App) error {
 	c.Fields.Add(
 		&core.TextField{Name: "name", Required: true, Min: 1, Max: 80},
 		&core.BoolField{Name: "enabled"},
-		&core.SelectField{Name: "metric", Required: true, MaxSelect: 1, Values: []string{countMetric, rateMetric}},
+		&core.SelectField{Name: "metric", Required: true, MaxSelect: 1, Values: []string{countMetric, rateMetric, crashMetric, regressionMetric}},
 		&core.NumberField{Name: "threshold", Required: true, Min: ptr(0.01), Max: ptr(1000000)},
 		&core.NumberField{Name: "window_minutes", OnlyInt: true, Required: true, Min: ptr(1), Max: ptr(60)},
 		&core.NumberField{Name: "min_requests", OnlyInt: true, Min: ptr(0), Max: ptr(1000000)},
@@ -110,6 +115,26 @@ func ensure(app core.App) error {
 	)
 	c.AddIndex("idx_nb_log_monitors_name", true, "name", "")
 	if err := app.Save(c); err != nil {
+		return err
+	}
+	return upgradeMetrics(app)
+}
+
+func isCrash(metric string) bool { return metric == crashMetric || metric == regressionMetric }
+
+func upgradeMetrics(app core.App) error {
+	if err := app.RunInTransaction(func(tx core.App) error {
+		c, err := tx.FindCollectionByNameOrId(Collection)
+		if err != nil {
+			return err
+		}
+		if c.Fields.GetByName("client_app") != nil {
+			return nil
+		}
+		c.Fields.GetByName("metric").(*core.SelectField).Values = []string{countMetric, rateMetric, crashMetric, regressionMetric}
+		c.Fields.Add(&core.TextField{Name: "client_app", Max: 80}, &core.TextField{Name: "client_version", Max: 40})
+		return tx.Save(c)
+	}); err != nil {
 		return err
 	}
 	return ensureBookkeeping(app)
@@ -168,9 +193,7 @@ func (p *plugin) evaluateHTTP(e *core.RequestEvent) error {
 func (p *plugin) evaluate(now time.Time) ([]*core.Record, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.app.Settings().Logs.MaxDays == 0 {
-		return nil, errDisabled
-	}
+	logsOff := p.app.Settings().Logs.MaxDays == 0
 	records, err := p.app.FindRecordsByFilter(Collection, "enabled = true", "+id", maxMonitors+1, 0)
 	if err != nil {
 		return nil, err
@@ -183,8 +206,18 @@ func (p *plugin) evaluate(now time.Time) ([]*core.Record, error) {
 	windows := make(map[int]totals)
 	for _, snapshot := range records {
 		minutes := snapshot.GetInt("window_minutes")
-		counts, ok := windows[minutes]
-		if !ok {
+		metric := snapshot.GetString("metric")
+		var counts totals
+		if isCrash(metric) {
+			counts, err = p.aggregateCrashes(now, minutes, snapshot.GetString("client_app"), snapshot.GetString("client_version"), metric)
+			if err != nil {
+				return nil, err
+			}
+		} else if logsOff {
+			continue
+		} else if cached, ok := windows[minutes]; ok {
+			counts = cached
+		} else {
 			counts, err = p.aggregate(until, minutes)
 			if err != nil {
 				return nil, err
@@ -201,7 +234,7 @@ func (p *plugin) evaluate(now time.Time) ([]*core.Record, error) {
 				return err
 			}
 			// A simultaneous config edit takes effect on the next tick.
-			if !r.GetBool("enabled") || r.GetInt("window_minutes") != minutes {
+			if !r.GetBool("enabled") || r.GetInt("window_minutes") != minutes || r.GetString("metric") != metric || r.GetString("client_app") != snapshot.GetString("client_app") || r.GetString("client_version") != snapshot.GetString("client_version") {
 				return nil
 			}
 			lastFired, lastRecovered := r.GetString("last_fired"), r.GetString("last_recovered")
@@ -232,7 +265,26 @@ func (p *plugin) evaluate(now time.Time) ([]*core.Record, error) {
 			out = append(out, evaluated)
 		}
 	}
+	if logsOff && len(out) == 0 {
+		return nil, errDisabled
+	}
 	return out, nil
+}
+
+// Use complete minute buckets plus the current partial minute. The total
+// window is rounded to minute boundaries, not derived from retained raw rows.
+func (p *plugin) aggregateCrashes(now time.Time, minutes int, app, version, metric string) (totals, error) {
+	var rows struct {
+		Count       int `db:"reports"`
+		Regressions int `db:"regressions"`
+	}
+	end := now.Unix() / 60
+	err := p.app.DB().NewQuery(`SELECT COALESCE(sum(reports),0) AS reports, COALESCE(sum(regressions),0) AS regressions FROM _nb_crash_release_minutes WHERE app={:app} AND version={:version} AND minute BETWEEN {:first} AND {:last}`).Bind(dbx.Params{"app": app, "version": version, "first": end - int64(minutes) + 1, "last": end}).One(&rows)
+	value := rows.Count
+	if metric == regressionMetric {
+		value = rows.Regressions
+	}
+	return totals{Errors: value}, err
 }
 
 func (p *plugin) aggregate(until time.Time, minutes int) (totals, error) {
@@ -257,7 +309,7 @@ func apply(r *core.Record, counts totals, now time.Time) {
 		value = value * 100 / float64(counts.Requests)
 	}
 	state := "healthy"
-	if counts.Requests == 0 || counts.Requests < r.GetInt("min_requests") {
+	if !isCrash(r.GetString("metric")) && (counts.Requests == 0 || counts.Requests < r.GetInt("min_requests")) {
 		state = "no_data"
 	} else if value >= r.GetFloat("threshold") {
 		state = "firing"

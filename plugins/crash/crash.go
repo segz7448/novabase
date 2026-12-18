@@ -108,7 +108,11 @@ func Register(app core.App) {
    version TEXT NOT NULL DEFAULT '',platform TEXT NOT NULL DEFAULT '',url TEXT NOT NULL DEFAULT '',
    reporter TEXT NOT NULL DEFAULT '',ip TEXT NOT NULL DEFAULT '',data TEXT NOT NULL DEFAULT '{}',
    created INTEGER NOT NULL);
-   CREATE INDEX IF NOT EXISTS idx_nb_crash_events_grp ON _nb_crash_events(grp,seq DESC);`).Execute()
+   CREATE INDEX IF NOT EXISTS idx_nb_crash_events_grp ON _nb_crash_events(grp,seq DESC);
+   CREATE TABLE IF NOT EXISTS _nb_crash_release_minutes (
+     minute INTEGER NOT NULL, app TEXT NOT NULL, version TEXT NOT NULL,
+     reports INTEGER NOT NULL, regressions INTEGER NOT NULL, PRIMARY KEY(app,version,minute));
+   CREATE INDEX IF NOT EXISTS idx_nb_crash_release_minutes_time ON _nb_crash_release_minutes(minute);`).Execute()
 		return err
 	})
 	limiter := &ipLimiter{hits: map[string][]int64{}}
@@ -128,6 +132,7 @@ func Register(app core.App) {
 // total event volume.
 func sweep(app core.App) {
 	cut := time.Now().AddDate(0, 0, -resolvedSweepDays).UnixMilli()
+	_, _ = app.DB().NewQuery(`DELETE FROM _nb_crash_release_minutes WHERE minute < {:cut}`).Bind(dbx.Params{"cut": time.Now().Add(-48*time.Hour).Unix() / 60}).Execute()
 	_, _ = app.DB().NewQuery("DELETE FROM " + eventsTable + " WHERE grp IN (SELECT id FROM " + groupsTable + " WHERE status='" + Resolved + "' AND last_seen<{:cut})").Bind(dbx.Params{"cut": cut}).Execute()
 	_, _ = app.DB().NewQuery("DELETE FROM " + groupsTable + " WHERE status='" + Resolved + "' AND last_seen<{:cut}").Bind(dbx.Params{"cut": cut}).Execute()
 	_, _ = app.DB().NewQuery(`DELETE FROM ` + eventsTable + ` WHERE seq < (SELECT COALESCE(MIN(seq),0) FROM (SELECT seq FROM ` + eventsTable + ` ORDER BY seq DESC LIMIT {:keep}))`).Bind(dbx.Params{"keep": maxTotalEvents}).Execute()
@@ -285,6 +290,15 @@ func Report(app core.App, in reportInput, reporter, ip string) (id, groupID stri
 			"grp": groupID, "id": id, "message": in.Message, "stack": in.Stack, "kind": in.Kind,
 			"app": in.App, "version": in.Version, "platform": in.Platform, "url": in.URL,
 			"reporter": reporter, "ip": ip, "data": string(in.Data), "now": now,
+		}
+		if in.App != "" && in.Version != "" {
+			p["minute"] = now / 60000
+			_, err := tx.DB().NewQuery(`INSERT INTO _nb_crash_release_minutes(minute,app,version,reports,regressions)
+    VALUES({:minute},{:app},{:version},1,CASE WHEN EXISTS(SELECT 1 FROM _nb_crash_groups WHERE id={:grp} AND status='resolved' AND (app={:app} OR EXISTS(SELECT 1 FROM _nb_crash_events WHERE grp={:grp} AND app={:app}))) THEN 1 ELSE 0 END)
+    ON CONFLICT(app,version,minute) DO UPDATE SET reports=reports+1,regressions=regressions+excluded.regressions`).Bind(p).Execute()
+			if err != nil {
+				return err
+			}
 		}
 		_, err := tx.DB().NewQuery(`INSERT INTO ` + groupsTable + `(id,message,kind,app,stack,count,first_seen,last_seen,status)
    VALUES({:grp},{:message},{:kind},{:app},{:stack},1,{:now},{:now},'` + Open + `')

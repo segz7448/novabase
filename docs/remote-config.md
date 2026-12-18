@@ -40,3 +40,20 @@ const cfg = await rc.get('checkout', { button: 'blue' });
 const { variant, payload } = await rc.variant('checkout-button');
 // on success: await rc.track('checkout-button', 'purchase');
 ```
+
+## Watch while the app is open
+
+A version change, including a rollback, invalidates the relevant key over the
+existing realtime connection. The client fetches the new value without using a
+cached HTTP copy. It only stages the value: `current()` still returns the active
+version until the app calls `activate(version)`. Reconnect, foregrounding, and
+periodic catch-up recover missed invalidations.
+
+```js
+const config = novaBaseRemoteConfig({ client });
+const checkout = config.watch('checkout', ({version, value}) => {
+    showConfigReadyPrompt(value, () => checkout.activate(version));
+}, { fallback: { banner: 'Off' } });
+// At a safe boundary, checkout.current().value is the active value.
+// await checkout.stop() when leaving the app/view.
+```

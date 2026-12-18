@@ -1,3 +1,4 @@
+const liveQueryModule = "./novabase/livequery.mjs";
 // NovaBase Studio: Live queries screen. Subscribe to a filtered list and
 // watch create/update/delete events arrive as records change.
 
@@ -5,6 +6,16 @@ export function liveQueries() {
     const state = { collections: [], stop: null };
     const collection = t.select({ className: "studio-input", ariaLabel: "Collection" });
     const filter = t.input({ className: "studio-input", ariaLabel: "Filter", placeholder: "status='pending'" });
+    const sort = t.input({ className: "studio-input", ariaLabel: "Sort", value: "id" });
+    const limit = t.input({
+        className: "studio-input",
+        ariaLabel: "Limit",
+        type: "number",
+        min: 1,
+        max: 200,
+        value: 20,
+    });
+    let mounted = true;
     const start = t.button({ type: "button", className: "btn btn-primary" }, "Start listening");
     const stop = t.button({ type: "button", className: "btn transparent" }, "Stop");
     const status = t.p({ role: "status" });
@@ -62,22 +73,27 @@ export function liveQueries() {
         const topicName = "novabase-live/" + col + (f ? "?filter=" + encodeURIComponent(f) : "");
         start.disabled = true;
         try {
-            const page = await app.pb.collection(col).getList(1, 100, { filter: f || undefined, requestKey: null });
-            renderList(page.items);
-            const unsubTopic = await app.pb.realtime.subscribe(topicName, (data) => {
-                events.unshift({ at: new Date().toLocaleTimeString(), action: data.action, record: data.record });
+            const { novaBaseLiveQuery } = await import(/* @vite-ignore */ new URL(liveQueryModule, location.href).href);
+            const close = await novaBaseLiveQuery(app.pb).subscribeList(col, f, (items, deltas) => {
+                if (!mounted) return;
+                renderList(items);
+                for (const delta of deltas) {
+                    events.unshift({ at: new Date().toLocaleTimeString(), action: delta.type, record: delta });
+                }
+                events = events.slice(0, 50);
                 renderEvents();
-                // keep the list truthful without reimplementing diffing here
-                app.pb.collection(col).getList(1, 100, { filter: f || undefined, requestKey: null }).then(renderList)
-                    .catch(() => {});
+            }, {
+                sort: sort.value,
+                limit: Number(limit.value),
+                onError: error => {
+                    status.textContent = error.message;
+                },
             });
-            const unsubConnect = await app.pb.realtime.subscribe("PB_CONNECT", () => {
-                status.textContent = "Reconnected; listening.";
-            });
-            state.stop = async () => {
-                await Promise.all([unsubTopic(), unsubConnect()]);
-                state.stop = null;
-            };
+            if (!mounted) await close();
+            else {state.stop = async () => {
+                    await close();
+                    state.stop = null;
+                };}
             status.textContent = `Listening on ${topicName}`;
         } catch (err) {
             status.textContent = err?.response?.message || err?.message || "Could not subscribe.";
@@ -102,16 +118,23 @@ export function liveQueries() {
 
     renderEvents();
     return t.div(
-        {},
+        {
+            onunmount: () => {
+                mounted = false;
+                void state.stop?.();
+            },
+        },
         t.section(
             { className: "studio-settings-card" },
             t.h3({}, "Live queries"),
             t.p(
                 { className: "txt-hint" },
-                "Subscribe to a filtered list and get pushes as matching records change: create and update upsert the record, a record leaving the filter arrives as a delete. The list rule is evaluated per client on every event. Topic: novabase-live/{collection}?filter=... over the realtime connection. Module: /_/novabase/livequery.mjs.",
+                "Live events refresh the sorted, rule-checked first page. Rows can be added, changed, moved, or removed as the list changes.",
             ),
             t.label({ style: "display:grid;gap:.25rem;margin:.45rem 0;" }, t.span({}, "Collection"), collection),
             t.label({ style: "display:grid;gap:.25rem;margin:.45rem 0;" }, t.span({}, "Filter"), filter),
+            t.label({ style: "display:grid;gap:.25rem;margin:.45rem 0;" }, t.span({}, "Sort fields"), sort),
+            t.label({ style: "display:grid;gap:.25rem;margin:.45rem 0;" }, t.span({}, "Limit"), limit),
             t.div({ style: "display:flex;gap:.5rem;" }, start, stop),
             status,
         ),

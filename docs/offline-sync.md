@@ -116,3 +116,61 @@ localhost tests. The Dart package targets native builds; use the JavaScript
 module on web. The Dart real-server fixture runs on Linux; mobile packaging
 uses the native SQLite package and should also be tested in the Android and
 iOS apps that consume it.
+
+## One online/offline watch
+
+Call `watch` on an opted-in collection to receive cached rows immediately, local
+pending edits as soon as they are stored, and confirmed rows after reconciliation.
+Conflicts include the proposal and the permitted current values when available.
+Pending deletions are omitted from `items` but remain visible in `changes`.
+The app must still cache its own shell if it wants to reopen completely offline.
+
+```js
+const stop = notes.watch(client, ({items, changes, source}) => render(items, changes, source));
+// Cached while offline; after reconnect: confirmed or conflict.
+await notes.update(recordId, {title: 'Revised at the site'});
+// When the app leaves the view:
+await stop();
+```
+
+The native Dart client's `watch(authChanges: sessionChanges)` yields the same
+statuses via a Dart stream. Pass an auth-change stream to clear the watch
+immediately on sign-out or account switch. Both clients refresh on realtime
+invalidations and periodically recover from missed events while running.
+No background sync is promised after the app closes. Keep the caches private;
+call `purge()` when signing out of an untrusted or shared device.
+
+## Atomic change sets
+
+For a set of 1–25 record operations that must succeed or fail together, use
+`POST /api/novabase/sync/change-sets` with a client-generated, stable request `id`
+and `operations`. Each operation names its `collection`, `id`, and `kind`.
+Use `values` for create/update and the opaque base `revision` for update/delete.
+Every operation is authorized and validated by the server; cross-collection
+sets work only across opted-in collections. A stale revision is a 409
+`revision_conflict` with a zero-based `operation` index; pull that record under
+its current rules for review. A denied or invalid operation also rolls back
+the whole set.
+
+The same request ID plus the same body can be retried after a dropped response
+or server restart. The acknowledgment carries `committed` and `replayed`; it
+contains no record contents. Reusing the ID with different content returns
+409 `id_reused`. Never replace a request ID when the first attempt's outcome
+is unknown. NovaBase keeps a compact receipt in SQLite for each committed ID;
+restoring a database backup also restores its receipts as of that backup.
+
+```js
+await notes.queueChangeSet([
+    {kind: 'update', id: note.id, revision: note.revision, values: {title: 'Transfer recorded'}},
+    {kind: 'create', collection: 'receipts', values: {owner: userId, title: 'Transfer receipt'}},
+]);
+// Sync, or let a running watch sync after reconnect. A group conflict stays
+// pending for explicit review and can be discarded when the result is known.
+```
+
+`queueChangeSet` (browser and native Dart) stores the group under the instance
+that queued it. Use one coordinator for related collections and avoid separately
+queuing edits to the same rows elsewhere. Its optimistic overlay includes the
+rows in that instance's collection; other collections refresh from the server
+after commit. For persisted work from older clients, the legacy individual
+routes and their existing conflict behavior still work.

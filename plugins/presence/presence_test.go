@@ -69,7 +69,7 @@ func TestSyncBroadcastsJoinAndLeave(t *testing.T) {
 		t.Fatalf("unexpected event for second connection: %s", m.Data)
 	case <-time.After(50 * time.Millisecond):
 	}
-	if got := p.snapshot(nil, app.SubscriptionsBroker().Clients(), nil)[key{"users", u.Id}].Connections; got != 2 {
+	if got := p.snapshot(nil, app.SubscriptionsBroker().Clients(), nil)[key{users.Id, u.Id}].Connections; got != 2 {
 		t.Fatalf("expected 2 connections, got %d", got)
 	}
 

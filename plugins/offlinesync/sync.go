@@ -116,13 +116,18 @@ func Register(app core.App, selection string) error {
 		if err != nil {
 			return err
 		}
-		_, err = e.App.DB().NewQuery(`CREATE INDEX IF NOT EXISTS _nb_sync_create_expires ON _nb_sync_create_receipt(expires_at)`).Execute()
+		_, err = e.App.DB().NewQuery(`CREATE INDEX IF NOT EXISTS _nb_sync_create_expires ON _nb_sync_create_receipt(expires_at);
+CREATE TABLE IF NOT EXISTS _nb_sync_change_set (
+ actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL,
+ PRIMARY KEY(actor,request_id)
+)`).Execute()
 		return err
 	})
 	for _, p := range ps {
 		p.track(app)
 	}
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		e.Router.POST("/api/novabase/sync/change-sets", changeSetHandler(ps)).Bind(apis.RequireAuth(), apis.BodyLimit(128<<10))
 		legacy := e.Router.Group("/api/novabase/offline-sync/{record}").Bind(apis.RequireAuth())
 		legacy.GET("", ps[0].pull)
 		legacy.PATCH("", ps[0].patch).Bind(apis.BodyLimit(64 << 10))
