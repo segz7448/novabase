@@ -1,7 +1,7 @@
 ![Silent looping tour of the NovaBase control plane](docs/screenshots/tour.gif)
 
 <p align="center">
-  <img src="assets/novabase-banner.jpg" alt="NovaBase: a backend in one executable" width="100%">
+  <img src="assets/novabase-banner.jpg" alt="NovaBase: a backend in one executable" width="420">
 </p>
 
 # NovaBase
