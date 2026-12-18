@@ -67,9 +67,10 @@ flowchart LR
 | Linux VM | [VM installer](deploy/install.sh) | Protect the admin UI, provision HTTPS and test a backup restore. |
 | PC / laptop | [Release binaries](https://github.com/segz7448/novabase/releases/tag/novabase-v0.1.2) or source build | Keep it awake and connected; local development does not require public access. |
 | Docker or Compose | [Dockerfile](Dockerfile) and [Compose file](deploy/docker-compose.yml) | Mount `/pb_data` on a persistent volume. The sample Compose publishes HTTP `8090`; bind to loopback or restrict ingress if your TLS proxy fronts it. |
-| Android with AGT | [AGT hosting guide](deploy/agt/host-with-agt.md) · [AGT app](https://github.com/kilomene/Agt) | AGT is a standalone native Android app from Nova Inc. that runs and supervises deployments in its own Linux environment. Use a compatible Linux build and persistent deployment data. |
-| Android with Termux | [Separate Termux installer and service guide](deploy/agt/README.md) | Optional alternative to AGT. Keep Termux running, back up the data, and plan for device and network limits. |
+| AGT (Windows, Linux and Android) | [AGT hosting notes](deploy/agt/host-with-agt.md) · [AGT for Android](https://github.com/kilomene/Agt) | Choose the NovaBase build that matches the operating system and CPU of the runtime that will run it. Keep the deployment data on persistent disk. |
 | Container host | [Fly.io config](deploy/fly.toml), [Render blueprint](render.yaml), [Koyeb guide](deploy/koyeb.md) | Check plan limits, persistent volumes and networking. An ephemeral filesystem is fine for a demo, not for data you need to keep. |
+
+**AGT** is a standalone hosting platform that provides a Linux VM-style environment. It has Windows, Linux and Android versions, and the Android version is built on the Linux version. Authorized agents can run operations on it, such as deploying and restarting workloads and checking logs. The [Android project](https://github.com/kilomene/Agt) documents how its native app runs and supervises workloads in its own Linux environment.
 
 ## Control plane tour
 

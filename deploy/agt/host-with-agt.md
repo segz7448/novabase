@@ -1,6 +1,6 @@
 # Run NovaBase on AGT
 
-[AGT](https://github.com/kilomene/Agt) is a standalone native Android app from Nova Inc. that turns a phone into a Linux hosting server for bots, web servers, APIs, jobs and agent workloads. AGT brings its own Linux environment, deployment supervisor and public HTTP ingress. It is not part of the Termux family and does not run inside Termux. The separate [Termux installer](README.md) does not set up an AGT deployment.
+AGT is a standalone hosting platform from Nova Inc. that provides a Linux VM-style environment. It has Windows, Linux and Android versions; the Android version is built on the Linux version. Authorized agents can run operations on AGT, including deploying and restarting workloads and reading logs. This guide covers [AGT for Android](https://github.com/kilomene/Agt), the native app that runs and supervises deployments on your phone in its own Linux environment.
 
 ## Example: host a NovaBase API
 
