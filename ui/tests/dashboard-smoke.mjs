@@ -6,6 +6,7 @@ import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { GROUPS, SECTIONS } from "../src/studio/studioSections.js";
 const [binaryArg, out] = process.argv.slice(2);
@@ -565,3 +566,7 @@ try {
     }
     await rm(db, { recursive: true, force: true });
 }
+
+execFileSync(process.execPath, [fileURLToPath(new URL("./studio-touch-scroll.mjs", import.meta.url)), binary], {
+    stdio: "inherit",
+});

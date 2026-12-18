@@ -252,7 +252,7 @@ export function pageStudio(route) {
                 t.div({ className: "studio-context-icon" }, t.i({ className: section.icon, ariaHidden: true })),
                 t.div({ className: "studio-context-copy" }, t.h1({}, section.label), t.p({}, section.hint)),
             ),
-            t.div({ className: "studio-workbench", role: "region", ariaLabel: section.label }, content),
+            t.div({ className: "studio-workbench", role: "region", ariaLabel: section.label, tabIndex: 0 }, content),
         ),
     );
 }

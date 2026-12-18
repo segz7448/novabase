@@ -1721,3 +1721,28 @@ select.studio-input { width: auto; }
     font: 12px/1.55 var(--studioMono);
 }
 .studio-native-coverage { padding-inline-start: 22px; overflow-wrap: anywhere; }
+
+/* On touch-sized layouts, swiping anywhere in the workbench should move the
+   whole section. Keep the desktop panes, but let mobile panes grow with their
+   content. Wide grids and the schema canvas can still pan horizontally. */
+@media (max-width: 900px) {
+    .studio-page .studio-workbench > :is(.studio-section, .studio-table, .studio-table-editor, .studio-content) {
+        height: auto;
+        max-height: none;
+        overflow: visible;
+    }
+    .studio-workbench :is(.studio-grid-wrap, .studio-erd-stage, .studio-apidocs-sidebar, .studio-apidocs-content, .studio-fn-files) {
+        height: auto;
+        max-height: none;
+        overflow: auto;
+    }
+    .studio-workbench :is(.studio-apidocs-content, .studio-apidocs-sidebar, .studio-fn-files) { overflow-wrap: anywhere; }
+    .studio-workbench .studio-apidocs-body { flex-direction: column; }
+    .studio-workbench .studio-apidocs-sidebar { width: auto; flex: 0 0 auto; border-right: 0; border-bottom: 1px solid var(--studioBorder); }
+    .studio-workbench .api-preview-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .studio-workbench .api-preview-nav hr { grid-column: 1 / -1; }
+    .studio-workbench .studio-fn-editor { min-height: 16rem; }
+    .studio-workbench .studio-frontend { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+    .studio-workbench :is(input, select, textarea) { max-width: 100%; }
+    .studio-workbench .studio-toolbar > * { min-width: 0; }
+}
