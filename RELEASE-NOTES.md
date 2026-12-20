@@ -1,4 +1,4 @@
-# NovaBase v0.1.4
+# NovaBase v0.1.5
 
 • Linux setup now requires a pinned release and a trusted checksum. It listens locally by default; use HTTPS for public access.
 • The legacy updater is disabled until a signed NovaBase update channel is available.

@@ -16,6 +16,12 @@ from smoke import HOST, Instance, expect
 from workflows_smoke import capture_studio, free_port
 
 
+def retry_parent_spans_ready(spans):
+ deliveries=[s for s in spans if s['kind']=='record-webhook']
+ persisted={s['id'] for s in spans}
+ return {s.get('attempt') for s in deliveries}=={1,2} and all(s.get('parentId') in persisted for s in deliveries)
+
+
 def run(binary, shot=None):
  with tempfile.TemporaryDirectory() as tmp:
   root=Path(tmp);functions=root/'functions';functions.mkdir();port=free_port();api=Instance(port)
@@ -70,15 +76,20 @@ def run(binary, shot=None):
    end=time.monotonic()+14
    while time.monotonic()<end:
     spans=get_trace(trace)
-    if {s.get('attempt') for s in spans if s['kind']=='record-webhook'}=={1,2}:break
+    # The queue attempt closes after deliverOutbox finishes its child span.
+    # The trace writer can flush the child in a separate batch from the parent.
+    if retry_parent_spans_ready(spans):break
     time.sleep(.12)
-   else:raise RuntimeError('missing post-restart queue/function/webhook spans: '+json.dumps(spans))
+   else:raise RuntimeError('missing post-restart webhook attempts or their persisted queue parent spans: '+json.dumps(spans))
    roots=[s for s in spans if s['kind']=='request'];expect(len(roots)==1 and roots[0]['name']=='POST /api/novabase/queues/{queue}/enqueue','concrete URL appears or incorrect root '+json.dumps(roots))
    function=next(s for s in spans if s['kind']=='function');work=next(s for s in spans if s['id']==function['parentId'])
    expect(work['kind']=='queue' and work['parentId']==roots[0]['id'],'function not linked to persistent job and HTTP root')
    deliveries=sorted((s for s in spans if s['kind']=='record-webhook'),key=lambda s:s['attempt'])
    expect([s['status'] for s in deliveries]==[503,204],'webhook failure or retry missing')
-   expect(all(next(q for q in spans if q['id']==s['parentId'])['parentId']==function['id'] for s in deliveries),'durable outbox lost function parent')
+   by_id={s['id']:s for s in spans}
+   for delivery in deliveries:
+    parent=by_id[delivery['parentId']]
+    expect(parent['kind']=='queue' and parent['parentId']==function['id'],'durable outbox lost its persisted queue/function ancestry')
    expect(len(seen)==2 and seen[0][0]==seen[1][0] and all(x[1] is None for x in seen),'trace changed external delivery identity or leaked out');payload=json.dumps(spans)
    expect(all(x not in payload for x in [marker,second,claimed,'receiver-secret',email,pw,job['id']]),'trace leaked request data')
    api.request('GET',base+'/'+trace,token=api.auth('users',user,pw),status=403)
