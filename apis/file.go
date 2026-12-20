@@ -107,6 +107,7 @@ func (api *fileApi) download(e *core.RequestEvent) error {
 
 	// check whether the request is authorized to view the protected file
 	if fileField.Protected {
+		setPrivateDownloadHeaders(e.Response.Header())
 		originalRequestInfo, err := e.RequestInfo()
 		if err != nil {
 			return e.InternalServerError("Failed to load request info", err)
@@ -206,7 +207,11 @@ func (api *fileApi) download(e *core.RequestEvent) error {
 
 	return e.App.OnFileDownloadRequest().Trigger(event, func(e *core.FileDownloadRequestEvent) error {
 		err = execAfterSuccessTx(true, e.App, func() error {
-			return fsys.Serve(e.Response, e.Request, e.ServedPath, e.ServedName)
+			res := e.Response
+			if fileField.Protected {
+				res = privateDownloadResponseWriter{res}
+			}
+			return fsys.Serve(res, e.Request, e.ServedPath, e.ServedName)
 		})
 		if err != nil {
 			return e.NotFoundError("", err)

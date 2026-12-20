@@ -63,11 +63,12 @@ func backupsList(e *core.RequestEvent) error {
 }
 
 func backupDownload(e *core.RequestEvent) error {
+	setPrivateDownloadHeaders(e.Response.Header())
 	fileToken := e.Request.URL.Query().Get("token")
 
 	authRecord, err := e.App.FindAuthRecordByToken(fileToken, core.TokenTypeFile)
 	if err != nil || !authRecord.IsSuperuser() {
-		return e.ForbiddenError("Insufficient permissions to access the resource.", err)
+		return e.ForbiddenError("Insufficient permissions to access the resource.", nil)
 	}
 
 	allowedIPs := e.App.Settings().SuperuserIPs
@@ -89,7 +90,7 @@ func backupDownload(e *core.RequestEvent) error {
 	key := e.Request.PathValue("key")
 
 	return fsys.Serve(
-		e.Response,
+		privateDownloadResponseWriter{e.Response},
 		e.Request,
 		key,
 		filepath.Base(key), // without the path prefix (if any)

@@ -232,6 +232,7 @@ func wwwRedirect(redirectHosts []string) *hook.Handler[*core.RequestEvent] {
 			host := e.Request.Host
 
 			if strings.HasPrefix(host, "www.") && list.ExistInSlice(host, redirectHosts) {
+				setPrivateDownloadRedirectHeaders(e.Response, e.Request)
 				// note: e.Request.URL.Scheme would be empty
 				schema := "http://"
 				if e.IsTLS() {
@@ -389,7 +390,18 @@ func logRequest(event *core.RequestEvent, err error) {
 
 	status := event.Status()
 	method := cutStr(strings.ToUpper(event.Request.Method), 50)
-	requestUri := cutStr(event.Request.URL.RequestURI(), 3000)
+	requestURL := *event.Request.URL
+	requestURL.RawQuery = activityLogQuery(requestURL.RawQuery)
+	requestURL.ForceQuery = false
+	requestUri := cutStr(requestURL.RequestURI(), 3000)
+	// Referrers can contain the signed URL of an earlier download. Keep only
+	// the absolute or relative path and never log query, fragment, or userinfo.
+	referer := ""
+	if ref, parseErr := url.Parse(event.Request.Referer()); parseErr == nil && ref.Opaque == "" {
+		ref.RawQuery, ref.Fragment, ref.RawFragment = "", "", ""
+		ref.User, ref.ForceQuery = nil, false
+		referer = cutStr(ref.String(), 2000)
+	}
 
 	// parse the request error
 	if err != nil {
@@ -424,7 +436,7 @@ func logRequest(event *core.RequestEvent, err error) {
 		slog.String("url", requestUri),
 		slog.String("method", method),
 		slog.Int("status", status),
-		slog.String("referer", cutStr(event.Request.Referer(), 2000)),
+		slog.String("referer", referer),
 		slog.String("userAgent", cutStr(event.Request.UserAgent(), 2000)),
 	)
 
@@ -462,6 +474,26 @@ func logRequest(event *core.RequestEvent, err error) {
 			event.App.Logger().Info(message, attrs...)
 		}
 	})
+}
+
+// activityLogQuery removes bearer tokens before building either log field.
+// Do not keep any part of a malformed query when its keys cannot be parsed.
+func activityLogQuery(rawQuery string) string {
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return ""
+	}
+	changed := false
+	for key := range query {
+		if strings.EqualFold(key, "token") {
+			delete(query, key)
+			changed = true
+		}
+	}
+	if changed {
+		return query.Encode()
+	}
+	return rawQuery
 }
 
 func cutStr(str string, max int) string {

@@ -1,10 +1,9 @@
-# Fly.io: `fly launch --copy-config --no-deploy --config deploy/fly.toml` then
-# `fly volumes create novabase_data --size 1` and `fly deploy --config deploy/fly.toml`
+# Launch from the NovaBase checkout root so Fly uses the root Dockerfile and build context.
+# Before deploying, check /pb_data access as UID/GID 10001:10001. Existing Fly volumes
+# can contain root-owned DB, uploads and backups. Back up and fix permissions in Fly's
+# maintenance environment before switching images. See ../docs/docker.md#managed-volumes.
 app = "novabase-app"          # change to a unique name
 primary_region = "iad"
-
-[build]
-  dockerfile = "../Dockerfile"
 
 [env]
   PORT = "8090"

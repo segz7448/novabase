@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -524,6 +525,35 @@ func TestFileDownload(t *testing.T) {
 	}
 
 	for _, scenario := range scenarios {
+		if strings.HasPrefix(scenario.Name, "protected file") {
+			scenario.AfterTestFunc = assertPrivateDownload
+		} else if scenario.Name == "existing image" {
+			scenario.AfterTestFunc = func(t testing.TB, _ *tests.TestApp, res *http.Response) {
+				if got := res.Header.Get("Cache-Control"); got != "max-age=2592000, stale-while-revalidate=86400" {
+					t.Errorf("public cache policy changed: %q", got)
+				}
+			}
+		}
+		if scenario.Name == "protected file - superuser with valid file token" {
+			thumb := scenario
+			thumb.Name += " - thumbnail"
+			thumb.URL += "&thumb=100x100"
+			thumb.Test(t)
+
+			partial := scenario
+			partial.Name += " - range"
+			partial.Headers = map[string]string{"Range": "bytes=0-7"}
+			partial.ExpectedStatus = http.StatusPartialContent
+			partial.Test(t)
+
+			invalidRange := scenario
+			invalidRange.Name += " - unsatisfiable range"
+			invalidRange.Headers = map[string]string{"Range": "bytes=1000000000-"}
+			invalidRange.ExpectedStatus = http.StatusRequestedRangeNotSatisfiable
+			invalidRange.ExpectedContent = []string{"invalid range"}
+			invalidRange.Test(t)
+		}
+
 		// clone for the HEAD test (the same as the original scenario but without body)
 		head := scenario
 		head.Method = http.MethodHead

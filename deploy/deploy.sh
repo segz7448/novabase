@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 
 case "${1:-}" in
   fly)
+    printf '%s\n' 'Use the repository-root Dockerfile; check Fly volume ownership before upgrading (docs/docker.md).'
     command -v flyctl >/dev/null 2>&1 || { echo "Install flyctl first: https://fly.io/docs/flyctl/install/"; exit 1; }
     APP="${APP:-novabase-$(head -c4 /dev/urandom | od -An -tx1 | tr -d ' \n')}"
     sed "s/^app = .*/app = \"$APP\"/" deploy/fly.toml > fly.deploy.toml
@@ -19,8 +20,13 @@ case "${1:-}" in
     echo "Deployed: https://$APP.fly.dev/_/"
     ;;
   docker)
+    # Older Docker Engines do not reliably isolate loopback publications.
+    engine_version=$(docker version --format '{{.Server.Version}}')
+    engine_major=${engine_version%%.*}
+    case "$engine_major" in ''|*[!0-9]*) echo 'Could not verify the Docker Engine version.' >&2; exit 1 ;; esac
+    [ "$engine_major" -ge 28 ] || { echo 'Docker Engine 28.0 or later is required for loopback-only publication.' >&2; exit 1; }
     docker compose -f deploy/docker-compose.yml up -d --build
-    echo "NovaBase is up: http://localhost:8090/_/"
+    echo "NovaBase is up: http://127.0.0.1:8090/_/"
     ;;
   vm)
     shift

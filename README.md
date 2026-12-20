@@ -36,8 +36,8 @@ Run one NovaBase process on an always-on host with writable persistent storage. 
 | Host | Start here |
 | --- | --- |
 | Linux VM, PC or laptop | [Verified Linux install guide](docs/linux-install.md). Run as a non-root user, keep the origin on loopback, and put public traffic behind HTTPS. |
-| Containers | [Docker Compose](deploy/docker-compose.yml), [Fly.io](deploy/fly.toml), [Render](render.yaml) or [Koyeb](deploy/koyeb.md). An ephemeral disk is for demos only. |
-| AGT (Windows, Linux and Android) | [AGT hosting notes](deploy/agt/host-with-agt.md) · [AGT for Android](https://github.com/kilomene/Agt). Choose a NovaBase build that matches the runtime and CPU. |
+| Containers | [Docker Compose and volume upgrades](docs/docker.md), [Fly.io](deploy/fly.toml), [Render](render.yaml) or [Koyeb](deploy/koyeb.md). An ephemeral disk is for demos only. |
+| AGT (Windows, Linux and Android) | [AGT setup](deploy/agt/README.md) · [AGT for Android](https://github.com/kilomene/Agt). Build the AGT Android bundle or choose a binary that matches your desktop host. |
 
 **AGT** is a standalone hosting platform that provides a Linux VM-style environment. It has Windows, Linux and Android versions, and the Android version is built on the Linux version. Authorized agents can run operations on it, such as deploying and restarting workloads and checking logs.
 

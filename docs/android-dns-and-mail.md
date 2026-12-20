@@ -1,6 +1,6 @@
 # Outbound DNS and auth email
 
-NovaBase defaults to automatic DNS selection. On Linux, Windows, macOS, Docker and VPS installs it keeps the system resolver and its existing DNS, search paths and local hosts behavior. No setting or DNS helper is required on those platforms. When the NovaBase process detects Android at startup, it routes its outbound Go lookups through NovaBase's Android DNS transport. This also applies to Linux builds running in [AGT's own Linux environment](../deploy/agt/host-with-agt.md) when Android is detected or explicitly selected. Core SMTP, S3, backup storage and webhook clients can use the same policy. Go applications that embed NovaBase can use `core.OutboundResolver(app)` and `core.OutboundHTTPClient(app, timeout)` instead of changing their process-wide resolver.
+NovaBase defaults to automatic DNS selection. On Linux, Windows, macOS, Docker and VPS installs it keeps the system resolver and its existing DNS, search paths and local hosts behavior. No setting or DNS helper is required on those platforms. When the NovaBase process detects Android at startup, it routes its outbound Go lookups through NovaBase's Android DNS transport. The [AGT Android bundle](../deploy/agt/host-with-agt.md) uses an Android-native build and selects this mode automatically. Core SMTP, S3, backup storage and webhook clients can use the same policy. Go applications that embed NovaBase can use `core.OutboundResolver(app)` and `core.OutboundHTTPClient(app, timeout)` instead of changing their process-wide resolver.
 
 ## Android behavior
 

@@ -78,7 +78,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | Log monitors | Track logged HTTP 5xx thresholds, recovery and opt-in notification delivery | `plugins/logmonitors` | [Studio → Observability](log-monitors.md) |
 | Feature flags | Publish versioned Boolean flags, stable percentage rollouts and rollbacks | `plugins/featureflags` | [Studio → Feature flags](feature-flags.md) |
 | Local integration tests | Repeatable auth rules, realtime, flags and monitor checks against an isolated test server | `examples/local-testing` | [Run the example](../examples/local-testing/README.md) |
-| One-command deploy | Docker, Compose, Fly.io, Render, Koyeb and a VM installer | `Dockerfile`, `deploy/` | [Verified Linux installer](linux-install.md) or `docker compose up` |
+| One-command deploy | Docker, Compose, Fly.io, Render, Koyeb and a VM installer | `Dockerfile`, `deploy/` | [Verified Linux installer](linux-install.md) or [`./deploy/deploy.sh docker`](docker.md) |
 | Glass admin UI | Frosted glass dashboard, light and dark, phone friendly | `ui/src/css/novaglass.css` | Open `/_/` |
 
 ## Further reading

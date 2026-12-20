@@ -31,7 +31,7 @@ novabase tunnel connect --relay https://demo.apps.example.net --target 127.0.0.1
 
 The target is a numeric loopback IP and port (`127.0.0.1:3000` or `[::1]:3000`). The relay cannot select a different target. The connector verifies the relay's TLS certificate before sending its token. The default is to use the device's trust store; for your own CA, pass `--ca /path/to/ca.pem`. The app stays on the device, although the relay can read traffic after terminating visitor HTTPS. The last hop is plain HTTP on the device's loopback interface.
 
-Use PowerShell's environment variable settings on Windows. On [AGT](../deploy/agt/host-with-agt.md), run the connector as a supervised process in AGT's own Linux runtime. On a separate Termux installation, use a Termux service and check that app's Android battery settings. Keep the app and connector running for the tunnel to remain reachable. No inbound phone port is needed.
+Use PowerShell's environment variable settings on Windows. On [AGT](../deploy/agt/host-with-agt.md), run the connector as a supervised process in AGT's own Linux runtime. Keep the app and connector running for the tunnel to remain reachable. No inbound phone port is needed.
 
 ## Behavior and limits
 

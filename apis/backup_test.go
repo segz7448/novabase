@@ -583,7 +583,22 @@ func TestBackupsDownload(t *testing.T) {
 	}
 
 	for _, scenario := range scenarios {
+		scenario.AfterTestFunc = assertPrivateDownload
 		scenario.Test(t)
+		if scenario.Name == "with valid superuser file token" {
+			head := scenario
+			head.Name += " - HEAD"
+			head.Method = http.MethodHead
+			head.ExpectedContent = nil
+			head.Test(t)
+
+			partial := scenario
+			partial.Name += " - range"
+			partial.Headers = map[string]string{"Range": "bytes=0-3"}
+			partial.ExpectedStatus = http.StatusPartialContent
+			partial.ExpectedContent = []string{"PK"}
+			partial.Test(t)
+		}
 	}
 }
 

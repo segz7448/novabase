@@ -1,6 +1,6 @@
 # Frontend deploys and web rules
 
-NovaBase can stage and publish static sites from the same binary and SQLite data directory. Linux and Windows are supported; the [AGT Linux build instructions](../deploy/agt/host-with-agt.md) and the [separate Termux installer](../deploy/agt/README.md) use the embedded codec (`-tags nodynamic`) so they do not require CGO or a device image library. A stage is immutable and does not publish. Activation changes one pointer atomically; activate a previous release to roll back. This does not build applications: ZIP their build output with `index.html` at the root. Use relative asset links or set the application's base path to `/sites/<site>/`.
+NovaBase can stage and publish static sites from the same binary and SQLite data directory. Linux and Windows are supported; the [AGT build instructions](../deploy/agt/host-with-agt.md) use the embedded codec (`-tags nodynamic`) so they do not require CGO or a device image library. A stage is immutable and does not publish. Activation changes one pointer atomically; activate a previous release to roll back. This does not build applications: ZIP their build output with `index.html` at the root. Use relative asset links or set the application's base path to `/sites/<site>/`.
 
 ## A separate public host is required
 
