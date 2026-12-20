@@ -56,14 +56,13 @@ archives:
       - LICENSE.md
       - NOTICE
       - THIRD-PARTY-NOTICES.txt
-      - RELEASE-NOTES.md
       - assets/nova-inc-logo.svg
 
 checksum:
   name_template: 'checksums.txt'
 
 snapshot:
-  version_template: '{{ with index .Env "NOVABASE_RELEASE_VERSION" }}{{ . }}{{ else }}0.1.6-next{{ end }}'
+  version_template: '{{ with index .Env "NOVABASE_RELEASE_VERSION" }}{{ . }}{{ else }}0.1.7-next{{ end }}'
 
 changelog:
   sort: asc
