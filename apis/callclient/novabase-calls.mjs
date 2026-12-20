@@ -357,7 +357,10 @@ export class NovaBaseCalls extends EventTarget {
         return new RTCPeerConnection({
             iceServers: session.iceServers,
             iceTransportPolicy: this.#forceRelay ? "relay" : "all",
-            bundlePolicy: "max-bundle",
+            // Keep both initial media sections usable before BUNDLE is accepted.
+            // Firefox can otherwise offer audio/video with port zero on the
+            // secondary section, which the bounded SFU offer contract rejects.
+            bundlePolicy: "max-compat",
             rtcpMuxPolicy: "require",
         });
     }
