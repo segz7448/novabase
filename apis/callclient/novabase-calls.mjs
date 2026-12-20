@@ -18,16 +18,27 @@ const EMPTY_MEDIA = Object.freeze({ state: "idle", inboundRTP: false, outboundRT
     publishRoute: null, subscribeRoutes: [], participantsReceiving: 0 });
 
 function selectedRoute(report) {
-    for (const row of report?.values() ?? []) {
-        if (row.type !== "transport" || !row.selectedCandidatePairId) continue;
-        const pair = report.get(row.selectedCandidatePairId);
-        if (pair?.state !== "succeeded") continue;
+    function route(pair) {
+        if (pair?.type !== "candidate-pair" || pair.state !== "succeeded") return null;
         const local = report.get(pair.localCandidateId);
         const remote = report.get(pair.remoteCandidateId);
-        if (!local || !remote) continue;
+        if (!local || !remote) return null;
         return local.candidateType === "relay" || remote.candidateType === "relay" ? "turn" : "sfu";
     }
-    return null;
+    let transportIdentified = false;
+    const selected = [];
+    for (const row of report?.values() ?? []) {
+        if (row.type === "transport" && row.selectedCandidatePairId) {
+            transportIdentified = true;
+            const value = route(report.get(row.selectedCandidatePairId));
+            if (value) return value;
+        } else if (row.type === "candidate-pair" && row.selected === true) {
+            selected.push(row);
+        }
+    }
+    // Firefox can expose an explicitly selected pair without a transport row.
+    // Nomination alone is not proof that this pair was selected.
+    return !transportIdentified && selected.length === 1 ? route(selected[0]) : null;
 }
 
 function advanced(report, previous, type, key) {
