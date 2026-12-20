@@ -31,3 +31,31 @@ request sequences, server RSS, and temporary file size. A request failure,
 missing operation, early exit, failed post-run integrity check, or a breached
 latency, throughput, or resource bound fails the job. This is a steady CRUD
 regression check, not a maximum-throughput benchmark or a multi-node test.
+## Routed Chromium and Firefox Calls
+
+This Linux-only fixture runs two real browser engines with synthetic devices on
+separate routed subnets. The router, clients and NovaBase server are disposable
+network namespaces with no uplink. The test does not discover or contact a live
+server, use existing app data, or change the host network. It checks progressing
+audio RTP and decoded video on both sides, SDK media state backed by SFU receiver
+feedback, rejection of an outsider, and only the intended SFU ICE candidate.
+
+Use Linux with unprivileged user/network namespaces and veth support, `ip`,
+`nsenter`, OpenSSL, curl, Go, Node and the UI's locked Playwright dependency. Use
+the Playwright Firefox executable (not a stock Firefox binary). The fixture
+uses an ephemeral TLS certificate and never changes a browser trust store.
+
+```sh
+npm --prefix ui ci
+(cd ui && npx --no-install playwright-core install firefox)
+go build -mod=readonly -tags nodynamic -o /tmp/novabase-calls ./examples/base
+export CHROME_BIN=/path/to/chromium-or-google-chrome
+export FIREFOX_BIN=/path/to/playwright/firefox/firefox
+for transport in direct udp tcp; do
+  bash examples/local-testing/calls_routed_browser.sh /tmp/novabase-calls "$transport" || exit
+done
+```
+
+Set `CALLS_PROOF_DIR` to an existing directory to capture real browser
+screenshots. The TURN runs force the requested client-to-TURN protocol; the
+fixture does not certify TURN/TLS, Safari, physical networks, or device controls.
