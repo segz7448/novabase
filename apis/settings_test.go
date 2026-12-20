@@ -93,7 +93,7 @@ func TestSettingsList(t *testing.T) {
 }
 
 func TestSettingsSet(t *testing.T) {
-	t.Parallel()
+	t.Setenv("pb_test_env", strings.Repeat("a", 32))
 
 	validData := `{
 		"meta":{"appName":"update_test"},

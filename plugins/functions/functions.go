@@ -22,8 +22,8 @@
 // The return value is sent as JSON. To control the status or headers return
 // {status: 201, headers: {...}, body: ...}.
 //
-// Functions run in the same goja VM as the pb_hooks plugin, so $app, $http,
-// $security, $os and the other JS bindings are available. Files are re-read
+// Functions run in a fresh goja VM with the same trusted-code bindings as pb_hooks.
+// @egress governs $http.send, not OS commands or other trusted bindings. Files are re-read
 // when they change, no restart is needed.
 package functions
 
@@ -83,7 +83,7 @@ type plugin struct {
 	cfg    Config
 	mu     sync.Mutex
 	cache  map[string]*fn
-	vms    sync.Pool
+	newVM  func() *goja.Runtime
 	secret map[string]string
 }
 
@@ -108,7 +108,7 @@ func Register(app core.App, cfg Config) error {
 	}
 	instances.Store(app, p)
 	registry := new(require.Registry)
-	p.vms.New = func() any {
+	p.newVM = func() *goja.Runtime {
 		vm := goja.New()
 		registry.Enable(vm)
 		console.Enable(vm)
@@ -119,7 +119,6 @@ func Register(app core.App, cfg Config) error {
 		jsvm.BindSecurity(vm)
 		jsvm.BindOS(vm)
 		jsvm.BindFilepath(vm)
-		jsvm.BindHTTP(vm)
 		jsvm.BindFilesystem(vm)
 		jsvm.BindForms(vm)
 		jsvm.BindMails(vm)
@@ -245,41 +244,16 @@ func (p *plugin) list(e *core.RequestEvent) error {
 
 // run executes the function with the given ctx and returns its raw result.
 func (p *plugin) run(f *fn, execution context.Context, ctx map[string]any) (result any, err error) {
-	vm := p.vms.Get().(*goja.Runtime)
-	defer p.vms.Put(vm)
-	if requesttrace.TokenFrom(execution).Trace != "" {
-		prior := vm.Get("$app")
-		// Scope writes to this execution without changing app behavior for other calls.
-		vm.Set("$app", &traceApp{App: p.app, ctx: context.WithoutCancel(execution)})
-		defer vm.Set("$app", prior)
-	}
-	if f.egress != nil {
-		if ho, ok := vm.Get("$http").(*goja.Object); ok {
-			orig := ho.Get("send")
-			if of, ok := goja.AssertFunction(orig); ok {
-				allowed := f.egress
-				ho.Set("send", func(call goja.FunctionCall) goja.Value {
-					raw := ""
-					if o, ok := call.Argument(0).(*goja.Object); ok && o != nil {
-						if u := o.Get("url"); u != nil {
-							raw = u.String()
-						}
-					}
-					if err := egressAllowed(allowed, raw); err != nil {
-						panic(vm.NewGoError(err))
-					}
-					v, err := of(call.This, call.Arguments...)
-					if err != nil {
-						panic(err)
-					}
-					return v
-				})
-				defer ho.Set("send", orig)
-			}
-		}
-	}
 	execution, cancel := context.WithTimeout(execution, f.timeout)
 	defer cancel()
+	// A new realm keeps the per-invocation client and credentials from being
+	// retained in globals or closures and reused by another function.
+	vm := p.newVM()
+	jsvm.BindHTTPWithClient(vm, execution, egressClient(f.egress, http.DefaultTransport))
+	if requesttrace.TokenFrom(execution).Trace != "" {
+		// Scope writes to the active trace without changing the base app.
+		vm.Set("$app", &traceApp{App: p.app, ctx: context.WithoutCancel(execution)})
+	}
 	if err := execution.Err(); err != nil {
 		return nil, err
 	}
@@ -478,12 +452,10 @@ func (p *plugin) call(e *core.RequestEvent) error {
 	took := time.Since(started)
 	e.Response.Header().Set("X-NovaBase-Fn-Time", took.Round(time.Millisecond).String())
 	if err != nil {
-		p.app.Logger().Error("function failed", "function", name, "error", err.Error())
-		msg := err.Error()
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
-		return e.JSON(http.StatusInternalServerError, map[string]any{"status": 500, "message": "Function error: " + msg, "data": map[string]any{}})
+		// JavaScript exceptions and nested HTTP errors may contain secrets,
+		// including URLs. Neither the response nor persistent logs needs them.
+		p.app.Logger().Error("function failed", "function", name)
+		return e.JSON(http.StatusInternalServerError, map[string]any{"status": 500, "message": "Function execution failed.", "data": map[string]any{}})
 	}
 
 	status := http.StatusOK
@@ -518,20 +490,70 @@ func (p *plugin) call(e *core.RequestEvent) error {
 	return e.JSON(status, result)
 }
 
-// egressAllowed reports whether rawURL targets a host on the allowlist.
-// Entries are exact hostnames or "*.suffix" wildcards; ports are ignored.
-func egressAllowed(allowed []string, rawURL string) error {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Hostname() == "" {
-		return fmt.Errorf("egress blocked: cannot determine host of %q", rawURL)
+// egressAllowed reports whether a parsed URL targets an allowed HTTP(S)
+// hostname. Entries are exact hostnames or "*.suffix" wildcards; ports are
+// ignored for destination checks but included in the redirect origin check.
+func egressAllowed(allowed []string, u *url.URL) error {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
+		return errors.New("egress blocked: expected an HTTP(S) URL without credentials")
 	}
-	h := strings.ToLower(u.Hostname())
-	for _, a := range allowed {
-		if a == h || (strings.HasPrefix(a, "*.") && strings.HasSuffix(h, a[1:])) {
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	for _, entry := range allowed {
+		entry = strings.TrimSuffix(strings.ToLower(entry), ".")
+		if entry == host || (strings.HasPrefix(entry, "*.") && len(host) > len(entry)-1 && strings.HasSuffix(host, entry[1:])) {
 			return nil
 		}
 	}
-	return fmt.Errorf("egress blocked: host %q is not in this function's @egress allowlist", h)
+	return errors.New("egress blocked: destination is not in this function's @egress allowlist")
+}
+
+type egressTransport struct {
+	allowed []string
+	base    http.RoundTripper
+}
+
+func (t egressTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	// Every hop must pass the check, immediately before its network request.
+	if err := egressAllowed(t.allowed, r.URL); err != nil {
+		return nil, err
+	}
+	if (r.Host != "" && !strings.EqualFold(r.Host, r.URL.Host)) || r.Header.Get("Host") != "" {
+		return nil, errors.New("egress blocked: an overridden Host is not permitted")
+	}
+	return t.base.RoundTrip(r)
+}
+
+func egressClient(allowed []string, base http.RoundTripper) *http.Client {
+	if allowed == nil {
+		return http.DefaultClient
+	}
+	return &http.Client{
+		Transport: egressTransport{allowed: allowed, base: base},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("egress blocked: stopped after 10 redirects")
+			}
+			if err := egressAllowed(allowed, req.URL); err != nil {
+				return err
+			}
+			origin := via[0].URL
+			port := func(u *url.URL) string {
+				if p := u.Port(); p != "" {
+					return p
+				}
+				if u.Scheme == "https" {
+					return "443"
+				}
+				return "80"
+			}
+			// Do not forward secrets or bodies to another origin, even if it
+			// may be called explicitly under the function's allowlist.
+			if origin.Scheme != req.URL.Scheme || !strings.EqualFold(origin.Hostname(), req.URL.Hostname()) || port(origin) != port(req.URL) {
+				return errors.New("egress blocked: cross-origin redirects are not permitted")
+			}
+			return nil
+		},
+	}
 }
 
 // traceApp preserves the application API while passing the function span through

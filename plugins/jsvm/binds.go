@@ -26,11 +26,11 @@ import (
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/forms"
 	"github.com/segz7448/novabase/mails"
+	"github.com/segz7448/novabase/tools/egress"
 	"github.com/segz7448/novabase/tools/filesystem"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/inflector"
 	"github.com/segz7448/novabase/tools/mailer"
-	"github.com/segz7448/novabase/tools/egress"
 	"github.com/segz7448/novabase/tools/router"
 	"github.com/segz7448/novabase/tools/security"
 	"github.com/segz7448/novabase/tools/store"
@@ -894,6 +894,12 @@ func BindApis(vm *goja.Runtime) {
 //
 // See https://pocketbase.io/jsvm/modules/_http.html.
 func BindHTTP(vm *goja.Runtime) {
+	BindHTTPWithClient(vm, context.Background(), http.DefaultClient)
+}
+
+// BindHTTPWithClient installs the HTTP binding with trusted host-side policy and
+// a parent execution deadline. JavaScript cannot replace the supplied client.
+func BindHTTPWithClient(vm *goja.Runtime, execution context.Context, client *http.Client) {
 	obj := vm.NewObject()
 	vm.Set("$http", obj)
 
@@ -962,7 +968,7 @@ func BindHTTP(vm *goja.Runtime) {
 			config.Timeout = 120
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(config.Timeout)*time.Second)
+		ctx, cancel := context.WithTimeout(execution, time.Duration(config.Timeout)*time.Second)
 		defer cancel()
 
 		var reqBody io.Reader
@@ -1009,7 +1015,7 @@ func BindHTTP(vm *goja.Runtime) {
 
 		start := time.Now()
 
-		res, err := http.DefaultClient.Do(req)
+		res, err := client.Do(req)
 		if err != nil {
 			egress.Record(strings.ToUpper(config.Method), config.Url, 0, err, time.Since(start))
 			return nil, err

@@ -3,6 +3,14 @@ export function callRooms() {
     const base = "/api/calls/admin";
     const request = (path, opts = {}) => app.pb.send(base + path, { requestKey: null, ...opts });
     const status = t.p({ className: "txt-hint", role: "status" }, "Checking media service…");
+    const audit = t.div({ role: "status" });
+    const showAudit = t.button({ type: "button", className: "btn" }, "View recent relay events");
+    const deviceStatus = t.p({ className: "txt-hint", role: "status" });
+    const relayNodes = t.ul({ className: "txt-hint", ariaLabel: "Relay route health" });
+    const relayStatus = t.p({ className: "txt-hint", role: "status" });
+    const roomStats = t.p({ className: "txt-hint", role: "status" }, "Choose a room to inspect active media.");
+    const refresh = t.button({ type: "button", className: "btn" }, "Refresh status");
+    const refreshRoom = t.button({ type: "button", className: "btn", disabled: true }, "Inspect room media");
     const feedback = t.p({ role: "status" });
     const roomList = t.div({});
     const id = t.input({
@@ -44,6 +52,10 @@ export function callRooms() {
         title.textContent = room ? "Edit room" : "Create a room";
         remove.disabled = !room || busy;
         feedback.textContent = "";
+        roomStats.textContent = room
+            ? "Select Inspect room media for a current snapshot."
+            : "Choose a room to inspect active media.";
+        refreshRoom.disabled = !room;
     }
 
     function render() {
@@ -101,13 +113,130 @@ export function callRooms() {
         return error?.response?.message || error?.message || fallback;
     }
 
-    void request("/status").then((info) => {
-        status.textContent = info.enabled
-            ? `Media service is on. ${info.roomCapacity} participants per room. Media address: ${info.mediaAddress}. ${info.stats.sessions} participants in ${info.stats.activeRooms} active rooms. ${info.stats.relayAllocations} relay connections.`
-            : "Media service is off. Room settings still save. Set NOVABASE_CALLS=1 on the server and restart it to enable calls.";
-    }).catch((error) => {
-        status.textContent = errorMessage(error, "Could not read media status.");
-    });
+    async function loadStatus() {
+        refresh.disabled = true;
+        try {
+            const info = await request("/status");
+            if (!info.enabled) {
+                status.textContent =
+                    "Media service is off. Set NOVABASE_CALLS=1 and restart the server. Room settings still save.";
+                relayStatus.textContent = "No relay configured.";
+                relayNodes.replaceChildren();
+                deviceStatus.textContent = "";
+                showAudit.disabled = true;
+                return;
+            }
+            showAudit.disabled = false;
+            const route = {
+                edge_ready: "Authenticated relay and UDP probe passed",
+                edge_unavailable: "Relay unavailable; no WebRTC endpoint is advertised",
+                direct_configured: "Direct address configured; test reachability from remote devices",
+                local_test: "Local-only test mode, never expose it to users",
+                unconfigured: "No public route; only local signaling and any existing app fallback can work",
+            }[info.routeState] || "Route is unknown";
+            status.textContent = `Media service is on. ${route}. ${
+                info.mediaAddress ? `Endpoint: ${info.mediaAddress}. ` : ""
+            }${info.stats.sessions} participants in ${info.stats.activeRooms} active rooms. ${info.roomCapacity} participants per room. Personal Calls ${
+                info.personalEnabled ? "enabled for designated auth collections" : "not enabled"
+            }.`;
+            const edge = info.stats.edge;
+            if (info.stats.turnTLSWarnings?.length) {
+                audit.replaceChildren(...info.stats.turnTLSWarnings.map(w => t.p({ className: "txt-hint" }, w)));
+            }
+            const guard = info.deviceGuard;
+            const mode = {
+                off: "Off",
+                normal: "Normal",
+                audio_only: "Audio only",
+                protected: "Protecting device, new calls paused",
+            };
+            deviceStatus.textContent = guard
+                ? `Device protection: ${mode[guard.mode] || "Unknown"}${
+                    guard.reasons?.length
+                        ? `, ${guard.reasons.map(reason => reason.replaceAll("_", " ")).join(", ")}`
+                        : ""
+                }. ${
+                    guard.batteryTempC == null
+                        ? "No verified battery temperature."
+                        : `Battery ${guard.batteryTempC}°C, ${guard.batteryPercent}%.`
+                }`
+                : "";
+            relayNodes.replaceChildren(...(info.relayRoutes || []).map((row) => {
+                const state = row.selected ? "Selected" : row.healthy ? "Standby" : "Offline";
+                return t.li(
+                    {},
+                    `${row.identity}${row.region ? ` (${row.region})` : ""}: ${state}, ${row.activeEndpoints}/${
+                        row.capacity || "unknown"
+                    } recent UDP endpoints.`,
+                );
+            }));
+            relayStatus.textContent = edge
+                ? `${edge.healthy ? "Healthy" : "Offline"} relay${
+                    edge.region ? ` (${edge.region})` : ""
+                }, ${edge.activeEndpoints}/${edge.capacity} recent UDP endpoints. ${info.stats.relayAllocations} TURN allocations.`
+                : `No separate relay configured. ${info.stats.relayAllocations} TURN allocations.`;
+        } catch (error) {
+            status.textContent = errorMessage(error, "Could not read media status.");
+        } finally {
+            refresh.disabled = false;
+        }
+    }
+    refresh.onclick = () => void loadStatus();
+    showAudit.onclick = async () => {
+        showAudit.disabled = true;
+        try {
+            const rows = await request("/relay-audit?limit=12");
+            audit.replaceChildren(
+                rows.length
+                    ? t.ul(
+                        { className: "txt-hint" },
+                        ...rows.map(item =>
+                            t.li(
+                                {},
+                                `${new Date(item.at * 1000).toLocaleString()} · ${item.kind.replaceAll("_", " ")}${
+                                    item.node ? ` (${item.node})` : ""
+                                }${item.generation ? ` / generation ${item.generation}` : ""}${
+                                    item.kind === "turn_summary"
+                                        ? ` / ${item.accepted || 0} allowed, ${item.rejected || 0} rejected, ${
+                                            item.limited || 0
+                                        } limited`
+                                        : ""
+                                }`,
+                            )
+                        ),
+                    )
+                    : t.p({ className: "txt-hint" }, "No relay events yet."),
+            );
+        } catch (error) {
+            audit.textContent = errorMessage(error, "Could not read recent relay events.");
+        } finally {
+            showAudit.disabled = false;
+        }
+    };
+    refreshRoom.onclick = async () => {
+        const selected = currentId;
+        if (!selected) return;
+        refreshRoom.disabled = true;
+        try {
+            const info = await request(`/rooms/${encodeURIComponent(selected)}/stats`);
+            if (currentId !== selected) return;
+            const kinds = Object.entries(info.remoteCandidateTypes).map(([k, v]) => `${v} ${k}`).join(", ") || "none";
+            const states = Object.entries(info.byState).map(([k, v]) => `${v} ${k}`).join(", ") || "none";
+            roomStats.textContent =
+                `${info.participants} participants, ${info.peerConnections} media connections (${states}). RTP: ${info.rtpPacketsReceived} received, ${info.rtpPacketsLost} lost. Peak reported jitter: ${
+                    info.worstJitterMs.toFixed(1)
+                } ms. Selected peer candidates: ${kinds}. Available outgoing: ${
+                    info.availableOutgoingBitrate
+                        ? `${Math.round(info.availableOutgoingBitrate / 1000)} kbps`
+                        : "not reported"
+                }.`;
+        } catch (error) {
+            if (currentId === selected) roomStats.textContent = errorMessage(error, "Could not read room media.");
+        } finally {
+            refreshRoom.disabled = !currentId;
+        }
+    };
+    void loadStatus();
     void load().catch((error) => {
         roomList.textContent = errorMessage(error, "Could not load call rooms.");
     });
@@ -189,7 +318,17 @@ export function callRooms() {
             { className: "studio-settings-card" },
             t.h3({}, "Service status"),
             status,
-            t.a({ href: "/api/calls/client.mjs", download: "novabase-calls.mjs" }, "Download browser SDK"),
+            t.h3({}, "Relay nodes and transport health"),
+            relayStatus,
+            relayNodes,
+            deviceStatus,
+            showAudit,
+            audit,
+            t.div(
+                { className: "flex gap-10" },
+                refresh,
+                t.a({ href: "/api/calls/client.mjs", download: "novabase-calls.mjs" }, "Download browser SDK"),
+            ),
         ),
         t.section(
             { className: "studio-settings-card" },
@@ -201,6 +340,6 @@ export function callRooms() {
             add,
             t.div({ style: "margin-top:.75rem;" }, roomList),
         ),
-        t.section({ className: "studio-settings-card" }, title, form),
+        t.section({ className: "studio-settings-card" }, title, form, t.h3({}, "Room media"), roomStats, refreshRoom),
     );
 }

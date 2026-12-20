@@ -244,6 +244,11 @@ func (s *Settings) String() string {
 	return string(raw)
 }
 
+// hasStoredCredentials is called with s.mu held.
+func (s *Settings) hasStoredCredentials() bool {
+	return s.SMTP.Password != "" || s.S3.Secret != "" || s.Backups.S3.Secret != ""
+}
+
 // DBExport prepares and exports the current settings for db persistence.
 func (s *Settings) DBExport(app App) (map[string]any, error) {
 	s.mu.RLock()
@@ -265,7 +270,10 @@ func (s *Settings) DBExport(app App) (map[string]any, error) {
 		return nil, err
 	}
 
-	encryptionKey := os.Getenv(app.EncryptionEnv())
+	encryptionKey := os.Getenv(settingsEncryptionEnv(app))
+	if encryptionKey == "" && s.hasStoredCredentials() {
+		return nil, fmt.Errorf("%w: set %s", ErrSettingsEncryptionKeyRequired, settingsEncryptionEnv(app))
+	}
 	if encryptionKey != "" {
 		encryptVal, encryptErr := security.Encrypt(encoded, encryptionKey)
 		if encryptErr != nil {

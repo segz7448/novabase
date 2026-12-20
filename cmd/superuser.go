@@ -1,14 +1,19 @@
 package cmd
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 
 	"github.com/fatih/color"
 	"github.com/pocketbase/ozzo-validation/v4/is"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tools/security"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 // NewSuperuserCommand creates and returns new command for managing
@@ -70,18 +75,21 @@ func superuserUpsertCommand(app core.App) *cobra.Command {
 }
 
 func superuserCreateCommand(app core.App) *cobra.Command {
+	var passwordStdin bool
 	command := &cobra.Command{
-		Use:          "create",
-		Example:      "superuser create test@example.com 1234567890",
-		Short:        "Creates a new superuser",
+		Use:          "create EMAIL [PASSWORD]",
+		Example:      "superuser create you@example.com",
+		Short:        "Creates a new superuser; omit the password for a hidden prompt",
 		SilenceUsage: true,
+		Args:         cobra.RangeArgs(1, 2),
 		RunE: func(command *cobra.Command, args []string) error {
-			if len(args) != 2 {
-				return errors.New("missing email and password arguments")
-			}
-
 			if args[0] == "" || is.EmailFormat.Validate(args[0]) != nil {
 				return errors.New("missing or invalid email address")
+			}
+
+			password, err := readSuperuserCreatePassword(command, args, passwordStdin)
+			if err != nil {
+				return err
 			}
 
 			superusersCol, err := app.FindCachedCollectionByNameOrId(core.CollectionNameSuperusers)
@@ -91,7 +99,7 @@ func superuserCreateCommand(app core.App) *cobra.Command {
 
 			superuser := core.NewRecord(superusersCol)
 			superuser.SetEmail(args[0])
-			superuser.SetPassword(args[1])
+			superuser.SetPassword(password)
 
 			if err := app.Save(superuser); err != nil {
 				return fmt.Errorf("failed to create new superuser account: %w", err)
@@ -101,8 +109,57 @@ func superuserCreateCommand(app core.App) *cobra.Command {
 			return nil
 		},
 	}
-
+	command.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read one password line from non-interactive stdin instead of argv")
 	return command
+}
+
+func readSuperuserCreatePassword(command *cobra.Command, args []string, passwordStdin bool) (string, error) {
+	if len(args) == 2 {
+		if passwordStdin {
+			return "", errors.New("do not combine --password-stdin and a password argument")
+		}
+		return args[1], nil // retained for existing automation; not recommended
+	}
+
+	in := command.InOrStdin()
+	file, isFile := in.(*os.File)
+	isTerminal := isFile && term.IsTerminal(int(file.Fd()))
+	if passwordStdin {
+		if isTerminal {
+			return "", errors.New("omit --password-stdin to enter the password securely in your terminal")
+		}
+		const maxInput = 1024
+		line, err := bufio.NewReaderSize(in, maxInput+1).ReadSlice('\n')
+		defer clear(line)
+		if (err != nil && !errors.Is(err, io.EOF)) || len(line) > maxInput {
+			return "", errors.New("could not read a password from stdin")
+		}
+		return string(bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))), nil
+	}
+	if !isTerminal {
+		return "", errors.New("enter the password in a terminal or feed it from a secure source with --password-stdin")
+	}
+
+	read := func(label string) ([]byte, error) {
+		fmt.Fprint(command.OutOrStdout(), label)
+		password, err := term.ReadPassword(int(file.Fd()))
+		fmt.Fprintln(command.OutOrStdout())
+		return password, err
+	}
+	password, err := read("Password: ")
+	defer clear(password)
+	if err != nil {
+		return "", errors.New("could not read the password from the terminal")
+	}
+	confirmed, err := read("Confirm password: ")
+	defer clear(confirmed)
+	if err != nil {
+		return "", errors.New("could not read the password confirmation")
+	}
+	if !bytes.Equal(password, confirmed) {
+		return "", errors.New("passwords did not match")
+	}
+	return string(password), nil
 }
 
 func superuserUpdateCommand(app core.App) *cobra.Command {

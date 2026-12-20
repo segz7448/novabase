@@ -63,7 +63,7 @@ checksum:
   name_template: 'checksums.txt'
 
 snapshot:
-  version_template: '{{ with index .Env "NOVABASE_RELEASE_VERSION" }}{{ . }}{{ else }}0.1.3-next{{ end }}'
+  version_template: '{{ with index .Env "NOVABASE_RELEASE_VERSION" }}{{ . }}{{ else }}0.1.4-next{{ end }}'
 
 changelog:
   sort: asc

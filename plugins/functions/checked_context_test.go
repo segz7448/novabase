@@ -12,7 +12,7 @@ import (
 
 func TestFunctionExecutionContextDoesNotInterruptNextRun(t *testing.T) {
 	p := &plugin{}
-	p.vms.New = func() any { return goja.New() }
+	p.newVM = goja.New
 	compile := func(src string) *fn {
 		t.Helper()
 		prog, err := goja.Compile("fixture", src, false)

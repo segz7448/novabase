@@ -1,16 +1,25 @@
-import NovaBase, { isTokenExpired, LocalAuthStore } from "novabase";
+import NovaBase, { BaseAuthStore, isTokenExpired } from "novabase";
 
 const LOGIN_PATH = "#/login";
+const LEGACY_FILE_TOKEN_KEY = "pbLastFileToken";
 
 const currentPath = window.location.pathname.endsWith("/")
     ? window.location.pathname.substring(0, window.location.pathname.length - 1)
     : window.location.pathname;
 
+// Discard credentials persisted by older Studio builds, without restoring them.
+try {
+    window.localStorage.removeItem("__pb_superusers__" + currentPath);
+    window.localStorage.removeItem(LEGACY_FILE_TOKEN_KEY);
+} catch {
+    // The secure in-memory store also works when browser storage is blocked.
+}
+
 window.app = window.app || {};
 window.app.pb = new NovaBase(
     import.meta.env.PB_BACKEND_URL,
-    // concatenate the path in case hosted under subpath alongside other apps
-    new LocalAuthStore("__pb_superusers__" + currentPath),
+    // Studio credentials live only in this page; reload requires sign-in.
+    new BaseAuthStore(),
 );
 
 // add UI specific header to all requests
@@ -28,22 +37,6 @@ app.pb.authStore.onChange((_, record) => {
 
     app.store.superuser = record;
 });
-
-// refresh the token in the background
-if (app.pb.authStore.isValid) {
-    app.pb.collection(app.pb.authStore.record?.collectionName || "_superusers")
-        .authRefresh()
-        .catch((err) => {
-            console.warn("Failed to refresh the existing auth token:", err);
-
-            // clear the store only on invalidated/expired token
-            const status = err?.status << 0;
-            if (status == 401 || status == 403) {
-                app.pb.cancelAllRequests();
-                app.pb.authStore.clear();
-            }
-        });
-}
 
 // load initial store data
 app.pb.authStore.onChange((_, record) => {
@@ -116,69 +109,49 @@ function bindRecordServiceEvents(service) {
 // File token helpers
 // -------------------------------------------------------------------
 
-const LAST_FILE_TOKEN_KEY = "pbLastFileToken";
-let isFileTokenLoading = false;
-let fileTokenPromises = [];
+let fileToken;
+let fileTokenPending;
+let fileTokenOwner = "";
+let fileTokenEpoch = 0;
 
-// clear stored token on logout
 app.pb.authStore.onChange((_, record) => {
-    if (!record?.id) {
-        window.localStorage.removeItem(LAST_FILE_TOKEN_KEY);
+    const owner = record?.id || "";
+    if (!owner || fileTokenOwner !== owner) {
+        fileTokenOwner = owner;
+        ++fileTokenEpoch;
+        fileToken = undefined;
+        fileTokenPending = undefined;
     }
 });
 
-/**
- * Return a superuser file token.
- * Optionally you can provide a collection identifier, to avoid unnecessary
- * calls in case the collection doesn't have protected files.
- *
- * @param  {String} optCollectionIdORName
- * @return {Promise<string>}
- */
+/** Return a short-lived superuser file token, cached only in this page. */
 window.app.getFileToken = async function(optCollectionIdORName = "") {
-    // check if the collection needs a file token
     const collection = optCollectionIdORName
         && app.store.collections?.find((c) => c.id == optCollectionIdORName || c.name == optCollectionIdORName);
-    if (collection) {
-        const hasProtectedFile = collection.fields?.find((f) => f.type == "file" && f.protected);
-        if (!hasProtectedFile) {
-            return;
-        }
+    if (collection && !collection.fields?.some((f) => f.type === "file" && f.protected)) {
+        return;
     }
-
-    let token = window.localStorage.getItem(LAST_FILE_TOKEN_KEY);
-
-    if (!token || isTokenExpired(token, 60)) {
-        token = await fetchFileToken();
+    if (!app.pb.authStore.isValid || !fileTokenOwner) {
+        return;
     }
-
-    return token;
+    if (fileToken && !isTokenExpired(fileToken, 60)) {
+        return fileToken;
+    }
+    if (!fileTokenPending) {
+        const epoch = fileTokenEpoch;
+        fileTokenPending = app.pb.files.getToken().then((token) => {
+            if (epoch === fileTokenEpoch && app.pb.authStore.isValid) {
+                fileToken = token;
+                return token;
+            }
+        }).finally(() => {
+            if (epoch === fileTokenEpoch) {
+                fileTokenPending = undefined;
+            }
+        });
+    }
+    return fileTokenPending;
 };
-
-async function fetchFileToken() {
-    return new Promise(async (resolve, reject) => {
-        fileTokenPromises.push({ resolve, reject });
-
-        if (isFileTokenLoading) {
-            return;
-        }
-
-        isFileTokenLoading = true;
-
-        try {
-            const token = await app.pb.files.getToken();
-
-            window.localStorage.setItem(LAST_FILE_TOKEN_KEY, token);
-
-            fileTokenPromises.forEach((p) => p.resolve(token));
-        } catch (err) {
-            fileTokenPromises.forEach((p) => p.reject(err));
-        }
-
-        isFileTokenLoading = false;
-        fileTokenPromises = [];
-    });
-}
 
 /**
  * Generic API error handler that loads the response error into the app store

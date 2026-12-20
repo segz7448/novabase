@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 func setup(t *testing.T) (core.App, *core.Collection) {
 	t.Helper()
+	t.Setenv("NB_CRYPT_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	app := novabase.NewWithConfig(novabase.Config{DefaultDataDir: t.TempDir(), HideStartBanner: true})
 	agenthooks.MustRegister(app, agenthooks.Config{Sync: true, Retries: 2, RetryDelay: 10 * time.Millisecond})
 	if err := app.Bootstrap(); err != nil {
@@ -116,5 +118,30 @@ func TestRetriesThenRecordsFailure(t *testing.T) {
 	d, _ := app.FindRecordsByFilter(agenthooks.DeliveriesCollection, "success = false", "", 0, 0)
 	if len(d) != 1 || d[0].GetInt("attempts") != 3 || d[0].GetInt("status") != 500 {
 		t.Fatalf("failure not recorded properly: %v", d)
+	}
+}
+
+func TestWebhookCredentialsAreProtectedAtRest(t *testing.T) {
+	app, _ := setup(t)
+	addHook(t, app, "webhook", "http://127.0.0.1:1", []string{"create"})
+	hooks, err := app.FindAllRecords(agenthooks.HooksCollection)
+	if err != nil || len(hooks) != 1 {
+		t.Fatal("unexpected fixture hooks", err)
+	}
+	hook := hooks[0]
+	hook.Set("headers", map[string]string{"Authorization": "Bearer synthetic-header"})
+	if err := app.Save(hook); err != nil {
+		t.Fatal(err)
+	}
+	var secret, headers string
+	if err := app.DB().Select("secret", "headers").From(agenthooks.HooksCollection).Row(&secret, &headers); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(secret, "enc:v2:") || !strings.HasPrefix(headers, `"enc:v2:`) || strings.Contains(headers, "synthetic-header") {
+		t.Fatal("webhook credentials not protected")
+	}
+	loaded, err := app.FindRecordById(agenthooks.HooksCollection, hook.Id)
+	if err != nil || loaded.GetString("secret") != "s3cret" || !strings.Contains(loaded.GetString("headers"), "synthetic-header") {
+		t.Fatal("webhook credentials did not roundtrip", err)
 	}
 }

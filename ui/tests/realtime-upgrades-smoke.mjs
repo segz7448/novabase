@@ -545,16 +545,19 @@ try {
     // release-specific transition and durable notification once.
     const studio = await context.newPage();
     studio.on("pageerror", e => messages.push(e.message));
-    await studio.goto(origin + "/fixture.html");
-    await studio.evaluate(auth => localStorage.setItem("__pb_superusers__/_", JSON.stringify(auth)), admin);
-    await studio.goto(origin + "/_/#/studio/local-triggers");
+    await studio.goto(origin + "/_/#/login");
+    await studio.locator("#login_identity").fill(adminEmail);
+    await studio.locator("#login_pass").fill(pass);
+    await studio.locator("form.auth-with-password-form button.next").click();
+    await studio.waitForURL("**/#/novabase");
+    await studio.evaluate(() => location.hash = "#/studio/local-triggers");
     await studio.getByText("Attempt history", { exact: true }).waitFor();
     await studio.getByText(prior.eventId, { exact: true }).first().scrollIntoViewIfNeeded();
     await saveShot(studio, "06-local-trigger-retry");
-    await studio.goto(origin + "/_/#/studio/foreground-campaigns");
+    await studio.evaluate(() => location.hash = "#/studio/foreground-campaigns");
     await studio.getByText("1 impression", { exact: true }).scrollIntoViewIfNeeded();
     await saveShot(studio, "07-studio-campaign-results");
-    await studio.goto(origin + "/_/#/studio/live-telemetry");
+    await studio.evaluate(() => location.hash = "#/studio/live-telemetry");
     await studio.getByRole("button", { name: "Create debug session" }).click();
     await studio.locator("[aria-label=\"Debug token\"]").waitFor();
     const token = await studio.locator("[aria-label=\"Debug token\"]").inputValue();
@@ -617,7 +620,7 @@ try {
     const notices = await req("GET", monitors + "/notifications", undefined, admin);
     assert.equal(notices.notifications.filter(n => n.monitorId === mon.id && n.transition === "firing").length, 1);
     assert.equal(notices.notifications.length, 2);
-    await studio.goto(origin + "/_/#/studio/observability");
+    await studio.evaluate(() => location.hash = "#/studio/observability");
     await studio.getByText("Storefront release crashes", { exact: true }).first().scrollIntoViewIfNeeded();
     await saveShot(studio, "10-release-crash-alert");
     console.log(

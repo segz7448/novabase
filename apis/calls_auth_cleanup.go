@@ -53,6 +53,10 @@ func bindCallAccountDeletion(app core.App) {
 }
 
 func removeCallInvitations(tx core.App, exact, prefix string) error {
+	const identity = `(({:exact} <> '' AND (caller={:exact} OR callee={:exact})) OR ({:prefix} <> '' AND (substr(caller,1,length({:prefix}))={:prefix} OR substr(callee,1,length({:prefix}))={:prefix})))`
+	if _, err := tx.DB().Delete("_nova_personal_calls", dbx.NewExp(identity, dbx.Params{"exact": exact, "prefix": prefix})).Execute(); err != nil {
+		return err
+	}
 	const match = `(({:exact} <> '' AND value = {:exact}) OR ({:prefix} <> '' AND substr(value, 1, length({:prefix})) = {:prefix}))`
 	_, err := tx.DB().NewQuery(`UPDATE _nova_call_rooms
 		SET members=(SELECT json_group_array(value) FROM json_each(_nova_call_rooms.members) WHERE NOT ` + match + `)

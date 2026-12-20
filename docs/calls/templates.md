@@ -1,6 +1,6 @@
-# Planned Call SDK templates
+# Call SDK starters and planned layouts
 
-> **Planned NovaBase template designs.** Business Meeting is a room-first desktop template. Personal Call is a contact-first phone template. Both are designed for the same [self-hosted Calls engine](../calls.md). The images show planned layouts, not features that ship with the SDK today.
+[`starter.mjs`](starter.mjs) contains Business Meeting and Personal Call DOM starters for an existing signed-in app. Import `mountBusinessMeeting(root, { calls, room })` or `mountPersonalCall(root, { calls, me, callee })`. `me` and `callee` are authorized `authCollectionId:recordId` values. Pass a `NovaBaseCalls` instance configured with your app's ordinary account token. The returned async cleanup function detaches the UI and stops media. Use the module as source, not as a native incoming-call claim. The illustrations below are design references: effects, host recording, waiting rooms, chat and polls are not implemented by these starters.
 
 ## Business Meeting
 
@@ -50,15 +50,15 @@ The group layout uses a grid of avatars for voice, or video and avatar tiles for
 
 ### Incoming call
 
-*Incoming-call image pending.* The planned screen shows who is calling and whether it is voice or video. It lets the recipient answer or decline, start muted, or answer a video invitation without sharing the camera. Selecting a preference does not answer the call or give anyone access to the mic or camera. The screen and the signals it needs are not shipped.
+*Incoming-call image pending.* The planned screen shows who is calling and whether it is voice or video. It lets the recipient answer or decline, start muted, or answer a video invitation without sharing the camera. Selecting a preference does not answer the call or give anyone access to the mic or camera. The foreground starter handles authenticated invite updates. It does not implement an OS lock-screen incoming call.
 
 ### Call states and delivery
 
 - **Calling:** the server has accepted the invitation. **Ringing:** a receiving client has acknowledged presenting the incoming call. Submitting a Web Push notification is not a ringing receipt.
 - **Connecting:** an answer won on an eligible device; the SDK is setting up media. **Connected:** call media is ready. **Reconnecting:** media was interrupted and the client is trying to recover. Dismiss stale offers when the caller cancels, the invitation expires, or another device answers.
-- **Ended:** show whether the call ended normally, was declined, expired or never connected. Call history and joinable group calls belong to the Personal Call plan, not the existing room SDK.
+- **Ended:** show whether the call ended normally, was declined, expired or never connected. Personal history is available to participants; persistent group rooms have explicit membership.
 
-Both starters can build on the current room engine. Personal Call still needs an authenticated call-invite lifecycle with expiry, cancellation and one accepted answer across a person's devices. Use the [ringing and notifications guidance](../calls.md#ringing-and-notifications) to distinguish in-app ringing, push notices and native incoming calls.
+Both starters can build on the current room engine. Personal Call needs an explicitly permitted auth collection. The SDK supports expiry, cancellation and one accepted answer across eligible devices. Use the [ringing and notifications guidance](../calls.md#ringing-and-notifications) to distinguish in-app ringing, push notices and native incoming calls.
 
 ## Shared media roadmap
 

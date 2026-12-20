@@ -2,7 +2,7 @@
 # One command to deploy NovaBase to a free host.
 #   ./deploy/deploy.sh fly      Fly.io (needs flyctl and a Fly account)
 #   ./deploy/deploy.sh docker   local or any Docker host
-#   ./deploy/deploy.sh vm       this Linux machine (runs deploy/install.sh)
+#   ./deploy/deploy.sh vm TAG SHA256  installs a verified Linux release
 #   ./deploy/deploy.sh render   prints the one-click Render link
 set -eu
 cd "$(dirname "$0")/.."
@@ -23,14 +23,15 @@ case "${1:-}" in
     echo "NovaBase is up: http://localhost:8090/_/"
     ;;
   vm)
-    exec sh deploy/install.sh
+    shift
+    exec sh deploy/install.sh "$@"
     ;;
   render)
     echo "Open: https://render.com/deploy?repo=https://github.com/segz7448/novabase"
     echo "(free plan has no persistent disk: demo only)"
     ;;
   *)
-    echo "usage: $0 fly|docker|vm|render" >&2
+    echo "usage: $0 fly|docker|render or $0 vm TAG SHA256" >&2
     exit 2
     ;;
 esac

@@ -16,6 +16,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/fieldcrypt"
 )
 
 // Base is the URL prefix of the revision and draft routes.
@@ -122,7 +123,14 @@ func recordRevision(app core.App, rec *core.Record, op string) {
 	if !enabled(app, col) {
 		return
 	}
-	data := rec.PublicExport() // includes id, timestamps and custom fields
+	data := rec.PublicExport()
+	protected, err := fieldcrypt.ProtectedFields(app, col)
+	if err != nil {
+		return
+	}
+	for name := range protected {
+		delete(data, name)
+	}
 	raw, err := json.Marshal(data)
 	if err != nil || len(raw) > 1<<20 {
 		return
@@ -138,6 +146,24 @@ func recordRevision(app core.App, rec *core.Record, op string) {
 	_, _ = app.DB().NewQuery(`DELETE FROM ` + revTable + ` WHERE collection={:c} AND record={:r} AND seq <
   (SELECT COALESCE(MIN(seq),0) FROM (SELECT seq FROM ` + revTable + ` WHERE collection={:c} AND record={:r} ORDER BY seq DESC LIMIT {:keep}))`).
 		Bind(dbx.Params{"c": col, "r": rec.Id, "keep": keepPer}).Execute()
+}
+
+func redactedSnapshot(app core.App, collection, raw string) (json.RawMessage, error) {
+	protected, err := fieldcrypt.ProtectedFields(app, collection)
+	if err != nil {
+		return nil, err
+	}
+	if len(protected) == 0 {
+		return json.RawMessage(raw), nil
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		return nil, err
+	}
+	for name := range protected {
+		delete(data, name)
+	}
+	return json.Marshal(data)
 }
 
 // ---- history -------------------------------------------------------------
@@ -159,7 +185,10 @@ func history(e *core.RequestEvent) error {
 		return e.InternalServerError("Could not read history.", nil)
 	}
 	for i := range rows {
-		rows[i].Data = json.RawMessage(rows[i].Raw)
+		rows[i].Data, err = redactedSnapshot(e.App, col, rows[i].Raw)
+		if err != nil {
+			return e.InternalServerError("Could not safely read history.", nil)
+		}
 	}
 	return e.JSON(200, map[string]any{"items": rows})
 }
@@ -184,7 +213,8 @@ func restore(e *core.RequestEvent) error {
 		return e.NotFoundError("Revision not found.", nil)
 	}
 	var snapshot map[string]any
-	if json.Unmarshal([]byte(rev.Raw), &snapshot) != nil {
+	snapshotRaw, err := redactedSnapshot(e.App, col.Name, rev.Raw)
+	if err != nil || json.Unmarshal(snapshotRaw, &snapshot) != nil {
 		return e.InternalServerError("The snapshot is unreadable.", nil)
 	}
 	record, err := e.App.FindRecordById(col.Id, recID)
@@ -219,16 +249,20 @@ func validCollection(e *core.RequestEvent, name string) (*core.Collection, error
 
 func listDrafts(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
-	if _, err := validCollection(e, e.Request.PathValue("collection")); err != nil {
+	col, err := validCollection(e, e.Request.PathValue("collection"))
+	if err != nil {
 		return err
 	}
 	rows := []Draft{}
-	if err := e.App.DB().NewQuery("SELECT id,collection,record,data,updated FROM " + draftsTable + " WHERE collection={:c} ORDER BY updated DESC LIMIT 100").
-		Bind(dbx.Params{"c": e.Request.PathValue("collection")}).All(&rows); err != nil {
+	if err = e.App.DB().NewQuery("SELECT id,collection,record,data,updated FROM " + draftsTable + " WHERE collection={:c} ORDER BY updated DESC LIMIT 100").
+		Bind(dbx.Params{"c": col.Name}).All(&rows); err != nil {
 		return e.InternalServerError("Could not list drafts.", nil)
 	}
 	for i := range rows {
-		rows[i].Data = json.RawMessage(rows[i].Raw)
+		rows[i].Data, err = redactedSnapshot(e.App, col.Name, rows[i].Raw)
+		if err != nil {
+			return e.InternalServerError("Could not safely read drafts.", nil)
+		}
 	}
 	return e.JSON(200, map[string]any{"items": rows})
 }
@@ -255,6 +289,15 @@ func putDraft(e *core.RequestEvent) error {
 	var probe map[string]any
 	if json.Unmarshal(in.Data, &probe) != nil || probe == nil {
 		return e.BadRequestError("Pass the draft data as a JSON object.", nil)
+	}
+	protected, err := fieldcrypt.ProtectedFields(e.App, col.Name)
+	if err != nil {
+		return e.InternalServerError("Could not verify field protection.", nil)
+	}
+	for name := range protected {
+		if _, present := probe[name]; present {
+			return e.BadRequestError("Protected fields cannot be stored in a draft.", nil)
+		}
 	}
 	if in.Record != "" {
 		if _, err := e.App.FindRecordById(col.Id, in.Record); err != nil {
@@ -314,8 +357,12 @@ func publishDraft(e *core.RequestEvent) error {
 	} else {
 		record = core.NewRecord(col)
 	}
+	protected, err := fieldcrypt.ProtectedFields(e.App, col.Name)
+	if err != nil {
+		return e.InternalServerError("Could not verify field protection.", nil)
+	}
 	for _, f := range col.Fields {
-		if f.GetSystem() {
+		if f.GetSystem() || protected[f.GetName()] {
 			continue
 		}
 		if v, ok := data[f.GetName()]; ok {

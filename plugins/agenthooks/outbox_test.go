@@ -11,6 +11,7 @@ import (
 )
 
 func TestDurableOutboxSharesRecordTransaction(t *testing.T) {
+	t.Setenv("NB_CRYPT_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	app := novabase.NewWithConfig(novabase.Config{DefaultDataDir: t.TempDir()})
 	queues.MustRegister(app)
 	agenthooks.MustRegister(app, agenthooks.Config{Durable: true})

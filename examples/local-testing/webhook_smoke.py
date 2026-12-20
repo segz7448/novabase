@@ -2,6 +2,7 @@
 """Check stable signed webhook delivery through a forced server restart."""
 import hashlib
 import hmac
+import os
 import queue
 import secrets
 import socket
@@ -36,7 +37,8 @@ def main():
         root = Path(temp)
         email, pw = 'webhook-admin@example.test', secrets.token_hex(20)
         opts = ['--dir', str(root / 'data'), '--hooksWatch=false']
-        subprocess.run([binary, 'superuser', 'upsert', email, pw, *opts], cwd=root, capture_output=True, check=True)
+        env = {**os.environ, 'NB_CRYPT_KEY': secrets.token_hex(32)}
+        subprocess.run([binary, 'superuser', 'upsert', email, pw, *opts], cwd=root, env=env, capture_output=True, check=True)
         with socket.socket() as sock:
             sock.bind((HOST, 0))
             port = sock.getsockname()[1]
@@ -44,7 +46,7 @@ def main():
         proc = None
         with (root / 'server.log').open('wb') as log:
             def start():
-                p = subprocess.Popen([binary, 'serve', *opts, '--http', f'{HOST}:{port}'], cwd=root, stdout=log, stderr=subprocess.STDOUT)
+                p = subprocess.Popen([binary, 'serve', *opts, '--http', f'{HOST}:{port}'], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
                 for _ in range(100):
                     expect(p.poll() is None, 'server stopped early')
                     try:

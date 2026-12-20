@@ -2,20 +2,14 @@
 //
 // Two transports share one tool set:
 //
-//   - stdio:  novabase mcp --key nbk_...        (for desktop MCP clients)
+//   - stdio:  novabase mcp (key and auth token supplied in the environment)        (for desktop MCP clients)
 //   - HTTP:   POST /api/novabase/mcp with X-API-Key (JSON-RPC 2.0, one reply per request)
 //
-// Access is decided by the API key (create one with scopes in
-// /api/novabase/keys):
-//
-//	mcp:read    list collections and read records
-//	mcp:write   create, update and delete records, enqueue jobs, publish, call functions
-//	collections optional allowlist, for example "posts,comments"
-//
-// Keys without the mcp:read scope cannot use MCP at all. Collections whose name
-// starts with an underscore (internal tables, superusers) are never exposed.
-// Hidden fields are never returned. The key is the permission: collection API
-// rules are not consulted, so give a key only the collections it needs.
+// Both transports require an API key with mcp:read and a non-empty collection
+// allowlist, plus a separate non-superuser auth token. Writes additionally need
+// mcp:write. The existing collection rules always constrain the authenticated
+// user's access. Internal collections and privileged side-effect tools are not
+// available through MCP.
 package mcp
 
 import (
@@ -31,6 +25,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/apikeys"
+	"github.com/segz7448/novabase/tools/router"
 	"github.com/spf13/cobra"
 )
 
@@ -82,11 +77,11 @@ func MustRegister(app core.App, root *cobra.Command) {
 			if key == nil {
 				return re.UnauthorizedError("MCP needs an API key (X-API-Key header).", nil)
 			}
-			body, err := io.ReadAll(io.LimitReader(re.Request.Body, 4<<20))
+			body, err := io.ReadAll(http.MaxBytesReader(re.Response, re.Request.Body, 4<<20))
 			if err != nil {
 				return re.BadRequestError("", err)
 			}
-			resp := handle(re.App, key, body)
+			resp := handle(re, key, body)
 			if resp == nil {
 				return re.NoContent(http.StatusAccepted)
 			}
@@ -107,9 +102,8 @@ func MustRegister(app core.App, root *cobra.Command) {
 			if err := app.Bootstrap(); err != nil {
 				return err
 			}
-			key, err := apikeys.Lookup(app, keyFlag)
-			if err != nil {
-				return errors.New("invalid or disabled API key (use --key or NOVABASE_API_KEY)")
+			if keyFlag == "" || os.Getenv("NOVABASE_MCP_AUTH_TOKEN") == "" {
+				return errors.New("set NOVABASE_API_KEY and NOVABASE_MCP_AUTH_TOKEN")
 			}
 			sc := bufio.NewScanner(os.Stdin)
 			sc.Buffer(make([]byte, 1<<20), 8<<20)
@@ -119,7 +113,18 @@ func MustRegister(app core.App, root *cobra.Command) {
 				if line == "" {
 					continue
 				}
-				if resp := handle(app, key, []byte(line)); resp != nil {
+				// Revalidate both credentials for each request, including revocation.
+				key, err := apikeys.Lookup(app, keyFlag)
+				auth, authErr := app.FindAuthRecordByToken(os.Getenv("NOVABASE_MCP_AUTH_TOKEN"), core.TokenTypeAuth)
+				if err != nil || authErr != nil || auth == nil || auth.IsSuperuser() {
+					return errors.New("MCP credentials are invalid, disabled, or expired")
+				}
+				req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPost, "/api/novabase/mcp", nil)
+				if err != nil {
+					return err
+				}
+				e := &core.RequestEvent{App: app, Auth: auth, Event: router.Event{Request: req}}
+				if resp := handle(e, key, []byte(line)); resp != nil {
 					_ = enc.Encode(resp)
 				}
 			}

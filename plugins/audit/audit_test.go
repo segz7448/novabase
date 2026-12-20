@@ -1,6 +1,7 @@
 package audit_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/segz7448/novabase"
@@ -66,5 +67,38 @@ func TestAuditDoesNotLogItself(t *testing.T) {
 	items, _ := app.FindRecordsByFilter(audit.CollectionName, "collection = '"+audit.CollectionName+"'", "", 0, 0)
 	if len(items) != 0 {
 		t.Fatalf("audit log must not log itself, got %d", len(items))
+	}
+}
+
+func TestAuditKeepsChangeMarkersButNoValues(t *testing.T) {
+	app := newApp(t)
+	col := core.NewBaseCollection("demo_entries")
+	col.Fields.Add(&core.TextField{Name: "title"}, &core.TextField{Name: "private", Hidden: true})
+	if err := app.Save(col); err != nil {
+		t.Fatal(err)
+	}
+	r := core.NewRecord(col)
+	r.Set("title", " synthetic audit fixture value ")
+	r.Set("private", "private fixture value")
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Set("title", "synthetic new fixture value")
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	audit.Write(app, "create", "_test", r.Id, "", "", "", map[string]any{"argument": "should-never-be-stored"})
+	rows, err := app.FindAllRecords(audit.CollectionName)
+	if err != nil || len(rows) != 3 {
+		t.Fatal("unexpected fixture audit rows", err)
+	}
+	for _, row := range rows {
+		var fields map[string]bool
+		if err := json.Unmarshal([]byte(row.GetString("diff")), &fields); err != nil || fields["private"] || (!fields["title"] && !fields["argument"]) {
+			t.Fatal("unexpected audit diff format", err)
+		}
+	}
+	if n, _, problem, err := audit.Verify(app); n != 3 || problem != "" || err != nil {
+		t.Fatal("audit chain failed", n, problem, err)
 	}
 }

@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -67,6 +68,12 @@ func TestSettings_DBExport(t *testing.T) {
 			}
 
 			export, err := settings.DBExport(app)
+			if !s.encryption {
+				if !errors.Is(err, core.ErrSettingsEncryptionKeyRequired) {
+					t.Fatal("credential save did not fail closed", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

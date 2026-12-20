@@ -1,19 +1,21 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
-	"time"
+
+	"github.com/segz7448/novabase/apis"
+	"github.com/segz7448/novabase/tools/router"
 
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/agentpolicy"
 	"github.com/segz7448/novabase/plugins/apikeys"
-	"github.com/segz7448/novabase/plugins/broadcast"
-	"github.com/segz7448/novabase/plugins/functions"
-	"github.com/segz7448/novabase/plugins/queues"
-	"github.com/segz7448/novabase/plugins/sandbox"
 )
 
 type tool struct {
@@ -21,7 +23,7 @@ type tool struct {
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
 	write       bool
-	run         func(app core.App, key *apikeys.Key, args map[string]any) (any, error)
+	run         func(e *core.RequestEvent, key *apikeys.Key, args map[string]any) (any, error)
 }
 
 func obj(required []string, props map[string]any) map[string]any {
@@ -34,7 +36,7 @@ func obj(required []string, props map[string]any) map[string]any {
 
 var str = map[string]any{"type": "string"}
 
-func handle(app core.App, key *apikeys.Key, body []byte) any {
+func handle(e *core.RequestEvent, key *apikeys.Key, body []byte) any {
 	var req rpcReq
 	if err := json.Unmarshal(body, &req); err != nil {
 		return rpcResp{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcErr{-32700, "parse error"}}
@@ -52,8 +54,11 @@ func handle(app core.App, key *apikeys.Key, body []byte) any {
 		}
 		return rpcResp{JSONRPC: "2.0", ID: req.ID, Error: &rpcErr{code, msg}}
 	}
-	if !key.Has("mcp:read") && !key.Has("mcp:write") {
+	if key == nil || !slices.Contains(key.Scopes, "mcp:read") {
 		return fail(-32001, "this API key does not have the mcp:read scope")
+	}
+	if e.Auth == nil || e.Auth.IsSuperuser() || len(key.Collections) == 0 {
+		return fail(-32001, "MCP requires an allowlisted API key and a non-superuser auth record")
 	}
 	switch req.Method {
 	case "initialize":
@@ -70,7 +75,7 @@ func handle(app core.App, key *apikeys.Key, body []byte) any {
 	case "tools/list":
 		list := []tool{}
 		for _, t := range tools() {
-			if t.write && !key.Has("mcp:write") {
+			if t.write && !slices.Contains(key.Scopes, "mcp:write") {
 				continue
 			}
 			list = append(list, t)
@@ -88,16 +93,23 @@ func handle(app core.App, key *apikeys.Key, body []byte) any {
 			if t.Name != p.Name {
 				continue
 			}
-			if t.write && !key.Has("mcp:write") {
+			if t.write && !slices.Contains(key.Scopes, "mcp:write") {
 				return reply(textResult("this API key does not have the mcp:write scope", true))
 			}
 			if p.Arguments == nil {
 				p.Arguments = map[string]any{}
 			}
-			if d := agentpolicy.Gate(app, key.ID, key.Name, key.Policy, t.Name, p.Arguments, t.write); d.Effect != "allow" {
+			if name := argStr(p.Arguments, "collection"); name != "" {
+				collection, err := col(e.App, key, name)
+				if err != nil {
+					return reply(textResult("collection is not available to this API key", true))
+				}
+				p.Arguments["collection"] = collection.Name
+			}
+			if d := agentpolicy.Gate(e.App, key.ID, key.Name, key.Policy, t.Name, p.Arguments, t.write); d.Effect != "allow" {
 				return reply(textResult(d.Message, true))
 			}
-			res, err := safeRun(t, app, key, p.Arguments)
+			res, err := safeRun(t, e, key, p.Arguments)
 			if err != nil {
 				return reply(textResult(err.Error(), true))
 			}
@@ -109,13 +121,13 @@ func handle(app core.App, key *apikeys.Key, body []byte) any {
 	return fail(-32601, "method not found: "+req.Method)
 }
 
-func safeRun(t tool, app core.App, key *apikeys.Key, args map[string]any) (res any, err error) {
+func safeRun(t tool, e *core.RequestEvent, key *apikeys.Key, args map[string]any) (res any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("tool crashed: %v", r)
+			err = errors.New("record operation failed")
 		}
 	}()
-	return t.run(app, key, args)
+	return t.run(e, key, args)
 }
 
 func textResult(text string, isErr bool) map[string]any {
@@ -139,11 +151,8 @@ func col(app core.App, key *apikeys.Key, name string) (*core.Collection, error) 
 	if name == "" {
 		return nil, fmt.Errorf("collection is required")
 	}
-	if strings.HasPrefix(name, "_") || !key.CanCollection(name) {
-		return nil, fmt.Errorf("collection %q is not available to this API key", name)
-	}
 	c, err := app.FindCollectionByNameOrId(name)
-	if err != nil || c.System {
+	if err != nil || c.System || strings.HasPrefix(c.Name, "_") || !key.CanCollection(c.Name) {
 		return nil, fmt.Errorf("collection %q not found", name)
 	}
 	return c, nil
@@ -153,8 +162,8 @@ func tools() []tool {
 	return []tool{
 		{Name: "list_collections", Description: "List the collections this key can use, with type and field names.",
 			InputSchema: obj(nil, map[string]any{}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				all, err := app.FindAllCollections()
+			run: func(e *core.RequestEvent, key *apikeys.Key, a map[string]any) (any, error) {
+				all, err := e.App.FindAllCollections()
 				if err != nil {
 					return nil, err
 				}
@@ -175,8 +184,8 @@ func tools() []tool {
 			}},
 		{Name: "get_collection_schema", Description: "Get the full field definitions of a collection.",
 			InputSchema: obj([]string{"collection"}, map[string]any{"collection": str}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				c, err := col(app, key, argStr(a, "collection"))
+			run: func(e *core.RequestEvent, key *apikeys.Key, a map[string]any) (any, error) {
+				c, err := col(e.App, key, argStr(a, "collection"))
 				if err != nil {
 					return nil, err
 				}
@@ -192,158 +201,69 @@ func tools() []tool {
 				}
 				return map[string]any{"name": c.Name, "type": c.Type, "fields": fields}, nil
 			}},
-		{Name: "list_records", Description: "List records with an optional NovaBase filter (for example title ~ 'hello' && public = true), sort (-created) and page size (max 200).",
+		{Name: "list_records", Description: "List records visible to the signed-in user by collection rule.",
 			InputSchema: obj([]string{"collection"}, map[string]any{"collection": str, "filter": str, "sort": str,
-				"limit": map[string]any{"type": "integer"}, "page": map[string]any{"type": "integer"}}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				c, err := col(app, key, argStr(a, "collection"))
-				if err != nil {
-					return nil, err
-				}
-				limit := argInt(a, "limit", 20)
-				if limit < 1 || limit > 200 {
-					limit = 20
-				}
-				page := argInt(a, "page", 1)
-				if page < 1 {
-					page = 1
-				}
-				filter := argStr(a, "filter")
-				if filter == "" {
-					filter = "1=1"
-				}
-				recs, err := app.FindRecordsByFilter(c, filter, argStr(a, "sort"), limit, (page-1)*limit)
-				if err != nil {
-					return nil, err
-				}
-				items := make([]any, 0, len(recs))
-				for _, r := range recs {
-					items = append(items, r.PublicExport())
-				}
-				return map[string]any{"page": page, "items": items}, nil
-			}},
+				"limit": map[string]any{"type": "integer"}, "page": map[string]any{"type": "integer"}}), run: recordTool(http.MethodGet, false, false)},
 		{Name: "get_record", Description: "Get one record by id.",
-			InputSchema: obj([]string{"collection", "id"}, map[string]any{"collection": str, "id": str}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				c, err := col(app, key, argStr(a, "collection"))
-				if err != nil {
-					return nil, err
-				}
-				r, err := app.FindRecordById(c, argStr(a, "id"))
-				if err != nil {
-					return nil, fmt.Errorf("record not found")
-				}
-				return r.PublicExport(), nil
-			}},
+			InputSchema: obj([]string{"collection", "id"}, map[string]any{"collection": str, "id": str}), run: recordTool(http.MethodGet, true, false)},
 		{Name: "create_record", Description: "Create a record. data is an object of field values.", write: true,
-			InputSchema: obj([]string{"collection", "data"}, map[string]any{"collection": str, "data": map[string]any{"type": "object"}}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				c, err := col(app, key, argStr(a, "collection"))
-				if err != nil {
-					return nil, err
-				}
-				data, _ := a["data"].(map[string]any)
-				r := core.NewRecord(c)
-				r.Load(data)
-				if err := app.Save(r); err != nil {
-					return nil, err
-				}
-				return r.PublicExport(), nil
-			}},
+			InputSchema: obj([]string{"collection", "data"}, map[string]any{"collection": str, "data": map[string]any{"type": "object"}}), run: recordTool(http.MethodPost, false, false)},
 		{Name: "update_record", Description: "Update fields of a record.", write: true,
-			InputSchema: obj([]string{"collection", "id", "data"}, map[string]any{"collection": str, "id": str, "data": map[string]any{"type": "object"}}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				c, err := col(app, key, argStr(a, "collection"))
-				if err != nil {
-					return nil, err
-				}
-				r, err := app.FindRecordById(c, argStr(a, "id"))
-				if err != nil {
-					return nil, fmt.Errorf("record not found")
-				}
-				data, _ := a["data"].(map[string]any)
-				r.Load(data)
-				if err := app.Save(r); err != nil {
-					return nil, err
-				}
-				return r.PublicExport(), nil
-			}},
-		{Name: "run_command", Description: "Run a command in an OS sandbox (no network by default, read-only system, time, memory and CPU limits). Needs the sandbox scope on the API key.", write: true,
-			InputSchema: obj([]string{"argv"}, map[string]any{"argv": map[string]any{"type": "array", "items": str}, "timeout": map[string]any{"type": "integer"}, "network": map[string]any{"type": "boolean"}, "files": map[string]any{"type": "object"}}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				if key == nil || !key.Has("sandbox") {
-					return nil, fmt.Errorf("this API key does not have the sandbox scope")
-				}
-				var req sandbox.Request
-				b, _ := json.Marshal(a)
-				if err := json.Unmarshal(b, &req); err != nil {
-					return nil, err
-				}
-				return sandbox.Run(context.Background(), req)
-			}},
+			InputSchema: obj([]string{"collection", "id", "data"}, map[string]any{"collection": str, "id": str, "data": map[string]any{"type": "object"}}), run: recordTool(http.MethodPatch, true, false)},
 		{Name: "delete_record", Description: "Delete a record by id.", write: true,
-			InputSchema: obj([]string{"collection", "id"}, map[string]any{"collection": str, "id": str}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				c, err := col(app, key, argStr(a, "collection"))
-				if err != nil {
-					return nil, err
-				}
-				r, err := app.FindRecordById(c, argStr(a, "id"))
-				if err != nil {
-					return nil, fmt.Errorf("record not found")
-				}
-				if err := app.Delete(r); err != nil {
-					return nil, err
-				}
-				return map[string]any{"deleted": true}, nil
-			}},
-		{Name: "count_records", Description: "Count records, optionally with a filter.",
-			InputSchema: obj([]string{"collection"}, map[string]any{"collection": str, "filter": str}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				c, err := col(app, key, argStr(a, "collection"))
-				if err != nil {
-					return nil, err
-				}
-				if f := argStr(a, "filter"); f != "" {
-					recs, err := app.FindRecordsByFilter(c, f, "", 0, 0)
-					return map[string]any{"count": len(recs)}, err
-				}
-				var n int
-				if err := app.RecordQuery(c).Select("count(*)").Row(&n); err != nil {
-					return nil, err
-				}
-				return map[string]any{"count": n}, nil
-			}},
-		{Name: "enqueue_job", Description: "Add a job to a queue.", write: true,
-			InputSchema: obj([]string{"queue"}, map[string]any{"queue": str, "payload": map[string]any{}, "delay_seconds": map[string]any{"type": "number"}}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				r, err := queues.Enqueue(app, argStr(a, "queue"), a["payload"], queues.Options{Delay: durSec(a["delay_seconds"])})
-				if err != nil {
-					return nil, err
-				}
-				return map[string]any{"id": r.Id, "status": r.GetString("status")}, nil
-			}},
-		{Name: "publish_message", Description: "Publish a message to a broadcast channel.", write: true,
-			InputSchema: obj([]string{"channel"}, map[string]any{"channel": str, "event": str, "payload": map[string]any{}}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				ev := argStr(a, "event")
-				if ev == "" {
-					ev = "message"
-				}
-				if err := broadcast.Publish(app, argStr(a, "channel"), ev, a["payload"], "mcp:"+key.Name); err != nil {
-					return nil, err
-				}
-				return map[string]any{"ok": true}, nil
-			}},
-		{Name: "call_function", Description: "Run a NovaFunction with a JSON body and return its result.", write: true,
-			InputSchema: obj([]string{"name"}, map[string]any{"name": str, "body": map[string]any{}}),
-			run: func(app core.App, key *apikeys.Key, a map[string]any) (any, error) {
-				return functions.Invoke(app, argStr(a, "name"), a["body"])
-			}},
+			InputSchema: obj([]string{"collection", "id"}, map[string]any{"collection": str, "id": str}), run: recordTool(http.MethodDelete, true, false)},
+		{Name: "count_records", Description: "Count records visible to the signed-in user by collection rule.",
+			InputSchema: obj([]string{"collection"}, map[string]any{"collection": str, "filter": str}), run: recordTool(http.MethodGet, false, true)},
 	}
 }
 
-func durSec(v any) time.Duration {
-	f, _ := v.(float64)
-	return time.Duration(f * float64(time.Second))
+func recordTool(method string, needsID, count bool) func(*core.RequestEvent, *apikeys.Key, map[string]any) (any, error) {
+	return func(e *core.RequestEvent, key *apikeys.Key, a map[string]any) (any, error) {
+		c, err := col(e.App, key, argStr(a, "collection"))
+		if err != nil {
+			return nil, err
+		}
+		id := ""
+		if needsID {
+			id = argStr(a, "id")
+			if id == "" {
+				return nil, errors.New("record id is required")
+			}
+		}
+		query := url.Values{}
+		if method == http.MethodGet && !needsID {
+			if f := argStr(a, "filter"); f != "" {
+				query.Set("filter", f)
+			}
+			if s := argStr(a, "sort"); s != "" && !count {
+				query.Set("sort", s)
+			}
+			page := min(max(argInt(a, "page", 1), 1), 1000000)
+			limit := min(max(argInt(a, "limit", 20), 1), 200)
+			if count {
+				page, limit = 1, 1
+			}
+			query.Set("page", strconv.Itoa(page))
+			query.Set("perPage", strconv.Itoa(limit))
+		}
+		data, _ := a["data"].(map[string]any)
+		raw, err := apis.DispatchScopedRecordAPI(e, method, c.Name, id, query, data)
+		if err != nil {
+			var apiErr *router.ApiError
+			if errors.As(err, &apiErr) && apiErr.Status < 500 {
+				return nil, errors.New(apiErr.Message)
+			}
+			return nil, errors.New("record operation failed")
+		}
+		if count {
+			var out struct {
+				Total int `json:"totalItems"`
+			}
+			if err := json.Unmarshal(raw, &out); err != nil {
+				return nil, errors.New("record count unavailable")
+			}
+			return map[string]any{"count": out.Total}, nil
+		}
+		return raw, nil
+	}
 }

@@ -1,6 +1,7 @@
 package apis
 
 import (
+	"errors"
 	"net/http"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
@@ -61,6 +62,9 @@ func settingsSet(e *core.RequestEvent) error {
 	return e.App.OnSettingsUpdateRequest().Trigger(event, func(e *core.SettingsUpdateRequestEvent) error {
 		err := e.App.Save(e.NewSettings)
 		if err != nil {
+			if errors.Is(err, core.ErrSettingsEncryptionKeyRequired) {
+				return e.BadRequestError("Configure the server settings encryption key before saving credentials.", nil)
+			}
 			return e.BadRequestError("An error occurred while saving the new settings.", err)
 		}
 

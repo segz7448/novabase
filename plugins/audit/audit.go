@@ -3,7 +3,7 @@
 //
 // Entries record the event type, collection, record id, the authenticated
 // actor (when the change came through the API), the client IP and a field
-// level diff. Password, hidden and token fields are never written to the log.
+// level change markers. Values, passwords, tokens and hidden fields are not stored.
 package audit
 
 import (
@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/fieldcrypt"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/types"
 )
@@ -46,12 +47,16 @@ func MustRegister(app core.App, config Config) {
 // Register registers the audit log plugin.
 func Register(app core.App, config Config) error {
 	p := &plugin{app: app, config: config}
+	fieldcrypt.Register(app)
 
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return p.ensureCollection()
+		if err := p.ensureCollection(); err != nil {
+			return err
+		}
+		return fieldcrypt.EnrollRequired(e.App, CollectionName, "diff")
 	})
 
 	// request hooks only stash who is making the change
@@ -168,14 +173,12 @@ func (p *plugin) log(e *core.RecordEvent, event string) {
 		}
 		cur := e.Record.GetRaw(name)
 		switch event {
-		case "create":
-			diff[name] = cur
-		case "delete":
-			diff[name] = cur
+		case "create", "delete":
+			diff[name] = true
 		case "update":
 			old := orig.GetRaw(name)
 			if !reflect.DeepEqual(toJSON(old), toJSON(cur)) {
-				diff[name] = map[string]any{"from": old, "to": cur}
+				diff[name] = true
 			}
 		}
 	}
@@ -233,7 +236,13 @@ func Write(app core.App, event, collection, record, actor, actorCollection, ip s
 	rec.Set("actor", actor)
 	rec.Set("actor_collection", actorCollection)
 	rec.Set("ip", ip)
-	rec.Set("diff", types.JSONRaw(mustJSON(diff)))
+	// Custom event values can contain arguments or provider data. Keep only
+	// field names from trusted callers, never the associated values.
+	changed := make(map[string]bool, len(diff))
+	for name := range diff {
+		changed[name] = true
+	}
+	rec.Set("diff", types.JSONRaw(mustJSON(changed)))
 	if err := saveChained(app, rec); err != nil {
 		app.Logger().Error("audit: failed to write entry", "error", err)
 	}

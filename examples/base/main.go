@@ -13,6 +13,7 @@ import (
 
 	"github.com/segz7448/novabase"
 	"github.com/segz7448/novabase/apis"
+	"github.com/segz7448/novabase/cmd"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/agenthooks"
 	"github.com/segz7448/novabase/plugins/agentpolicy"
@@ -75,13 +76,13 @@ import (
 	"github.com/segz7448/novabase/plugins/ttl"
 	"github.com/segz7448/novabase/plugins/turbo"
 	"github.com/segz7448/novabase/plugins/typedsdk"
-	"github.com/segz7448/novabase/plugins/update"
 	"github.com/segz7448/novabase/plugins/uploads"
 	"github.com/segz7448/novabase/plugins/vector"
 	"github.com/segz7448/novabase/plugins/vectorbuckets"
 	"github.com/segz7448/novabase/plugins/webplatform"
 	"github.com/segz7448/novabase/plugins/workflows"
 	"github.com/segz7448/novabase/plugins/workspaces"
+	"github.com/segz7448/novabase/tools/calls"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/osutils"
 )
@@ -99,6 +100,7 @@ func main() {
 
 	core.InstallAndroidDNS(app)
 	novatunnel.RegisterCommands(app.RootCmd)
+	calls.RegisterEdgeCommand(app.RootCmd)
 
 	// opt-in profiling endpoint, for example NB_PPROF=127.0.0.1:6060
 	if addr := os.Getenv("NB_PPROF"); addr != "" {
@@ -359,12 +361,8 @@ func main() {
 		Dir:          migrationsDir,
 	})
 
-	// update command
-	update.MustRegister(app, app.RootCmd, update.Config{
-		BaseURL:    "https://ganigeorgiev.com",
-		Project:    "novabase",
-		Repository: "novabase",
-	})
+	// No network or filesystem update is allowed without a signed release channel.
+	app.RootCmd.AddCommand(cmd.NewDisabledUpdateCommand())
 
 	if err := webplatform.Register(app, os.Getenv("NOVABASE_FRONTEND_HOST")); err != nil {
 		log.Fatal(err)

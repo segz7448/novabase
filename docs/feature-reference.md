@@ -64,7 +64,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | Broadcast | Pub/sub over SSE with per-channel rules, retry-safe publish, SQLite record routing, and [cursor-based reconnect recovery](broadcast-recovery.md) | `plugins/broadcast` | `_nb_channels`, subscribe to `broadcast/{channel}`, `POST /api/novabase/broadcast/{channel}` |
 | Vector search | Exact cosine, dot or L2 search on a vector field, optional auto-embedding | `plugins/vector` | `_nb_vector_fields`, `POST /api/novabase/vector/{collection}/search` |
 | Hybrid search | Full-text (BM25) and vector rankings fused with Reciprocal Rank Fusion, weights, per-ranker rank in the response, listRule enforced | `plugins/hybrid` | `POST /api/novabase/hybrid/{collection}` |
-| MCP server | Lets AI agents use your data through the Model Context Protocol, scoped by API key | `plugins/mcp` | `novabase mcp --key KEY` (stdio) or `POST /api/novabase/mcp` |
+| MCP server | Collection-allowlisted API key plus non-superuser token; normal record rules govern access | `plugins/mcp` | `novabase mcp` (stdio) or `POST /api/novabase/mcp`; see [security upgrade](security-upgrade.md) |
 | AI proxy | OpenAI-compatible chat proxy with server-side provider keys, per-key rate limits, daily token budgets, streaming and usage logged to the audit log | `plugins/aiproxy` | `POST /api/novabase/ai/chat`, `_nb_ai_providers`, `_nb_ai_usage` |
 | AI guardrails | Per-provider rules checked before the call: PII detection with block or redact (emails, phones, SSNs, Luhn-checked cards, API keys), size cap, blocklist, regex tripwires (block or flag) on prompts and complete answers (`stream=false` when output rules are configured), plus a trace log that stores rule names and counts, never prompt text | `plugins/aiproxy`, `guardrails` field of `_nb_ai_providers` | `GET /api/novabase/ai/traces` |
 | Prompt library | Versioned prompt templates with {{variables}}, defaults, pinned versions, fetched or rendered by name | `plugins/prompts` | `POST /api/novabase/prompts/{name}`, `POST /api/novabase/prompts/{name}/render` |
@@ -78,7 +78,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | Log monitors | Track logged HTTP 5xx thresholds, recovery and opt-in notification delivery | `plugins/logmonitors` | [Studio → Observability](log-monitors.md) |
 | Feature flags | Publish versioned Boolean flags, stable percentage rollouts and rollbacks | `plugins/featureflags` | [Studio → Feature flags](feature-flags.md) |
 | Local integration tests | Repeatable auth rules, realtime, flags and monitor checks against an isolated test server | `examples/local-testing` | [Run the example](../examples/local-testing/README.md) |
-| One-command deploy | Docker, Compose, Fly.io, Render, Koyeb and a VM installer | `Dockerfile`, `deploy/` | `deploy/install.sh` or `docker compose up` |
+| One-command deploy | Docker, Compose, Fly.io, Render, Koyeb and a VM installer | `Dockerfile`, `deploy/` | [Verified Linux installer](linux-install.md) or `docker compose up` |
 | Glass admin UI | Frosted glass dashboard, light and dark, phone friendly | `ui/src/css/novaglass.css` | Open `/_/` |
 
 ## Further reading

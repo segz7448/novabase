@@ -12,13 +12,14 @@ NovaBase is a self-hosted backend in one executable. It includes SQLite, authent
 
 ## Quick start
 
-Download and verify the archive for your machine from [v0.1.2](https://github.com/segz7448/novabase/releases/tag/novabase-v0.1.2). If you want the exact UI in the reel, build the current `novabase` branch with Go 1.27.5 or newer: `go build -o novabase ./examples/base`. The UI is embedded; Node is only needed when rebuilding the UI source.
+Download and verify the archive for your machine from the [official NovaBase releases](https://github.com/segz7448/novabase/releases). Use a verified release containing the security fixes described in the [Linux install guide](docs/linux-install.md), or build a reviewed exact source revision with the toolchain pinned in `go.mod`. The UI is embedded; Node is only needed when rebuilding the UI source.
 
 ```sh
+./novabase superuser create you@example.com
 ./novabase serve --http=127.0.0.1:8090
 ```
 
-On Windows use `novabase.exe`. Open `http://127.0.0.1:8090/_/` and use the setup link printed in the terminal to create the first superuser. Try creating a `tasks` collection with a `title` and `done` field. Add a test task in **Studio → Table editor**, then open **API reference** for a request example. Set collection rules and test as a normal app user before connecting a client. Never ship a superuser token to your app.
+On Windows use `novabase.exe`. Create the first superuser in the local terminal; the command prompts for the password without echoing. NovaBase does not print a setup token. Then sign in to Studio at `http://127.0.0.1:8090/_/`. Try creating a `tasks` collection with a `title` and `done` field. Add a test task in **Studio → Table editor**, then open **API reference** for a request example. Set collection rules and test as a normal app user before connecting a client. Never ship a superuser token to your app.
 
 ```mermaid
 flowchart LR
@@ -34,7 +35,7 @@ Run one NovaBase process on an always-on host with writable persistent storage. 
 
 | Host | Start here |
 | --- | --- |
-| Linux VM, PC or laptop | [Linux installer](deploy/install.sh) or [release binaries](https://github.com/segz7448/novabase/releases/tag/novabase-v0.1.2). Keep the machine awake and give the data a persistent path. |
+| Linux VM, PC or laptop | [Verified Linux install guide](docs/linux-install.md). Run as a non-root user, keep the origin on loopback, and put public traffic behind HTTPS. |
 | Containers | [Docker Compose](deploy/docker-compose.yml), [Fly.io](deploy/fly.toml), [Render](render.yaml) or [Koyeb](deploy/koyeb.md). An ephemeral disk is for demos only. |
 | AGT (Windows, Linux and Android) | [AGT hosting notes](deploy/agt/host-with-agt.md) · [AGT for Android](https://github.com/kilomene/Agt). Choose a NovaBase build that matches the runtime and CPU. |
 

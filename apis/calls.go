@@ -1,6 +1,7 @@
 package apis
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
@@ -27,23 +29,36 @@ const callsStoreKey = "novabase.nativeCalls"
 var callRoomID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 type callsController struct {
-	media *calls.Server
-	mu    sync.RWMutex // coordinates room edits with membership checks for joining
+	personalCollections map[string]bool
+	ctx                 context.Context
+	noticeMu            sync.Mutex
+	notices             map[string]map[chan struct{}]struct{}
+	noticeCount         int
+	media               *calls.Pool
+	mu                  sync.RWMutex // coordinates room edits with membership checks for joining
 }
 
 // StartCalls enables signaling and starts native media listeners for this app.
 // An embedding app may call it before NewRouter and must close the returned function.
 func StartCalls(app core.App, cfg calls.Config) (func(), error) {
-	media, err := calls.New(cfg)
+	media, err := calls.NewPool(cfg)
 	if err != nil {
 		return nil, err
 	}
-	controller := &callsController{media: media}
+	ctx, cancel := context.WithCancel(context.Background())
+	controller := &callsController{media: media, ctx: ctx, notices: make(map[string]map[chan struct{}]struct{}), personalCollections: make(map[string]bool)}
+	for _, id := range cfg.PersonalCollections {
+		controller.personalCollections[id] = true
+	}
 	if found := app.Store().GetOrSet(callsStoreKey, func() any { return controller }); found != controller {
+		cancel()
 		media.Close()
 		return nil, errors.New("calls service is already running")
 	}
+	go controller.reapPersonal(ctx, app)
+	go controller.persistCallAudit(ctx, app)
 	return sync.OnceFunc(func() {
+		cancel()
 		media.Close()
 		app.Store().Remove(callsStoreKey)
 	}), nil
@@ -67,12 +82,27 @@ func bindCallsAPI(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
 		if !ok {
 			return e.JSON(200, map[string]any{"enabled": false})
 		}
-		return e.JSON(200, map[string]any{"enabled": true, "mediaAddress": controller.media.MediaAddress(), "roomCapacity": calls.MaxRoomParticipants, "stats": controller.media.Stats()})
+		status := controller.media.Status()
+		return e.JSON(200, map[string]any{"enabled": true, "routeState": status.RouteState, "mediaAddress": status.MediaAddress, "mediaAddresses": status.MediaAddresses, "roomCapacity": calls.MaxRoomParticipants, "personalEnabled": len(controller.personalCollections) > 0, "stats": status.Stats, "relayRoutes": status.Routes, "routeGeneration": status.Generation, "deviceGuard": status.Guard, "auditDropped": status.AuditDropped})
 	}).Bind(SkipSuccessActivityLog())
+	admin.GET("/relay-audit", listCallsAudit).Bind(SkipSuccessActivityLog())
 	admin.GET("/rooms", listCallRooms).Bind(SkipSuccessActivityLog())
+	admin.GET("/rooms/{room}/stats", func(e *core.RequestEvent) error {
+		controller, _ := app.Store().Get(callsStoreKey).(*callsController)
+		id := e.Request.PathValue("room")
+		if controller == nil || !callRoomID.MatchString(id) {
+			return e.NotFoundError("Call room stats unavailable.", nil)
+		}
+		var room string
+		if err := e.App.DB().Select("id").From("_nova_call_rooms").Where(dbx.HashExp{"id": id}).Row(&room); err != nil {
+			return e.NotFoundError("Call room stats unavailable.", nil)
+		}
+		return e.JSON(http.StatusOK, controller.media.Selected().RoomStats(room))
+	}).Bind(SkipSuccessActivityLog())
 	admin.PUT("/rooms/{room}", putCallRoom)
 	admin.DELETE("/rooms/{room}", deleteCallRoom)
 
+	bindPersonalCalls(auth)
 	auth.GET("/rooms", listCallRooms).Bind(SkipSuccessActivityLog())
 	room := auth.Group("/rooms/{room}")
 	room.POST("/sessions", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
@@ -84,7 +114,27 @@ func bindCallsAPI(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
 		if len(runes) > 64 {
 			name = string(runes[:64])
 		}
-		ticket, err := c.media.Join(room, owner, name)
+		personal := false
+		if isPersonalRoom(room) {
+			row, err := loadPersonal(e.App, room[2:], owner)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return e.InternalServerError("Could not check personal call access.", err)
+			}
+			personal = err == nil
+			if personal {
+				var input struct {
+					Device string `json:"device"`
+				}
+				if decodeCallJSON(e, &input) != nil {
+					return e.NotFoundError("Personal call not available on this device.", nil)
+				}
+				device := personalDevice(input.Device)
+				if row.State != "answered" || row.Deadline <= time.Now().Unix() || !c.personalCollections[e.Auth.Collection().Id] || device == "" || !(owner == row.Caller && device == row.CallerDevice || owner == row.Callee && device == row.AnswerDevice) {
+					return e.NotFoundError("Personal call not available on this device.", nil)
+				}
+			}
+		}
+		ticket, err := c.media.Join(room, owner, name, personal)
 		if err != nil {
 			return callError(e, err)
 		}
@@ -92,28 +142,38 @@ func bindCallsAPI(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
 	}, true))
 	session := room.Group("/sessions/{session}")
 	session.GET("/roster", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
-		list, err := c.media.Roster(room, owner, e.Request.PathValue("session"))
+		list, err := c.media.Selected().Roster(room, owner, e.Request.PathValue("session"))
 		if err != nil {
 			return callError(e, err)
 		}
 		return e.JSON(http.StatusOK, list)
 	}, false)).Bind(SkipSuccessActivityLog())
+	session.GET("/roster/events", withCallRoom(callRosterEvents, false)).Bind(SkipSuccessActivityLog())
 	session.DELETE("", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
-		if err := c.media.Leave(room, owner, e.Request.PathValue("session")); err != nil {
+		if err := c.media.Selected().Leave(room, owner, e.Request.PathValue("session")); err != nil {
 			return callError(e, err)
 		}
 		return e.NoContent(http.StatusNoContent)
 	}, false))
+	session.POST("/ice", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
+		ticket, err := c.media.Selected().RefreshTicket(room, owner, e.Request.PathValue("session"))
+		if err != nil {
+			return callError(e, err)
+		}
+		return e.JSON(http.StatusOK, ticket)
+	}, false)).Bind(SkipSuccessActivityLog())
 	session.POST("/publish", withCallRoom(negotiateCall(false), false)).Bind(SkipSuccessActivityLog())
 	session.POST("/subscribe/{source}", withCallRoom(negotiateCall(true), false)).Bind(SkipSuccessActivityLog())
+	session.POST("/publish/restart", withCallRoom(restartCall(false), false)).Bind(SkipSuccessActivityLog())
+	session.POST("/subscribe/{source}/restart", withCallRoom(restartCall(true), false)).Bind(SkipSuccessActivityLog())
 	session.DELETE("/publish", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
-		if err := c.media.Unpublish(room, owner, e.Request.PathValue("session")); err != nil {
+		if err := c.media.Selected().Unpublish(room, owner, e.Request.PathValue("session")); err != nil {
 			return callError(e, err)
 		}
 		return e.NoContent(http.StatusNoContent)
 	}, false)).Bind(SkipSuccessActivityLog())
 	session.DELETE("/subscribe/{source}", withCallRoom(func(e *core.RequestEvent, c *callsController, room, owner string) error {
-		if err := c.media.Unsubscribe(room, owner, e.Request.PathValue("session"), e.Request.PathValue("source")); err != nil {
+		if err := c.media.Selected().Unsubscribe(room, owner, e.Request.PathValue("session"), e.Request.PathValue("source")); err != nil {
 			return callError(e, err)
 		}
 		return e.NoContent(http.StatusNoContent)
@@ -154,7 +214,7 @@ func putCallRoom(e *core.RequestEvent) error {
 		Name    string   `json:"name"`
 		Members []string `json:"members"`
 	}
-	if !callRoomID.MatchString(id) || decodeCallJSON(e, &input) != nil {
+	if !callRoomID.MatchString(id) || isPersonalRoom(id) || decodeCallJSON(e, &input) != nil {
 		return e.BadRequestError("Invalid call room identifier or body.", nil)
 	}
 	input.Name = strings.TrimSpace(input.Name)
@@ -220,7 +280,7 @@ func putCallRoom(e *core.RequestEvent) error {
 
 func deleteCallRoom(e *core.RequestEvent) error {
 	id := e.Request.PathValue("room")
-	if !callRoomID.MatchString(id) {
+	if !callRoomID.MatchString(id) || isPersonalRoom(id) {
 		return e.NotFoundError("Call room not found.", nil)
 	}
 	controller, _ := e.App.Store().Get(callsStoreKey).(*callsController)
@@ -274,23 +334,45 @@ func negotiateCall(subscribe bool) func(*core.RequestEvent, *callsController, st
 		var input struct {
 			SDP         string `json:"sdp"`
 			Publication string `json:"publication"`
+			Quality     string `json:"quality"`
 		}
 		if err := decodeCallJSON(e, &input); err != nil {
 			return e.BadRequestError("Invalid call offer body.", nil)
 		}
 		ctx, id := e.Request.Context(), e.Request.PathValue("session")
 		if subscribe {
-			a, err := c.media.Subscribe(ctx, room, owner, id, e.Request.PathValue("source"), input.Publication, input.SDP)
+			a, err := c.media.Selected().Subscribe(ctx, room, owner, id, e.Request.PathValue("source"), input.Publication, input.SDP, input.Quality)
 			if err != nil {
 				return callError(e, err)
 			}
 			return e.JSON(http.StatusOK, a)
 		}
-		a, err := c.media.Publish(ctx, room, owner, id, input.SDP)
+		a, err := c.media.Selected().Publish(ctx, room, owner, id, input.SDP)
 		if err != nil {
 			return callError(e, err)
 		}
 		return e.JSON(http.StatusOK, a)
+	}
+}
+
+func restartCall(subscribe bool) func(*core.RequestEvent, *callsController, string, string) error {
+	return func(e *core.RequestEvent, c *callsController, room, owner string) error {
+		var input struct {
+			SDP         string `json:"sdp"`
+			Publication string `json:"publication"`
+		}
+		if err := decodeCallJSON(e, &input); err != nil {
+			return e.BadRequestError("Invalid ICE restart offer.", nil)
+		}
+		source := ""
+		if subscribe {
+			source = e.Request.PathValue("source")
+		}
+		answer, err := c.media.Selected().Restart(e.Request.Context(), room, owner, e.Request.PathValue("session"), source, input.Publication, input.SDP)
+		if err != nil {
+			return callError(e, err)
+		}
+		return e.JSON(http.StatusOK, answer)
 	}
 }
 
@@ -308,6 +390,10 @@ func decodeCallJSON(e *core.RequestEvent, out any) error {
 
 func callError(e *core.RequestEvent, err error) error {
 	switch {
+	case errors.Is(err, calls.ErrDeviceGuard):
+		return router.NewApiError(http.StatusServiceUnavailable, "The Calls device is protecting its resources. Try later.", map[string]any{"reason": "device_protection"})
+	case errors.Is(err, calls.ErrMediaUnavailable):
+		return router.NewApiError(http.StatusServiceUnavailable, "No reachable NovaBase media route is configured. Use the existing fallback if available.", nil)
 	case errors.Is(err, calls.ErrMissing):
 		return e.NotFoundError("Call session or publication not found.", nil)
 	case errors.Is(err, calls.ErrCapacity):

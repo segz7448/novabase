@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -275,7 +276,7 @@ func (p *plugin) create(e *core.RequestEvent) error {
 		WindowSeconds int    `json:"window_seconds"`
 		// Scopes is a comma separated list, for example "mcp:read,mcp:write".
 		Scopes string `json:"scopes"`
-		// Collections limits what MCP tools may touch (comma separated, empty means all user collections).
+		// Collections limits which collections MCP can touch (comma separated, required for MCP).
 		Collections string `json:"collections"`
 		// Policy limits MCP tool calls, see plugins/agentpolicy.
 		Policy json.RawMessage `json:"policy"`
@@ -286,6 +287,24 @@ func (p *plugin) create(e *core.RequestEvent) error {
 	if strings.TrimSpace(body.Name) == "" {
 		return e.BadRequestError("name is required.", nil)
 	}
+	scopes := split(body.Scopes)
+	if slices.Contains(scopes, "mcp:read") || slices.Contains(scopes, "mcp:write") {
+		if !slices.Contains(scopes, "mcp:read") || len(split(body.Collections)) == 0 {
+			return e.BadRequestError("MCP requires mcp:read and an explicit collection allowlist.", nil)
+		}
+		names := []string{}
+		for _, name := range split(body.Collections) {
+			col, err := e.App.FindCollectionByNameOrId(name)
+			if err != nil || col.System || strings.HasPrefix(col.Name, "_") {
+				return e.BadRequestError("MCP allowlist entries must be existing user collections.", nil)
+			}
+			if !slices.Contains(names, col.Name) {
+				names = append(names, col.Name)
+			}
+		}
+		body.Collections = strings.Join(names, ",")
+	}
+
 	if body.RateLimit <= 0 {
 		body.RateLimit = DefaultLimit
 	}

@@ -71,14 +71,15 @@ with tempfile.TemporaryDirectory() as d:
             expect(api.request('GET','/api/collections/notes/records/'+online['created'],token=token)['title']=='Created with no connection','no server persistence')
             expect(run('await notes.purge(); return (await notes.list()).length;')==0,'cache not purged')
             administrator=api.request('GET','/api/collections/_superusers/records',token=admin)['items'][0]
-            run(f"localStorage.setItem('__pb_superusers__/_',JSON.stringify({{token:{json.dumps(admin)},record:{json.dumps(administrator)}}}));")
-            call('Page.navigate',{'url':origin+'/_/#/studio/platform'}); time.sleep(.7)
+            call('Page.navigate',{'url':origin+'/_/#/login'}); time.sleep(.7)
             def wait_for(js):
                 until=time.monotonic()+8
                 while time.monotonic()<until:
                     if run(js): return
                     time.sleep(.1)
                 raise RuntimeError('Studio test did not find expected UI')
+            wait_for("return !!window.app?.pb?.authStore;")
+            run(f"app.pb.authStore.save({json.dumps(admin)},{json.dumps(administrator)}); location.hash='#/studio/platform';")
             wait_for("const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='History and sync'); if (!b) return false; b.click(); return true;")
             wait_for("const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Check first page'); if (!b) return false; b.click(); return true;")
             wait_for("return document.body.innerText.includes('3 records on the first page');")

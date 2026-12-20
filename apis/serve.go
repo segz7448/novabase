@@ -224,7 +224,6 @@ func Serve(app core.App, config ServeConfig) error {
 	serveEvent.Router = pbRouter
 	serveEvent.Server = server
 	serveEvent.CertManager = certManager
-	serveEvent.InstallerFunc = DefaultInstallerFunc
 
 	// trigger the OnServe hook and start the tcp listener
 	serveHookErr := app.OnServe().Trigger(serveEvent, func(e *core.ServeEvent) error {
@@ -265,7 +264,7 @@ func Serve(app core.App, config ServeConfig) error {
 			listener = e.Listener
 		}
 
-		if e.InstallerFunc != nil {
+		if e.InstallerFunc != nil || config.ShowStartBanner {
 			app := e.App
 			installerFunc := e.InstallerFunc
 			routine.FireAndForget(func() {

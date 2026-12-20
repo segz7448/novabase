@@ -1,19 +1,19 @@
 # NovaBase Calls
 
-NovaBase Calls lets signed-in app users join private voice and video rooms on the NovaBase instance you host. Start here to run Calls on your VM, PC or server and embed it in your app. For both planned starter layouts and labeled controls, see [Call SDK templates](calls/templates.md).
+NovaBase Calls lets signed-in app users join private voice and video rooms on the NovaBase instance you host. Start here to run Calls on your VM, PC or server and embed it in your app. For both starter code and design references, see [Call SDK templates](calls/templates.md).
 
 | Status | What it means for your app |
 |---|---|
-| **Available now** | Private, member-only rooms; a browser Call SDK; a built-in WebRTC media server and authenticated TURN relay; camera, mic and supported browser screen sharing; per-connection media encryption. Build your own call interface around the SDK. |
-| **Planned** | Business Meeting and Personal Call starter templates, call invitation and ringing signals, smarter group video delivery, and optional host-enabled end-to-end encryption. The [NovaBase template designs](calls/templates.md) show the planned layouts; the templates are not available yet. |
+| **Available now** | Private, member-only rooms; a browser Call SDK; a built-in WebRTC media server, authenticated TURN and a first-party relay mode; camera, mic and supported browser screen sharing; per-connection media encryption. Build your own call interface around the SDK. |
+| **In development** | Automatic external relay enrollment, spatial simulcast, optional end-to-end encryption and native background incoming call UI. See [relay deployment guide](calls/deployment.md) and [proof status](calls/proof.md) before deploying. |
 
 ## How Calls work
 
 - **Call SDK:** Your web app authenticates against NovaBase. Its signed-in users join rooms they belong to, and the SDK handles WebRTC signaling, publishes their media and receives the other participants' tracks. Room membership, signaling and media run on your own NovaBase instance. Use HTTPS for remote signaling and browser media permissions.
-- **SFU (selective forwarding unit):** Each publisher sends the server up to one Opus audio track and one VP8 video track. The SFU forwards media to room participants without mixing or transcoding. The current SDK subscribes to every other publisher and uses one video layer; there is no per-viewer quality-layer selection yet.
-- **TURN (relay):** WebRTC uses ICE to find a path. When a browser cannot take the direct path to the SFU, the included TURN server can relay the browser's media to it. TURN credentials are scoped to a call session; this relay only works with the local NovaBase SFU. You do not need a separate signaling, STUN or TURN service, a media provider account or a media API key.
+- **SFU (selective forwarding unit):** Each publisher sends the server up to one Opus audio track and one VP8 or VP9 profile 0 video track. The SFU forwards media to room participants without mixing or transcoding. The SDK can request VP9 temporal scalability (`scalableVideo: true`) where the browser and codec support it. A viewer can request full, base temporal, or audio-only subscriptions. This is one spatial layer; unsupported sources keep ordinary video.
+- **TURN (relay):** WebRTC uses ICE to find a path. When a browser cannot take the direct path to the SFU, the included TURN server can relay the browser's media to it. TURN tickets expire after 10 minutes and are scoped to an authorized call session; this relay only works with the local NovaBase SFU. You do not need a separate signaling, STUN or TURN service, a media provider account or a media API key.
 
-Media is encrypted between each participant and the SFU with **DTLS-SRTP**. The SFU terminates that encryption and is part of the trusted path. Calls do not record media, and this is **not end-to-end encryption**. Optional end-to-end media encryption is planned as a setting the NovaBase host can turn on or leave off; there is no such switch today.
+Media is encrypted between each participant and the SFU with **DTLS-SRTP**. The SFU terminates that encryption and is part of the trusted path. Calls do not record media, and this is **not end-to-end encryption**. Optional end-to-end media encryption is planned as a setting the NovaBase host can turn on or leave off; this build does not provide that protection. `requireEndToEndEncryption: true` rejects invites and joins with `reason: "e2ee_unavailable"` before signaling; do not fall back to plaintext from that choice.
 
 **Screen sharing takes the camera's place.** The SDK uses the same outgoing video slot for camera and screen. When the browser stops sharing, the SDK tries to restore the previous camera track if it is still live. Microphone audio uses its own track. Both planned templates use this same one-video-slot behavior; they do not send the presenter's camera and screen at once.
 
@@ -22,18 +22,19 @@ Media is encrypted between each participant and the SFU with **DTLS-SRTP**. The 
 Calls are off by default. For a local browser on the same machine:
 
 ```sh
-NOVABASE_CALLS=1 ./novabase serve --http=127.0.0.1:8090
+NOVABASE_CALLS=1 NOVABASE_CALLS_LOCAL_DEVELOPMENT=1 ./novabase serve --http=127.0.0.1:8090
 ```
 
-In PowerShell, set `$env:NOVABASE_CALLS = "1"` before running `./novabase.exe serve --http=127.0.0.1:8090`. On [AGT](../deploy/agt/host-with-agt.md), set the variables for your supervised Linux deployment and restart it. If using the separate [Termux installer](../deploy/agt/README.md), set them in its service launcher before the `exec ... novabase serve` line. No separate media binary is needed. On a phone, use an unprivileged listener port and keep power/network restrictions in mind. The local loopback setup is for testing; other devices cannot join it.
+In PowerShell, set `$env:NOVABASE_CALLS = "1"` and `$env:NOVABASE_CALLS_LOCAL_DEVELOPMENT = "1"` before running `./novabase.exe serve --http=127.0.0.1:8090`. For supervised deployments, configure these variables in the service environment only for the intended test scope.
 
 | Environment variable | Default | Purpose |
 |---|---|---|
 | `NOVABASE_CALLS` | `0` | Set to `1` to start media and TURN listeners. |
-| `NOVABASE_CALLS_BIND_IP` | `127.0.0.1` | Specific local IPv4 address for media and TURN. Use the interface address, not `0.0.0.0`, so UDP replies use the same address clients dialed. |
-| `NOVABASE_CALLS_ADVERTISE_IP` | bind IP | IPv4 address reachable from clients. Use the mapped public address when the bind address is behind NAT. |
+| `NOVABASE_CALLS_LOCAL_DEVELOPMENT` | `0` | Explicit localhost-only media fixture. Never enable in production. |
+| `NOVABASE_CALLS_BIND_IP` | `127.0.0.1` | Specific numeric IPv4 or IPv6 address for media and TURN. Use the interface address, not `0.0.0.0`, so UDP replies use the same address clients dialed. |
+| `NOVABASE_CALLS_ADVERTISE_IP` | bind IP | Specific numeric public address in the same family as bind; a private address will not be advertised outside local test mode. |
 | `NOVABASE_CALLS_MEDIA_PORT` | `50000` | UDP SFU port. `0` chooses a port for local testing. |
-| `NOVABASE_CALLS_TURN_HOST` | advertised IP | Client-facing IPv4 or DNS name for TURN. Use the TLS certificate's hostname with TLS. |
+| `NOVABASE_CALLS_TURN_HOST` | advertised IP | Set to the browser-trusted certificate hostname for TLS. Plain TURN advertises the numeric media address. |
 | `NOVABASE_CALLS_TURN_PORT` | `3478` | Client-facing TURN over UDP and TCP on the same port. Set to `0` to turn both off. |
 | `NOVABASE_CALLS_TURNS_PORT` | `5349` | Optional TURN over TLS/TCP. Only opened when certificate and key are both set. |
 | `NOVABASE_CALLS_TURN_CERT`, `NOVABASE_CALLS_TURN_KEY` | unset | PEM certificate chain and key. Clients must trust the certificate. Restart to reload renewed files. |
@@ -41,7 +42,7 @@ In PowerShell, set `$env:NOVABASE_CALLS = "1"` before running `./novabase.exe se
 
 ### Set up a remote host
 
-1. Use a reachable IPv4 interface on the machine running NovaBase. Set `NOVABASE_CALLS_BIND_IP` to that specific local address, and `NOVABASE_CALLS_ADVERTISE_IP` to the IPv4 address clients can reach. If the machine is behind NAT, advertise the mapped external address and forward the required ports. A home PC behind carrier-grade NAT needs a reachable network path; turning Calls on does not create one.
+1. Use a reachable IPv4 or IPv6 interface on the machine running NovaBase. Set `NOVABASE_CALLS_BIND_IP` to that specific local address, and `NOVABASE_CALLS_ADVERTISE_IP` to the public address clients can reach. If the machine is behind NAT, advertise the mapped external address and forward the required ports. A home PC behind carrier-grade NAT needs a reachable network path; turning Calls on does not create one. For a host behind carrier NAT, follow the [first-party relay guide](calls/deployment.md).
 2. Serve your app and the NovaBase signaling API over HTTPS. An HTTP-only reverse proxy does not forward WebRTC media or TURN. Allow the media UDP port (default `50000`), and allow and forward the enabled TURN listeners (default `3478` UDP and TCP; optional `5349` TCP for TLS). Keep the internal relay range closed to the internet.
 3. If you enable TURN over TLS, set the TURN hostname to one covered by the trusted certificate. Supply the certificate chain and key, and expose the configured TURN TLS/TCP port. A dedicated reachable IP can use TCP 443 for TURN TLS if another service is not using it there. Restart after changing listener settings or renewing the cert files.
 4. In **Studio → Operate → Calls**, confirm the listeners are enabled, create a room, and try it from two signed-in devices on different networks. Try an actual TURN path too, rather than assuming the HTTP health check proves media connectivity. Use `relayOnly` and `turnTransport` in the SDK when you need to isolate the relay path.
@@ -52,13 +53,14 @@ There is no NovaBase bandwidth plan or hosted media bill to buy. Your own host a
 
 In an all-camera room, each person sends an audio/video feed once, but the SFU sends a copy to each receiver. For example, if six publishers each send 1 Mb/s of video and all six receive the other five feeds, host video upload alone is roughly 30 Mb/s, before audio, protocol overhead and retransmissions. This is a sizing example, not a bitrate target or a benchmark. A TURN-relayed path still uses your host's connection.
 
-Calls are single-node and IPv4. Current safety caps are 12 active participants per room, 48 active sessions and 192 transports per process, and three sessions per account. Actual capacity can be lower. Idle sessions expire after 90 seconds without an authenticated SDK request. Networks that block every configured transport cannot connect. Start small, measure real utilization, and leave upload headroom for calls and the rest of NovaBase.
+The SFU stays on one control node. A direct public host can serve IPv4 and IPv6 in one room by setting `NOVABASE_CALLS_BIND_IPV6` and `NOVABASE_CALLS_ADVERTISE_IPV6` alongside its IPv4 variables. A separate CGNAT relay route uses one family at a time; alternates can use another family. Current safety caps are 12 active participants per room, 48 active sessions and 192 transports per process, and three sessions per account. Actual capacity can be lower. `NOVABASE_CALLS_COLLECTION_SESSIONS` and `NOVABASE_CALLS_COLLECTION_TRANSPORTS` can set lower per-auth-collection quotas. Separate app tenants sharing one collection share one quota. Idle sessions expire after 90 seconds without an authenticated SDK request. Networks that block every configured transport cannot connect. Start small, measure real utilization, and leave upload headroom for calls and the rest of NovaBase.
 
 ## Create a room
 
 Open Studio → Operate → Calls as a superuser. Pick a room ID such as `customer-support` and enter one `authCollectionId:recordId` per line. These are IDs, not the `users` collection name or email addresses. You can also manage rooms with:
 
 - `GET /api/calls/admin/status`: listeners enabled/disabled, capacity, aggregate media and relay counts.
+- `GET /api/calls/admin/relay-audit`: superuser-only redacted relay health and selection history, plus aggregated TURN usage and rejection counts. Retained for up to seven days and 2,048 rows; no call payloads or credentials.
 - `GET /api/calls/admin/rooms`: room configuration and member IDs.
 - `PUT /api/calls/admin/rooms/{id}`: create or replace the room and its membership from `{ "name": "Customer support", "members": ["collectionId:recordId"] }`.
 - `DELETE /api/calls/admin/rooms/{id}`: remove the room and disconnect its participants.
@@ -114,22 +116,29 @@ document.getElementById("leave").onclick = () => call.leave({ stopTracks: true }
 </script>
 ```
 
-For listen-only mode, call `join(roomId)` without a stream. Use `listRooms()` for discovery, `publish(stream)` to add media, `setMuted(kind, true)` to mute a track, `replaceTrack(kind, track)` to switch devices, `shareDisplay()` to share a screen in browsers that support it, `unpublish()` to stop sending without leaving, and `stats()` for browser WebRTC statistics. Call `leave()` on hang-up and stop any app-owned capture you're not using. `relayOnly: true` forces your own TURN, and `turnTransport: "udp"`, `"tcp"` or `"tls"` isolates a specific transport for troubleshooting. WebRTC camera/microphone access requires HTTPS or a browser-recognized localhost secure context.
+For listen-only mode, call `join(roomId)` without a stream. Use `listRooms()` for discovery, `publish(stream)` to add media, `setMuted(kind, true)` to mute a track, `replaceTrack(kind, track)` or `switchCamera()` to switch devices, `shareDisplay()` and `stopDisplayShare()` to share a screen in browsers that support it, `unpublish()` to stop sending without leaving, and `stats()` for browser WebRTC statistics. Call `leave()` on hang-up and stop any app-owned capture you're not using. `relayOnly: true` forces your own TURN, and `turnTransport: "udp"`, `"tcp"` or `"tls"` isolates a specific transport for troubleshooting. WebRTC camera/microphone access requires HTTPS or a browser-recognized localhost secure context.
+
+`reconnect()` attempts an authenticated in-place ICE restart of existing peer legs; it replaces only an unsupported or failed leg. When an active relay is retired, the SDK obtains a fresh room session on the standby rather than trying to reuse ICE or TURN grants from the old generation.
+
+Use `setVideoQuality("auto" | "full" | "base" | "audio", participantId?)` to select which video to receive. Pass `scalableVideo: true` on supported publishers to request `VP9 L1T2` (a base temporal layer plus enhancement frames at the same resolution). `scalablevideo` tells whether the browser accepted the requested encoder setting; `videoLayered` on a roster item reflects observed enhancement packets. Base selection does not lower spatial resolution, and base and full look the same on non-layered sources. The room stats endpoint exposes bounded packet counts, not call content. Auto uses repeated incoming jitter or loss measurements, a cooldown, and staged recovery. Outgoing bitrate, audio activity, concealment and jitter buffer measurements depend on each browser's WebRTC stats.
 
 ## Ringing and notifications
 
-Joining a room today does **not** ring another user. NovaBase already provides [presence](presence.md) and [Web Push](web-push.md) for apps to build on, but Calls does not currently tie those to an incoming call, a ring acknowledgment, or an answer/decline flow.
+Joining a group room does **not** ring another user. In configured `NOVABASE_CALLS_PERSONAL_COLLECTIONS`, use `invite(callee, { mode })`, `callAction(id, action)`, `listPersonalCalls({ history: true })`, and `watchPersonalCalls(signal)` for authenticated invitations and foreground events. The invite is visible to its two participants, and only one eligible callee device can win the answer. The winning device and the original caller can join the returned media room. A closed caller or callee view is not automatically a hangup; apply app policy and explicit `end`.
+
+Show `mediastate` as Waiting until it reports actual input RTP progress, outgoing RTP progress and SFU receipt feedback. This is not a claim that a remote browser decoded the media; confirm that from the other endpoint. SDK route labels are `sfu` (non-TURN) and `turn`. The application should label its own WebSocket fallback separately. `quality` and `speaker` events report only available browser data. A brief gap can read Reconnecting instead of a false Connected state.
 
 An open web app can play its ringtone and display its own answer screen as long as the browser allows playback. Browsers commonly block autoplay with sound until a user interacts with the app. If audio is blocked, still show the visual incoming state. For a background web app, a permissioned push subscription and service worker can show a system notification that opens the call page. On iOS and iPadOS, Web Push requires adding the web app to the Home Screen. Delivery, display and sound depend on the browser, OS and user settings. A sent push is not proof that the device rang.
 
-An installed PWA does not guarantee the native full-screen incoming-call experience on a locked phone. An app that needs native phone-call integration must use the platform's incoming-call facilities and still respect its permissions and call policies. NovaBase's planned part is the authenticated invite, ringing, answer, decline, cancellation and expiry signal flow; the app and host choose how their clients display and deliver it. See the [MDN autoplay guide](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay) and [WebKit's Web Push guidance](https://webkit.org/blog/13966/web-push-for-web-apps-on-ios-and-ipados/).
+An installed PWA does not guarantee the native full-screen incoming-call experience on a locked phone. An app that needs native phone-call integration must use the platform's incoming-call facilities and still respect its permissions and call policies. The app and host choose how to deliver background notifications. A sent push never marks a call as ringing. See the [MDN autoplay guide](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay) and [WebKit's Web Push guidance](https://webkit.org/blog/13966/web-push-for-web-apps-on-ios-and-ipados/).
 
 ## Test
 
 ```sh
+npm --prefix ui ci
 go test ./tools/calls ./apis
 go build -o /tmp/novabase-calls ./examples/base
 python examples/local-testing/calls_browser.py /tmp/novabase-calls
 ```
 
-The browser test requires Chromium/Chrome and Python `websocket-client`. It uses isolated data and fake capture devices, confirms audio/video fan-out across three participants, and inspects the selected ICE transport in the browser. No remote deployment is contacted.
+The browser test requires Chromium/Chrome and the pinned Playwright package in `ui`; `--edge` also uses OpenSSL for disposable, local-only identity fixtures. It uses isolated data and fake capture devices, confirms audio/video fan-out across three participants, and inspects the selected ICE transport in the browser. No remote deployment is contacted.

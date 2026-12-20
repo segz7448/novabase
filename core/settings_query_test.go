@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tests"
 	"github.com/segz7448/novabase/tools/types"
@@ -155,5 +156,45 @@ func testEventCalls(t *testing.T, app *tests.TestApp, events map[string]int) {
 		if v, ok := app.EventCalls[name]; !ok || v != total {
 			t.Fatalf("Expected events doesn't exist or match:\n%v\ngot\n%v", events, app.EventCalls)
 		}
+	}
+}
+
+func TestLegacySettingsCredentialMigration(t *testing.T) {
+	t.Setenv("pb_test_env", "")
+	app, err := tests.NewTestApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Cleanup()
+	legacy := `{"meta":{"appName":"legacy fixture"},"smtp":{"password":"synthetic-password-never-log"}}`
+	param := &core.Param{}
+	if err := app.ModelQuery(param).Model("settings", param); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB().Update("_params", dbx.Params{"value": legacy}, dbx.HashExp{"id": param.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ReloadSettings(); err == nil {
+		t.Fatal("legacy credentials were accepted without a key")
+	}
+	if err := app.ModelQuery(param).Model("settings", param); err != nil || param.Value.String() != legacy {
+		t.Fatal("failed migration modified settings", err)
+	}
+	t.Setenv("pb_test_env", strings.Repeat("c", 32))
+	if err := app.ReloadSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ModelQuery(param).Model("settings", param); err != nil || strings.Contains(param.Value.String(), "synthetic-password-never-log") {
+		t.Fatal("legacy credentials were not sealed", err)
+	}
+	if app.Settings().SMTP.Password != "synthetic-password-never-log" {
+		t.Fatal("legacy credential did not roundtrip")
+	}
+	first := param.Value.String()
+	if err := app.ReloadSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ModelQuery(param).Model("settings", param); err != nil || param.Value.String() != first {
+		t.Fatal("already-sealed settings were rewritten", err)
 	}
 }

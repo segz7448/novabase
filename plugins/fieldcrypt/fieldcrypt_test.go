@@ -127,7 +127,7 @@ func TestWriteEncryptsReadDecrypts(t *testing.T) {
 	}
 	// the database holds ciphertext
 	stored := storedNotes(t, f, rec["id"].(string))
-	if !strings.HasPrefix(stored, prefix) {
+	if !strings.HasPrefix(stored, storagePrefix) {
 		t.Fatalf("stored plaintext: %q", stored)
 	}
 	// reads decrypt: view
@@ -145,7 +145,7 @@ func TestWriteEncryptsReadDecrypts(t *testing.T) {
 	if code != 200 || out["notes"] != "updated secret" {
 		t.Fatalf("update: %d %v", code, out)
 	}
-	if stored := storedNotes(t, f, rec["id"].(string)); !strings.HasPrefix(stored, prefix) {
+	if stored := storedNotes(t, f, rec["id"].(string)); !strings.HasPrefix(stored, storagePrefix) {
 		t.Fatalf("update stored plaintext: %q", stored)
 	}
 	// untouched fields stay normal
@@ -165,7 +165,7 @@ func TestBacklogEncryptOnRuleCreate(t *testing.T) {
 	if code != 201 || out["encrypted"] != float64(1) {
 		t.Fatalf("rule: %d %v", code, out)
 	}
-	if stored := storedNotes(t, f, rec["id"].(string)); !strings.HasPrefix(stored, prefix) {
+	if stored := storedNotes(t, f, rec["id"].(string)); !strings.HasPrefix(stored, storagePrefix) {
 		t.Fatalf("backlog not encrypted: %q", stored)
 	}
 	// deleting the rule restores plaintext
@@ -188,10 +188,10 @@ func TestCiphertextBoundToField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := open(key, "patients.name", stored); err == nil {
+	if _, err := openStorage(key, "patients", "name", rec["id"].(string), stored); err == nil {
 		t.Fatal("ciphertext opened under a different field")
 	}
-	if plain, err := open(key, "patients.notes", stored); err != nil || plain != "bound value" {
+	if plain, err := openStorage(key, "patients", "notes", rec["id"].(string), stored); err != nil || plain != "bound value" {
 		t.Fatalf("open: %v %q", err, plain)
 	}
 }
@@ -238,16 +238,110 @@ func TestMissingKey(t *testing.T) {
 	if err := app.Save(col); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateRule(app, "things", "secret"); err != nil {
-		t.Fatal(err)
+	if !validField(col, "secret") {
+		t.Fatal("invalid fixture field")
 	}
-	if _, err := app.DB().NewQuery("INSERT INTO " + table + "(collection,field,created) VALUES('things','secret',1)").Execute(); err != nil {
+	if _, err := enroll(app, col, "secret"); err != nil {
 		t.Fatal(err)
 	}
 	// writes fail loudly without a key rather than storing plaintext
 	rec := core.NewRecord(col)
 	rec.Set("secret", "x")
-	if err := encryptRecord(app, rec); err == nil {
+	if err := app.Save(rec); err == nil {
 		t.Fatal("encrypted without a key")
+	}
+}
+
+func TestModelPersistenceAndAuthenticatedStorageGuard(t *testing.T) {
+	f := setup(t)
+	col, err := f.app.FindCollectionByNameOrId("patients")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := do(t, f, "PUT", Base+"/rules", f.adminToken, map[string]string{"collection": col.Id, "field": "notes"}); code != 201 {
+		t.Fatal(code)
+	}
+	rec := core.NewRecord(col)
+	rec.Set("name", "fixture")
+	rec.Set("notes", "enc:v1:literal fixture text")
+	if err := f.app.SaveNoValidate(rec); err != nil {
+		t.Fatal(err)
+	}
+	stored := storedNotes(t, f, rec.Id)
+	if !strings.HasPrefix(stored, storagePrefix) || strings.Contains(stored, "literal") {
+		t.Fatal("wrong storage envelope")
+	}
+	loaded, err := f.app.FindRecordById(col, rec.Id)
+	if err != nil || loaded.GetString("notes") != "enc:v1:literal fixture text" {
+		t.Fatal("model roundtrip failed", err)
+	}
+	loaded.Set("notes", "new synthetic note")
+	if err := f.app.RunInTransaction(func(tx core.App) error { return tx.Save(loaded) }); err != nil {
+		t.Fatal(err)
+	}
+	other := addPatient(t, f, "other", "other note")
+	for _, rejected := range []string{"not encrypted", "enc:v2:invalid fixture", stored} {
+		_, err := f.app.DB().Update("patients", dbx.Params{"notes": rejected}, dbx.HashExp{"id": other["id"]}).Execute()
+		if err == nil {
+			t.Fatal("database accepted a value without the destination row's authentication")
+		}
+	}
+	if _, err := f.app.DB().Insert("patients", dbx.Params{"id": "fixtureinsert01", "name": "raw fixture", "notes": "not encrypted"}).Execute(); err == nil {
+		t.Fatal("direct insert accepted plaintext")
+	}
+	if err := f.app.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	key := "mock different key phrase number two"
+	t.Setenv("NB_CRYPT_KEY", key)
+	if err := f.app.Bootstrap(); err == nil {
+		t.Fatal("restart with wrong key did not fail closed")
+	}
+}
+
+func TestLegacyMigrationRollbackAndRetriableCompletion(t *testing.T) {
+	f := setup(t)
+	a := addPatient(t, f, "A", "first plaintext")
+	b := addPatient(t, f, "B", "second plaintext")
+	key, err := masterKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := seal(key, prefix, "patients.notes", "authentic old value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vals := []string{legacy, "enc:v1:invalid legacy fixture"}
+	ids := []string{a["id"].(string), b["id"].(string)}
+	for i, id := range ids {
+		if _, err := f.app.DB().Update("patients", dbx.Params{"notes": vals[i]}, dbx.HashExp{"id": id}).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.app.DB().NewQuery(`INSERT INTO _nb_crypt_rules (collection,field,created) VALUES ('patients','notes',1)`).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.Bootstrap(); err == nil {
+		t.Fatal("malformed prior value did not block migration")
+	}
+	for i, id := range ids {
+		if storedNotes(t, f, id) != vals[i] {
+			t.Fatal("a failed migration modified the fixture")
+		}
+	}
+	if _, err := f.app.DB().Update("patients", dbx.Params{"notes": "approved synthetic legacy plaintext"}, dbx.HashExp{"id": ids[1]}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"authentic old value", "approved synthetic legacy plaintext"} {
+		rec, err := f.app.FindRecordById("patients", ids[i])
+		if err != nil || rec.GetString("notes") != want {
+			t.Fatalf("legacy roundtrip %d: %v", i, err)
+		}
+		if !strings.HasPrefix(storedNotes(t, f, ids[i]), storagePrefix) {
+			t.Fatal("still using legacy storage")
+		}
 	}
 }

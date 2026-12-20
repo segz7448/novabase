@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/tools/security"
 	"github.com/segz7448/novabase/tools/types"
 )
@@ -49,40 +50,60 @@ func (app *BaseApp) ReloadSettings() error {
 	})
 }
 
-// loadParam loads the settings from the stored param into the app ones.
-//
-// @todo note that the encryption may get removed in the future since it doesn't
-// really accomplish much and it might be better to find a way to encrypt the backups
-// or implement support for resolving env variables.
+var ErrSettingsEncryptionKeyRequired = errors.New("settings credentials require encryption")
+
+// settingsEncryptionEnv retains explicit --encryptionEnv settings and uses a
+// named environment variable by default. Its value never comes from SQLite.
+func settingsEncryptionEnv(app App) string {
+	if name := app.EncryptionEnv(); name != "" {
+		return name
+	}
+	return "NB_SETTINGS_KEY"
+}
+
+// loadParam loads settings and reseals a legacy plaintext row once a key has
+// been configured. It never serves stored plaintext credentials without a key.
 func (s *Settings) loadParam(app App, param *Param) error {
-	// try first without decryption
-	s.mu.Lock()
-	plainDecodeErr := json.Unmarshal(param.Value, s)
-	s.mu.Unlock()
-
-	// failed, try to decrypt
-	if plainDecodeErr != nil {
-		encryptionKey := os.Getenv(app.EncryptionEnv())
-
-		// load without decryption has failed and there is no encryption key to use for decrypt
-		if encryptionKey == "" {
-			return fmt.Errorf("invalid settings db data or missing encryption key %q", app.EncryptionEnv())
+	keyEnv := settingsEncryptionEnv(app)
+	key := os.Getenv(keyEnv)
+	decoded := newDefaultSettings().settings
+	if err := json.Unmarshal(param.Value, &decoded); err != nil {
+		if key == "" {
+			return fmt.Errorf("invalid settings db data or missing encryption key %q", keyEnv)
 		}
-
-		// decrypt
-		decrypted, decryptErr := security.Decrypt(string(param.Value), encryptionKey)
-		if decryptErr != nil {
-			return decryptErr
+		decrypted, err := security.Decrypt(string(param.Value), key)
+		if err != nil {
+			return errors.New("could not authenticate stored settings")
 		}
-
-		// decode again
-		s.mu.Lock()
-		decryptedDecodeErr := json.Unmarshal(decrypted, s)
-		s.mu.Unlock()
-		if decryptedDecodeErr != nil {
-			return decryptedDecodeErr
+		if err := json.Unmarshal(decrypted, &decoded); err != nil {
+			return err
+		}
+	} else {
+		if key == "" && (decoded.SMTP.Password != "" || decoded.S3.Secret != "" || decoded.Backups.S3.Secret != "") {
+			return fmt.Errorf("set %s before starting with stored settings credentials", keyEnv)
+		}
+		if key != "" {
+			sealed, err := security.Encrypt(param.Value, key)
+			if err != nil {
+				return fmt.Errorf("could not seal settings with %s: %w", keyEnv, err)
+			}
+			// Keep the old row if anything fails and avoid replacing newer settings.
+			operation, err := app.DB().NewQuery("UPDATE _params SET value={:sealed} WHERE id={:id} AND CAST(value AS TEXT)={:old}").
+				Bind(dbx.Params{"id": param.Id, "sealed": sealed, "old": string(param.Value)}).Execute()
+			if err != nil {
+				return err
+			}
+			count, err := operation.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if count != 1 {
+				return errors.New("settings changed during encryption; reload required")
+			}
 		}
 	}
-
+	s.mu.Lock()
+	s.settings = decoded
+	s.mu.Unlock()
 	return s.PostScan()
 }

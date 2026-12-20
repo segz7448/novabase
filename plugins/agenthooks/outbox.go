@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/fieldcrypt"
 	"github.com/segz7448/novabase/plugins/queues"
 	"github.com/segz7448/novabase/plugins/requesttrace"
 	"github.com/segz7448/novabase/tools/hook"
@@ -69,6 +70,23 @@ func (p *plugin) runDelivery(ctx context.Context, job *core.Record) (any, error)
 	var pl Payload
 	if err := json.Unmarshal(data.Body, &pl); err != nil {
 		return nil, errors.New("invalid persisted event")
+	}
+	protected, err := fieldcrypt.ProtectedFields(p.app, pl.Collection)
+	if err != nil {
+		return nil, errors.New("could not verify webhook payload protection")
+	}
+	changed := false
+	for name := range protected {
+		if _, exists := pl.Record[name]; exists {
+			delete(pl.Record, name)
+			changed = true
+		}
+	}
+	if changed {
+		data.Body, err = json.Marshal(pl)
+		if err != nil {
+			return nil, errors.New("could not safely serialize queued event")
+		}
 	}
 	h, err := p.app.FindRecordById(HooksCollection, data.HookID)
 	if err != nil {

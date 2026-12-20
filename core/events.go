@@ -115,20 +115,12 @@ type ServeEvent struct {
 	// Leave it nil to use the default net.Listen("tcp", e.Server.Addr).
 	Listener net.Listener
 
-	// InstallerFunc is the "installer" function that is called after
-	// successful server tcp bind but only if there is no explicit
-	// superuser record created yet.
+	// InstallerFunc optionally replaces first-run CLI guidance. The default is
+	// nil: no system superuser or browser setup credential is created.
 	//
-	// It runs in a separate goroutine and its default value is [apis.DefaultInstallerFunc].
-	//
-	// It receives a system superuser record as argument that you can use to generate
-	// a short-lived auth token (e.g. systemSuperuser.NewStaticAuthToken(30 * time.Minute))
-	// and concatenate it as query param for your installer page
-	// (if you are using the client-side SDKs, you can then load the
-	// token with pb.authStore.save(token) and perform any Web API request
-	// e.g. creating a new superuser).
-	//
-	// Set it to nil if you want to skip the installer.
+	// A non-nil custom callback runs in a separate goroutine after a successful
+	// TCP bind when no explicit superuser exists. It receives a privileged
+	// record. Never publish a setup credential in logs or over plain HTTP.
 	InstallerFunc func(app App, systemSuperuser *Record, baseURL string) error
 
 	// @todo experimental

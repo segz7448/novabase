@@ -1,17 +1,23 @@
 package calls
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
+	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/turn/v5"
 )
 
 const relayRealm = "novabase-calls"
+
+type turnCounters struct{ accepted, rejected, limited, bytes atomic.Uint64 }
 
 // The embedded relay is intentionally not a general-purpose TURN service. Only
 // this instance's media UDP endpoint can be reached, even with valid credentials.
@@ -32,104 +38,196 @@ func (s *Server) startRelay() (err error) {
 			}
 		}
 	}()
-	advertised := &net.UDPAddr{IP: net.ParseIP(s.cfg.AdvertiseIP).To4(), Port: s.mediaPort}
-	local := &net.UDPAddr{IP: net.ParseIP(s.cfg.BindIP).To4(), Port: s.mediaPort}
+	type path struct {
+		bind, advertised      string
+		localPort, publicPort int
+		aliases               *turnAliases
+		edge                  *edgeConnector
+		turnHost, turnTLSHost string
+	}
+	plainHost := s.cfg.AdvertiseIP
+	if s.cfg.LocalDevelopment && s.edge == nil {
+		plainHost = s.cfg.TURNHost
+	}
+	paths := []path{{s.cfg.BindIP, s.cfg.AdvertiseIP, s.localMediaPort, s.mediaPort, s.aliases, s.edge, plainHost, s.cfg.TURNHost}}
+	if v := s.ipv6; v != nil {
+		paths = append(paths, path{v.bind, v.advertised, v.port, v.port, v.aliases, nil, v.advertised, s.cfg.TURNHostIPv6})
+	}
+
 	cfg := turn.ServerConfig{
 		Realm:              relayRealm,
 		AllocationLifetime: 2 * time.Minute,
 		AuthHandler: func(a *turn.RequestAttributes) (string, []byte, bool) {
 			s.mu.Lock()
-			p := s.sessions[a.Username]
-			if p == nil || time.Now().After(p.expires) || a.Realm != relayRealm || p.turnPassword == "" {
-				s.mu.Unlock()
+			p, cred := s.turnAuthLocked(a.Username, time.Now())
+			s.mu.Unlock()
+			if p == nil || a.Realm != relayRealm {
 				return "", nil, false
 			}
-			password := p.turnPassword
-			s.mu.Unlock()
-			return a.Username, turn.GenerateAuthKey(a.Username, relayRealm, password), true
+			return a.Username, turn.GenerateAuthKey(a.Username, relayRealm, cred.password), true
 		},
 		QuotaHandler: func(user, realm string, addr net.Addr) bool {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			p := s.sessions[user]
-			return p != nil && time.Now().Before(p.expires) && p.allocations < 40 && p.allocationLimiter.Allow()
+			p, _ := s.turnAuthLocked(user, time.Now())
+			ok := p != nil && p.allocationLimiter.Allow()
+			if !ok {
+				s.turnStats.limited.Add(1)
+			}
+			return ok
 		},
 		EventHandler: turn.EventHandler{
-			OnAllocationCreated: func(_, _ net.Addr, _, user, _ string, _ net.Addr, _ int) {
-				s.mu.Lock()
-				if p := s.sessions[user]; p != nil {
-					p.allocations++
+			OnAuth: func(_, _ net.Addr, _, _, _, _ string, verdict bool) {
+				if verdict {
+					s.turnStats.accepted.Add(1)
+				} else {
+					s.turnStats.rejected.Add(1)
 				}
-				s.mu.Unlock()
-			},
-			OnAllocationDeleted: func(_, _ net.Addr, _, user, _ string) {
-				s.mu.Lock()
-				if p := s.sessions[user]; p != nil && p.allocations > 0 {
-					p.allocations--
-				}
-				s.mu.Unlock()
 			},
 		},
 	}
-	permittedIP := func(_ net.Addr, peer net.IP) bool {
-		return peer.Equal(advertised.IP)
-	}
-	newGenerator := func() *limitedRelayGenerator {
-		return &limitedRelayGenerator{
-			rangeGenerator: &turn.RelayAddressGeneratorPortRange{
-				RelayAddress: net.IPv4(127, 0, 0, 1), Address: "127.0.0.1",
-				MinPort: uint16(s.cfg.RelayMin), MaxPort: uint16(s.cfg.RelayMax), MaxRetries: 28, Net: newMediaNetwork(net.IPv4(127, 0, 0, 1)),
-			},
-			advertised: advertised, local: local,
-		}
-	}
-	if s.cfg.TURNPort != 0 {
-		port := strconv.Itoa(s.cfg.TURNPort)
-		addr := net.JoinHostPort(s.cfg.BindIP, port)
-		udp, err := net.ListenPacket("udp4", addr)
-		if err != nil {
-			return fmt.Errorf("listen for calls TURN UDP: %w", err)
-		}
-		datagrams = append(datagrams, udp)
-		cfg.PacketConnConfigs = append(cfg.PacketConnConfigs, turn.PacketConnConfig{
-			PacketConn: udp, RelayAddressGenerator: newGenerator(), PermissionHandler: permittedIP,
-		})
-		tcp, err := net.Listen("tcp4", addr)
-		if err != nil {
-			return fmt.Errorf("listen for calls TURN TCP: %w", err)
-		}
-		listeners = append(listeners, tcp)
-		cfg.ListenerConfigs = append(cfg.ListenerConfigs, turn.ListenerConfig{
-			Listener: limitTURNListener(tcp), RelayAddressGenerator: newGenerator(), PermissionHandler: permittedIP,
-		})
-		domain := net.JoinHostPort(s.cfg.TURNHost, port)
-		s.turnURLs = append(s.turnURLs, "turn:"+domain+"?transport=udp", "turn:"+domain+"?transport=tcp")
-	}
+	var pair *tls.Certificate
 	if s.cfg.TLSCertFile != "" {
-		pair, err := tls.LoadX509KeyPair(s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
+		loaded, err := tls.LoadX509KeyPair(s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
 		if err != nil {
-			return fmt.Errorf("load calls TURN TLS keys: %w", err)
+			return fmt.Errorf("load Calls TURN TLS keys: %w", err)
 		}
-		port := strconv.Itoa(s.cfg.TURNtlsPort)
-		listener, err := net.Listen("tcp4", net.JoinHostPort(s.cfg.BindIP, port))
-		if err != nil {
-			return fmt.Errorf("listen for calls TURN TLS: %w", err)
+		pair = &loaded
+	}
+	for _, route := range paths {
+		advertised := &net.UDPAddr{IP: net.ParseIP(route.advertised), Port: route.publicPort}
+		local := &net.UDPAddr{IP: net.ParseIP(route.bind), Port: route.localPort}
+		permittedIP := func(_ net.Addr, peer net.IP) bool { return peer.Equal(advertised.IP) }
+		udpNetwork, tcpNetwork := "udp4", "tcp4"
+		loopback := net.IPv4(127, 0, 0, 1)
+		if advertised.IP.To4() == nil {
+			udpNetwork, tcpNetwork = "udp6", "tcp6"
+			loopback = net.IPv6loopback
 		}
-		listeners = append(listeners, listener)
-		cfg.ListenerConfigs = append(cfg.ListenerConfigs, turn.ListenerConfig{
-			Listener: tls.NewListener(limitTURNListener(listener), &tls.Config{
-				MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair},
-			}),
-			RelayAddressGenerator: newGenerator(), PermissionHandler: permittedIP,
-		})
-		s.turnURLs = append(s.turnURLs, "turns:"+net.JoinHostPort(s.cfg.TURNHost, port)+"?transport=tcp")
+		newGenerator := func() *limitedRelayGenerator {
+			return &limitedRelayGenerator{
+				rangeGenerator: &turn.RelayAddressGeneratorPortRange{
+					RelayAddress: loopback, Address: loopback.String(), MinPort: uint16(s.cfg.RelayMin), MaxPort: uint16(s.cfg.RelayMax), MaxRetries: 28, Net: newMediaNetwork(loopback),
+				},
+				advertised: advertised, local: local, network: udpNetwork, aliases: route.aliases,
+				reserve: func(user string) (time.Time, func(int) bool, func(), string, bool) {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					p, key := s.turnAuthLocked(user, time.Now())
+					if p == nil || p.allocations >= 40 {
+						s.turnStats.limited.Add(1)
+						return time.Time{}, nil, nil, "", false
+					}
+					p.allocations++
+					allow := func(n int) bool {
+						s.mu.Lock()
+						defer s.mu.Unlock()
+						now := time.Now()
+						current, _ := s.turnAuthLocked(user, now)
+						if current != p || !p.bandwidth.AllowN(now, n) {
+							s.turnStats.limited.Add(1)
+							return false
+						}
+						s.turnStats.bytes.Add(uint64(n))
+						return true
+					}
+					release := func() { s.mu.Lock(); defer s.mu.Unlock(); p.allocations-- }
+					return key.until, allow, release, p.id, true
+				},
+			}
+		}
+		if s.cfg.TURNPort != 0 {
+			port := strconv.Itoa(s.cfg.TURNPort)
+			bindPort := port
+			if route.edge != nil {
+				bindPort = "0"
+			}
+			addr := net.JoinHostPort(route.bind, bindPort)
+			rawUDP, err := net.ListenPacket(udpNetwork, addr)
+			if err != nil {
+				return fmt.Errorf("listen for Calls TURN UDP: %w", err)
+			}
+			var udp net.PacketConn = rawUDP
+			if route.edge != nil {
+				route.edge.turn = newEdgePacketConn(edgeTURN, rawUDP, route.edge.send)
+				udp = route.edge.turn
+			}
+			datagrams = append(datagrams, udp)
+			cfg.PacketConnConfigs = append(cfg.PacketConnConfigs, turn.PacketConnConfig{PacketConn: udp, RelayAddressGenerator: newGenerator(), PermissionHandler: permittedIP})
+			tcp, err := net.Listen(tcpNetwork, addr)
+			if err != nil {
+				return fmt.Errorf("listen for Calls TURN TCP: %w", err)
+			}
+			if route.edge != nil {
+				route.edge.turnLocal = tcp.Addr().String()
+			}
+			listeners = append(listeners, tcp)
+			cfg.ListenerConfigs = append(cfg.ListenerConfigs, turn.ListenerConfig{Listener: limitTURNListener(tcp), RelayAddressGenerator: newGenerator(), PermissionHandler: permittedIP})
+			domain := net.JoinHostPort(route.turnHost, port)
+			s.turnURLs = append(s.turnURLs, "turn:"+domain+"?transport=udp", "turn:"+domain+"?transport=tcp")
+		}
+		now := time.Now()
+		if pair != nil && pair.Leaf != nil && !now.Before(pair.Leaf.NotBefore) && now.Before(pair.Leaf.NotAfter) && pair.Leaf.VerifyHostname(route.turnTLSHost) == nil && turnHostRoutesTo(route.turnTLSHost, route.advertised) {
+			port := strconv.Itoa(s.cfg.TURNtlsPort)
+			bindPort := port
+			if route.edge != nil {
+				bindPort = "0"
+			}
+			listener, err := net.Listen(tcpNetwork, net.JoinHostPort(route.bind, bindPort))
+			if err != nil {
+				return fmt.Errorf("listen for Calls TURN TLS: %w", err)
+			}
+			if route.edge != nil {
+				route.edge.turnsLocal = listener.Addr().String()
+			}
+			listeners = append(listeners, listener)
+			cfg.ListenerConfigs = append(cfg.ListenerConfigs, turn.ListenerConfig{Listener: tls.NewListener(limitTURNListener(listener), &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*pair}}), RelayAddressGenerator: newGenerator(), PermissionHandler: permittedIP})
+			url := "turns:" + net.JoinHostPort(route.turnTLSHost, port) + "?transport=tcp"
+			if !slices.Contains(s.turnURLs, url) {
+				s.turnURLs = append(s.turnURLs, url)
+			}
+		} else if pair != nil {
+			s.turnTLSWarnings = append(s.turnTLSWarnings, "TURN TLS disabled: current certificate or DNS does not match the configured route for "+udpNetwork)
+		}
+	}
+	if len(cfg.PacketConnConfigs) == 0 && len(cfg.ListenerConfigs) == 0 {
+		return nil
 	}
 	s.turn, err = turn.NewServer(cfg)
 	return err
 }
 
+func turnHostRoutesTo(host, advertised string) bool {
+	want, e := netip.ParseAddr(advertised)
+	if e != nil {
+		return false
+	}
+	if got, e := netip.ParseAddr(host); e == nil {
+		return got == want
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	kind := "ip4"
+	if want.Is6() {
+		kind = "ip6"
+	}
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, kind, host)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, ip := range addrs {
+		if ip.Unmap() != want {
+			return false
+		}
+	}
+	return true
+}
+
 type limitedRelayGenerator struct {
 	rangeGenerator    *turn.RelayAddressGeneratorPortRange
+	network           string
+	aliases           *turnAliases
+	reserve           func(string) (time.Time, func(int) bool, func(), string, bool)
 	advertised, local *net.UDPAddr
 }
 
@@ -139,12 +237,27 @@ func (g *limitedRelayGenerator) AllocatePacketConn(c turn.AllocateListenerConfig
 	if c.RequestedPort != 0 && (c.RequestedPort < int(g.rangeGenerator.MinPort) || c.RequestedPort > int(g.rangeGenerator.MaxPort)) {
 		return nil, nil, fmt.Errorf("TURN relay port outside range")
 	}
-	c.Network = "udp4"
+	until, allow, release, sessionID, ok := g.reserve(c.UserID)
+	if !ok {
+		return nil, nil, fmt.Errorf("Calls TURN credentials are not active")
+	}
+	c.Network = g.network
 	p, a, err := g.rangeGenerator.AllocatePacketConn(c)
 	if err != nil {
+		release()
 		return nil, nil, err
 	}
-	return &relayConn{PacketConn: p, advertised: g.advertised, local: g.local}, a, nil
+	u, ok := a.(*net.UDPAddr)
+	if !ok {
+		_ = p.Close()
+		release()
+		return nil, nil, fmt.Errorf("invalid Calls TURN relay address")
+	}
+	removeAlias := g.aliases.put(u.Port, sessionID)
+	finish := func() { removeAlias(); release() }
+	wrapped := &relayConn{PacketConn: p, advertised: g.advertised, local: g.local, allow: allow, release: finish}
+	wrapped.timer = time.AfterFunc(max(time.Millisecond, time.Until(until)), func() { wrapped.once.Do(finish); _ = p.Close() })
+	return wrapped, &net.UDPAddr{IP: g.advertised.IP, Port: u.Port}, nil
 }
 
 func (*limitedRelayGenerator) AllocateListener(turn.AllocateListenerConfig) (net.Listener, net.Addr, error) {
@@ -157,6 +270,10 @@ func (*limitedRelayGenerator) AllocateConn(turn.AllocateConnConfig) (net.Conn, e
 
 type relayConn struct {
 	net.PacketConn
+	allow             func(int) bool
+	timer             *time.Timer
+	release           func()
+	once              sync.Once
 	advertised, local *net.UDPAddr
 }
 
@@ -171,7 +288,7 @@ func (r *relayConn) ReadFrom(p []byte) (int, net.Addr, error) {
 		if err != nil {
 			return n, a, err
 		}
-		if sameUDP(a, r.local) {
+		if sameUDP(a, r.local) && (r.allow == nil || r.allow(n)) {
 			return n, r.advertised, nil
 		}
 	}
@@ -181,7 +298,20 @@ func (r *relayConn) WriteTo(p []byte, a net.Addr) (int, error) {
 	if !sameUDP(a, r.advertised) {
 		return 0, fmt.Errorf("TURN peer is not the NovaBase media endpoint")
 	}
+	if r.allow != nil && !r.allow(len(p)) {
+		return 0, fmt.Errorf("Calls TURN packet not permitted")
+	}
 	return r.PacketConn.WriteTo(p, r.local)
+}
+
+func (r *relayConn) Close() error {
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	if r.release != nil {
+		r.once.Do(r.release)
+	}
+	return r.PacketConn.Close()
 }
 
 type turnListener struct {

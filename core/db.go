@@ -322,6 +322,9 @@ func (app *BaseApp) create(ctx context.Context, model Model, withValidations boo
 						return errors.New("empty primary key is not allowed when using the DBExporter interface")
 					}
 
+					if err := encodeRecordStorage(e.App, e.Model, data); err != nil {
+						return err
+					}
 					_, err = db.Insert(e.Model.TableName(), data).WithContext(e.Context).Execute()
 
 					return err
@@ -413,6 +416,9 @@ func (app *BaseApp) update(ctx context.Context, model Model, withValidations boo
 						return errors.New("primary key change is not allowed")
 					}
 
+					if err := encodeRecordStorage(e.App, e.Model, data); err != nil {
+						return err
+					}
 					_, err = db.Update(e.Model.TableName(), data, dbx.HashExp{
 						idColumn: e.Model.LastSavedPK(),
 					}).WithContext(e.Context).Execute()

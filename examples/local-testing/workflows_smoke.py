@@ -122,7 +122,7 @@ def capture_studio(root,port,token,record,path,route,act,ready):
     from websocket import create_connection
     cp=free_port()
     origin=f'http://{HOST}:{port}'
-    base=origin+'/_/'+route
+    base=origin+'/_/#/login'
     proc=subprocess.Popen([os.environ.get('CHROME_BIN','google-chrome'),'--headless','--disable-dev-shm-usage','--disable-background-networking',f'--user-data-dir={root}/chrome',f'--remote-debugging-port={cp}','--window-size=940,880',base],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     ws=None
     try:
@@ -149,11 +149,10 @@ def capture_studio(root,port,token,record,path,route,act,ready):
             return result['result'].get('value')
         cmd('Page.navigate',{'url':base})
         for _ in range(50):
-            if js(f'location.origin === {json.dumps(origin)} && document.readyState !== \"loading\"'): break
+            if js(f'location.origin === {json.dumps(origin)} && !!window.app?.pb?.authStore'): break
             time.sleep(.10)
         else: raise RuntimeError('Studio origin did not load')
-        js('localStorage.setItem("__pb_superusers__/_",'+json.dumps(json.dumps({'token':token,'record':record}))+')')
-        cmd('Page.navigate',{'url':base}); time.sleep(.7)
+        js('app.pb.authStore.save('+json.dumps(token)+','+json.dumps(record)+'); location.hash='+json.dumps(route))
         for _ in range(60):
             if js(ready): break
             js(act)

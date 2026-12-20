@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { videoQualityDecision as update, NovaBaseCalls } from "../../apis/callclient/novabase-calls.mjs";
+
+const quiet = { loss:0.002, jitterMs:18, packets:120, audio:true, layered:true };
+const stressed = {...quiet,loss:0.085,jitterMs:90};
+const severe = {...quiet,loss:0.3,jitterMs:161};
+let at=100000;
+let option=update(undefined,stressed,at);
+assert.equal(option.quality,"full");
+option=update(option,stressed,at+=2000);
+assert.equal(option.quality,"base");
+for(let i=0;i<4;i++)option=update(option,quiet,at+=2000);
+assert.equal(option.quality,"base","cooldown must hold");
+option=update(option,quiet,at+=5000);
+assert.equal(option.quality,"full","healthy transport can recover");
+option=update(option,severe,at+=16000);
+option=update(option,severe,at+=2000);
+assert.equal(option.quality,"audio");
+option=update(option,{...quiet,packets:0},at+=20000);
+assert.equal(option.quality,"audio","no media does not count as recovered");
+for(let i=0;i<4;i++)option=update(option,quiet,at+=2000);
+assert.equal(option.quality,"base","return from audio gradually");
+assert.equal(update(update(undefined,{...severe,audio:false,layered:false},at),{...severe,audio:false,layered:false},at+2000).quality,"full","do not drop the only usable media road");
+console.log("PASS incoming quality: repeated loss/jitter evidence, cooldown, full -> base, severe -> audio, staged recovery");
+
+const protectedCalls=new NovaBaseCalls({baseURL:"https://fixture.invalid",token:"fixture",requireEndToEndEncryption:true});
+const denyE2EE=(error)=>error.reason==="e2ee_unavailable";
+await assert.rejects(()=>protectedCalls.join("room"),denyE2EE);
+await assert.rejects(()=>protectedCalls.invite("fixture:other"),denyE2EE);
+assert.deepEqual(protectedCalls.mediaEncryption,{mode:"inactive",endToEnd:false});
+console.log("PASS required E2EE fails before capture/signaling and never reports encryption active");

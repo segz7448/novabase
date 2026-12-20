@@ -492,6 +492,10 @@ async function accessTab(box, setStatus) {
         title: "Requests per minute",
     });
     const scopes = t.input({ className: "studio-input", placeholder: "Scopes (optional), e.g. mcp:read" });
+    const allowedCollections = t.input({
+        className: "studio-input",
+        placeholder: "MCP collection allowlist, e.g. posts,comments",
+    });
     async function create() {
         if (!name.value.trim()) return setStatus("Give the key a name.", true);
         try {
@@ -502,6 +506,7 @@ async function accessTab(box, setStatus) {
                     rate_limit: Number(rate.value) || 600,
                     window_seconds: 60,
                     scopes: scopes.value,
+                    collections: allowedCollections.value,
                 },
             });
             secretBox.replaceChildren(
@@ -536,13 +541,20 @@ async function accessTab(box, setStatus) {
     const q = queues ? Object.entries(queues).map(([k, v]) => Object.assign({ name: k }, v)) : [];
     box.replaceChildren(
         t.h3({}, "API keys"),
-        t.div({ className: "studio-monitor-form" }, name, rate, scopes, btn("Create key", create, "btn btn-primary")),
+        t.div(
+            { className: "studio-monitor-form" },
+            name,
+            rate,
+            scopes,
+            allowedCollections,
+            btn("Create key", create, "btn btn-primary"),
+        ),
         keys === null ? t.p({ className: "txt-hint" }, "API key plugin not available.") : table(
             [
                 { label: "Name", key: "name" },
                 { label: "Prefix", key: "prefix" },
                 { label: "Limit / min", render: (k) => String(k.rate_limit) },
-                { label: "Scopes", render: (k) => k.scopes || "all data" },
+                { label: "Scopes", render: (k) => k.scopes || "none" },
                 { label: "Last used", render: (k) => when(k.last_used) || "never" },
                 { label: "", render: (k) => btn("Revoke", () => revoke(k)) },
             ],

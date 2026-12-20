@@ -20,6 +20,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/fieldcrypt"
 	"github.com/segz7448/novabase/tools/hook"
 )
 
@@ -104,13 +105,17 @@ func Register(app core.App) error {
 func quote(s string) string { return "`" + strings.ReplaceAll(s, "`", "") + "`" }
 
 // searchable returns the field names that are indexed for c.
-func searchable(c *core.Collection) []string {
+func searchable(app core.App, c *core.Collection) ([]string, error) {
 	if c.IsView() || strings.HasPrefix(c.Name, "_") || c.System {
-		return nil
+		return nil, nil
+	}
+	protected, err := fieldcrypt.ProtectedFields(app, c.Name)
+	if err != nil {
+		return nil, err
 	}
 	var out []string
 	for _, f := range c.Fields {
-		if f.GetHidden() {
+		if f.GetHidden() || protected[f.GetName()] {
 			continue
 		}
 		switch f.(type) {
@@ -125,14 +130,17 @@ func searchable(c *core.Collection) []string {
 			out = append(out, f.GetName())
 		}
 	}
-	return out
+	return out, nil
 }
 
 func tableFor(c *core.Collection) string { return tablePrefix + c.Id }
 
 // ensure (re)builds the index of c when its searchable fields changed.
 func (p *plugin) ensure(app core.App, c *core.Collection) error {
-	fields := searchable(c)
+	fields, err := searchable(app, c)
+	if err != nil {
+		return err
+	}
 	if len(fields) == 0 {
 		return nil
 	}
@@ -205,7 +213,10 @@ func (p *plugin) sameColumns(app core.App, table string, fields []string) bool {
 
 func (p *plugin) sync(app core.App, r *core.Record, deleted bool) {
 	c := r.Collection()
-	fields := searchable(c)
+	fields, err := searchable(app, c)
+	if err != nil {
+		return
+	}
 	if len(fields) == 0 {
 		return
 	}
@@ -216,7 +227,7 @@ func (p *plugin) sync(app core.App, r *core.Record, deleted bool) {
 	tbl := quote(tableFor(c))
 	mapTbl := quote(tableFor(c) + "_map")
 	var rid int64
-	err := app.DB().NewQuery("SELECT rid FROM " + mapTbl + " WHERE record_id = {:id}").Bind(dbx.Params{"id": r.Id}).Row(&rid)
+	err = app.DB().NewQuery("SELECT rid FROM " + mapTbl + " WHERE record_id = {:id}").Bind(dbx.Params{"id": r.Id}).Row(&rid)
 	if err == nil {
 		if _, err := app.DB().NewQuery("DELETE FROM " + tbl + " WHERE rowid = {:rid}").Bind(dbx.Params{"rid": rid}).Execute(); err != nil {
 			app.Logger().Error("fts: delete failed", "error", err)
@@ -238,16 +249,14 @@ func (p *plugin) sync(app core.App, r *core.Record, deleted bool) {
 		rid, _ = res.LastInsertId()
 	}
 	cols := make([]string, len(fields))
-	ph := make([]string, len(fields))
-	params := dbx.Params{"id": r.Id}
+	selects := make([]string, len(fields))
 	for i, f := range fields {
 		cols[i] = quote(f)
-		ph[i] = "{:f" + strconv.Itoa(i) + "}"
-		params["f"+strconv.Itoa(i)] = r.GetString(f)
+		selects[i] = "COALESCE(" + quote(f) + ", '')"
 	}
-	q := fmt.Sprintf("INSERT INTO %s(rowid, record_id, %s) VALUES ({:rid}, {:id}, %s)", tbl, strings.Join(cols, ", "), strings.Join(ph, ", "))
-	params["rid"] = rid
-	if _, err := app.DB().NewQuery(q).Bind(params).Execute(); err != nil {
+	// Index committed SQLite values, never decrypted in-memory records.
+	q := fmt.Sprintf("INSERT INTO %s(rowid,record_id,%s) SELECT {:rid}, id, %s FROM %s WHERE id={:id}", tbl, strings.Join(cols, ", "), strings.Join(selects, ", "), quote(c.Name))
+	if _, err := app.DB().NewQuery(q).Bind(dbx.Params{"id": r.Id, "rid": rid}).Execute(); err != nil {
 		app.Logger().Error("fts: insert failed", "error", err)
 	}
 }
@@ -273,7 +282,10 @@ func (p *plugin) search(e *core.RequestEvent) error {
 	if err != nil || c.IsView() {
 		return e.NotFoundError("Missing or unsearchable collection.", err)
 	}
-	fields := searchable(c)
+	fields, err := searchable(e.App, c)
+	if err != nil {
+		return e.InternalServerError("Could not verify searchable fields.", nil)
+	}
 	if len(fields) == 0 {
 		return e.BadRequestError("This collection has no searchable text fields.", nil)
 	}
@@ -350,7 +362,11 @@ func Rank(app core.App, c *core.Collection, q string, n int) ([]string, error) {
 		return nil, fmt.Errorf("fts plugin is not registered")
 	}
 	p := v.(*plugin)
-	if len(searchable(c)) == 0 {
+	fields, err := searchable(app, c)
+	if err != nil {
+		return nil, err
+	}
+	if len(fields) == 0 {
 		return nil, fmt.Errorf("collection has no searchable text fields")
 	}
 	if err := p.ensure(app, c); err != nil {
@@ -362,7 +378,7 @@ func Rank(app core.App, c *core.Collection, q string, n int) ([]string, error) {
 	}
 	tbl := quote(tableFor(c))
 	var ids []string
-	err := app.DB().NewQuery(fmt.Sprintf(`SELECT record_id FROM %[1]s WHERE %[1]s MATCH {:m} ORDER BY bm25(%[1]s) LIMIT {:l}`, tbl)).
+	err = app.DB().NewQuery(fmt.Sprintf(`SELECT record_id FROM %[1]s WHERE %[1]s MATCH {:m} ORDER BY bm25(%[1]s) LIMIT {:l}`, tbl)).
 		Bind(dbx.Params{"m": match, "l": n}).Column(&ids)
 	return ids, err
 }

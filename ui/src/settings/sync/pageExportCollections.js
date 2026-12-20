@@ -57,6 +57,37 @@ export function pageExportCollections(route) {
         app.utils.downloadJSON(collectionsArr, "pb_schema");
     }
 
+    function copyJSON(value) {
+        const button = app.components.copyButton(value);
+        button.tabIndex = 0;
+        button.setAttribute("aria-label", "Copy collections JSON");
+        return button;
+    }
+
+    function openJSONPreview(event) {
+        const trigger = event.currentTarget;
+        const page = trigger.closest(".page-content");
+        const json = data.bulkSelectStr;
+        const preview = t.pre({ tabIndex: 0, role: "region", ariaLabel: "Collections JSON", textContent: json });
+        const dialog = t.dialog(
+            { className: "export-json-dialog", ariaLabel: "Collections JSON preview" },
+            t.header({}, t.h2({}, "Collections JSON preview")),
+            preview,
+            t.footer(
+                {},
+                copyJSON(json),
+                t.button({ type: "button", className: "btn transparent", onclick: () => dialog.close() }, "Close"),
+            ),
+        );
+        dialog.addEventListener("close", () => {
+            dialog.remove();
+            if (trigger.isConnected) trigger.focus({ preventScroll: true });
+        }, { once: true });
+        page.appendChild(dialog);
+        dialog.showModal();
+        preview.focus();
+    }
+
     function toggleSelectAll() {
         if (data.areAllSelected) {
             deselectAll();
@@ -183,7 +214,15 @@ export function pageExportCollections(route) {
                                 },
                             ),
                             t.output(
-                                { className: "export-preview" },
+                                {
+                                    className: "export-preview",
+                                    onmount: (el) => {
+                                        const code = el.querySelector("code");
+                                        code.tabIndex = 0;
+                                        code.setAttribute("role", "region");
+                                        code.setAttribute("aria-label", "Collections JSON");
+                                    },
+                                },
                                 app.components.codeBlock({
                                     value: () => data.bulkSelectStr,
                                     // disable highlight bacause it can cause
@@ -192,13 +231,18 @@ export function pageExportCollections(route) {
                                 }),
                                 t.nav(
                                     { className: "ctrls" },
-                                    app.components.copyButton(() => data.bulkSelectStr),
+                                    copyJSON(() => data.bulkSelectStr),
                                 ),
                             ),
                         ),
                     ),
                     t.div(
-                        { className: "col-lg-12 txt-right" },
+                        { className: "col-lg-12 export-actions" },
+                        t.button({
+                            type: "button",
+                            className: "btn secondary export-preview-trigger",
+                            onclick: openJSONPreview,
+                        }, "Preview JSON"),
                         t.button(
                             { className: "btn", onclick: download },
                             t.i({ className: "ri-download-line", ariaHidden: true }),

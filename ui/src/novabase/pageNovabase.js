@@ -152,6 +152,7 @@ export function pageNovabase(route) {
         keyName: "",
         keyRate: 600,
         keyScopes: "",
+        keyCollections: "",
     });
 
     async function load() {
@@ -194,6 +195,7 @@ export function pageNovabase(route) {
                     rate_limit: Number(data.keyRate) || 600,
                     window_seconds: 60,
                     scopes: data.keyScopes,
+                    collections: data.keyCollections,
                 },
             });
             data.newKey = res.key || res.token || JSON.stringify(res);
@@ -328,6 +330,12 @@ export function pageNovabase(route) {
                         value: () => data.keyScopes,
                         oninput: (e) => (data.keyScopes = e.target.value),
                     }),
+                    t.input({
+                        type: "text",
+                        placeholder: "MCP collection allowlist, e.g. posts,comments",
+                        value: () => data.keyCollections,
+                        oninput: (e) => (data.keyCollections = e.target.value),
+                    }),
                     t.button({ type: "button", className: "btn", onclick: createKey }, "Create"),
                 ),
                 () =>
@@ -347,7 +355,7 @@ export function pageNovabase(route) {
                             { label: "Name", key: "name" },
                             { label: "Prefix", key: "prefix" },
                             { label: "Limit / min", render: (k) => String(k.rate_limit) },
-                            { label: "Scopes", render: (k) => k.scopes || "all data" },
+                            { label: "Scopes", render: (k) => k.scopes || "none" },
                             { label: "Last used", render: (k) => when(k.last_used) || "never" },
                             {
                                 label: "",

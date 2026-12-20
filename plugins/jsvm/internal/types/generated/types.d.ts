@@ -9724,20 +9724,12 @@ namespace core {
    */
   listener: net.Listener
   /**
-   * InstallerFunc is the "installer" function that is called after
-   * successful server tcp bind but only if there is no explicit
-   * superuser record created yet.
+   * InstallerFunc optionally replaces first-run CLI guidance. The default is
+   * nil: no system superuser or browser setup credential is created.
    * 
-   * It runs in a separate goroutine and its default value is [apis.DefaultInstallerFunc].
-   * 
-   * It receives a system superuser record as argument that you can use to generate
-   * a short-lived auth token (e.g. systemSuperuser.NewStaticAuthToken(30 * time.Minute))
-   * and concatenate it as query param for your installer page
-   * (if you are using the client-side SDKs, you can then load the
-   * token with pb.authStore.save(token) and perform any Web API request
-   * e.g. creating a new superuser).
-   * 
-   * Set it to nil if you want to skip the installer.
+   * A non-nil custom callback runs in a separate goroutine after a successful
+   * TCP bind when no explicit superuser exists. It receives a privileged
+   * record. Never publish a setup credential in logs or over plain HTTP.
    */
   installerFunc: (app: App, systemSuperuser: Record, baseURL: string) => void
   /**
@@ -14600,13 +14592,8 @@ namespace apis {
  }
  interface defaultInstallerFunc {
   /**
-   * DefaultInstallerFunc is the default NovaBase installer function.
-   * 
-   * It will attempt to open a link in the browser (with a short-lived auth
-   * token for the systemSuperuser) to the installer UI so that users can
-   * create their own custom superuser record.
-   * 
-   * See https://github.com/segz7448/novabase/discussions/5814.
+   * DefaultInstallerFunc prints local CLI setup guidance. It never creates or logs
+   * a credential, opens a browser, or exposes a setup URL.
    */
   (app: CoreApp, systemSuperuser: core.Record, baseURL: string): void
  }

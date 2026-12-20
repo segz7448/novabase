@@ -24,6 +24,7 @@ import (
 
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/fieldcrypt"
 	"github.com/segz7448/novabase/tools/eventrules"
 	"github.com/segz7448/novabase/tools/hook"
 )
@@ -73,12 +74,21 @@ func Register(app core.App, config Config) error {
 		config.RetryDelay = time.Second
 	}
 	p := &plugin{app: app, config: config}
+	fieldcrypt.Register(app)
 
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return p.ensureCollections()
+		if err := p.ensureCollections(); err != nil {
+			return err
+		}
+		for _, f := range []string{"secret", "headers"} {
+			if err := fieldcrypt.EnrollRequired(e.App, HooksCollection, f); err != nil {
+				return fmt.Errorf("protect webhook %s: %w", f, err)
+			}
+		}
+		return nil
 	})
 
 	app.OnRecordValidate(HooksCollection).BindFunc(func(e *core.RecordEvent) error {
@@ -203,6 +213,17 @@ func (p *plugin) matched(e *core.RecordEvent, event string, consume func(*core.R
 	if strings.HasPrefix(col.Name, "_nb_") {
 		return nil
 	}
+	protected, err := fieldcrypt.ProtectedFields(e.App, col.Name)
+	if err != nil {
+		return err
+	}
+	webhookExport := func(rec *core.Record) map[string]any {
+		data := rec.PublicExport()
+		for name := range protected {
+			delete(data, name)
+		}
+		return data
+	}
 	hooks, err := e.App.FindRecordsByFilter(HooksCollection, "enabled = true", "", 0, 0)
 	if err != nil {
 		return err
@@ -216,9 +237,9 @@ func (p *plugin) matched(e *core.RecordEvent, event string, consume func(*core.R
 			continue
 		}
 		if raw := strings.TrimSpace(h.GetString("pattern")); raw != "" && raw != "null" {
-			doc := map[string]any{"event": event, "collection": col.Name, "record": e.Record.PublicExport()}
+			doc := map[string]any{"event": event, "collection": col.Name, "record": webhookExport(e.Record)}
 			if event == "update" {
-				doc["old"] = e.Record.Original().PublicExport()
+				doc["old"] = webhookExport(e.Record.Original())
 			}
 			b, _ := json.Marshal(doc)
 			if !eventrules.MatchJSON([]byte(raw), b) {
@@ -230,7 +251,7 @@ func (p *plugin) matched(e *core.RecordEvent, event string, consume func(*core.R
 			Kind:       h.GetString("kind"),
 			Hook:       h.GetString("name"),
 			Collection: col.Name,
-			Record:     e.Record.PublicExport(),
+			Record:     webhookExport(e.Record),
 			Timestamp:  time.Now().UTC().Format(time.RFC3339),
 		}
 		if pl.Kind == "agent" {
@@ -312,7 +333,7 @@ func (p *plugin) deliver(h *core.Record, pl Payload, recordID string) {
 func (p *plugin) post(url string, body []byte, secret, event string, extra map[string]string) (int, string) {
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return 0, err.Error()
+		return 0, "invalid hook destination"
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "NovaBase-Hooks/1")
@@ -323,9 +344,11 @@ func (p *plugin) post(url string, body []byte, secret, event string, extra map[s
 	for k, v := range extra {
 		req.Header.Set(k, v)
 	}
-	res, err := p.config.Client.Do(req)
+	client := *p.config.Client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(req)
 	if err != nil {
-		return 0, err.Error()
+		return 0, "hook request failed"
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))

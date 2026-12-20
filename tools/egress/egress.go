@@ -54,14 +54,16 @@ var registry = struct {
 // before receiving a response.
 func Record(method, rawURL string, status int, callErr error, dur time.Duration) {
 	u, err := url.Parse(rawURL)
-	host := rawURL
-	if err == nil && u.Host != "" {
+	host, displayURL := "unknown", ""
+	if err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http") {
 		host = u.Host
+		// Paths, user information, query strings, and nested client errors
+		// can carry credentials. Diagnostics show only the origin.
+		displayURL = (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 	}
-
 	errMsg := ""
 	if callErr != nil {
-		errMsg = callErr.Error()
+		errMsg = "outbound request failed"
 	}
 
 	key := host + " " + method
@@ -88,7 +90,7 @@ func Record(method, rawURL string, status int, callErr error, dur time.Duration)
 	registry.recent = append(registry.recent, Call{
 		Host:     host,
 		Method:   method,
-		URL:      rawURL,
+		URL:      displayURL,
 		Status:   status,
 		Error:    errMsg,
 		Duration: float64(dur.Microseconds()) / 1000.0,

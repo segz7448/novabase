@@ -60,32 +60,89 @@
         border-bottom-right-radius: var(--borderRadius);
     }
 
-    @media (max-width: 700px) {
-        flex-direction: row;
-        flex-wrap: wrap;
+}
+
+.export-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: var(--smSpacing);
+}
+
+.export-preview-trigger {
+    display: none;
+}
+
+/* Keep a single vertical scroll surface on phones. Full JSON is still
+   available in an explicit, separately scrollable preview. */
+@media (max-width: 700px) {
+    .export-panel {
+        display: block;
         height: auto;
-        > * {
-            border: 0;
-            border-radius: 0;
-            border-top: 1px solid var(--surfaceAlt2Color);
-        }
-        > :first-child {
-            border-top: 0;
-            border-top-left-radius: var(--borderRadius);
-            border-top-right-radius: var(--borderRadius);
-        }
-        > :last-child {
-            border-bottom-left-radius: var(--borderRadius);
-            border-bottom-right-radius: var(--borderRadius);
-        }
+
         .export-list {
             width: 100%;
-            max-height: 200px;
+            overflow: visible;
+            border-radius: inherit;
         }
+
         .export-preview {
-            max-height: 300px;
+            display: none;
         }
     }
+
+    .export-preview-trigger {
+        display: inline-flex;
+    }
+}
+
+.export-json-dialog {
+    width: min(42rem, calc(100% - 2rem));
+    max-height: 85dvh;
+    max-width: none;
+    padding: var(--spacing);
+    color: var(--surfaceTxtColor);
+    background: var(--surfaceColor);
+    border: 1px solid var(--surfaceAlt2Color);
+    border-radius: var(--lgBorderRadius);
+
+    &[open] {
+        display: flex;
+        flex-direction: column;
+        gap: var(--smSpacing);
+    }
+
+    &::backdrop {
+        background: var(--modalOverlayColor);
+    }
+
+    h2 {
+        margin: 0;
+    }
+
+    pre {
+        min-height: 0;
+        max-width: 100%;
+        margin: 0;
+        padding: var(--smSpacing);
+        overflow: auto;
+        border-radius: var(--borderRadius);
+        background: var(--surfaceAlt1Color);
+        white-space: pre;
+        user-select: text;
+    }
+
+    footer {
+        display: flex;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: var(--smSpacing);
+    }
+}
+
+.page-export-collections :is(.copy-to-clipboard, .export-preview code, .export-json-dialog pre):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
 }
 
 .import-change-label {

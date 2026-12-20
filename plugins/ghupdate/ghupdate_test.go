@@ -1,38 +1,32 @@
 package ghupdate
 
-import "testing"
+import (
+	"errors"
+	"net/http"
+	"testing"
 
-func TestCompareVersions(t *testing.T) {
-	scenarios := []struct {
-		a        string
-		b        string
-		expected int
-	}{
-		{"", "", 0},
-		{"0", "", 0},
-		{"1", "1.0.0", 0},
-		{"1.1", "1.1.0", 0},
-		{"1.1", "1.1.1", 1},
-		{"1.1", "1.0.1", -1},
-		{"1.0", "1.0.1", 1},
-		{"1.10", "1.9", -1},
-		{"1.2", "1.12", 1},
-		{"3.2", "1.6", -1},
-		{"0.0.2", "0.0.1", -1},
-		{"0.16.2", "0.17.0", 1},
-		{"1.15.0", "0.16.1", -1},
-		{"1.2.9", "1.2.10", 1},
-		{"3.2", "4.0", 1},
-		{"3.2.4", "3.2.3", -1},
+	"github.com/segz7448/novabase/cmd"
+	"github.com/spf13/cobra"
+)
+
+func TestLegacyRegistrationCannotEnableSelfUpdate(t *testing.T) {
+	root := &cobra.Command{Use: "novabase", SilenceErrors: true}
+	err := Register(nil, root, Config{
+		BaseURL: "https://example.invalid", Owner: "test", Repo: "novabase",
+		HttpClient: noRequests{t},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for _, s := range scenarios {
-		t.Run(s.a+"VS"+s.b, func(t *testing.T) {
-			result := compareVersions(s.a, s.b)
-
-			if result != s.expected {
-				t.Fatalf("Expected %q vs %q to result in %d, got %d", s.a, s.b, s.expected, result)
-			}
-		})
+	root.SetArgs([]string{"update", "--backup=false"})
+	if err := root.Execute(); !errors.Is(err, cmd.ErrSelfUpdateDisabled) {
+		t.Fatalf("expected update to be disabled; got %v", err)
 	}
+}
+
+type noRequests struct{ t *testing.T }
+
+func (n noRequests) Do(*http.Request) (*http.Response, error) {
+	n.t.Fatal("disabled update attempted a network request")
+	return nil, nil
 }

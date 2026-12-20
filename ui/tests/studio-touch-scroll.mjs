@@ -153,15 +153,6 @@ try {
         executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome",
         args: ["--no-sandbox"],
     });
-    const auth = await browser.newPage(phone);
-    await auth.goto(base + "/_/#/login");
-    await auth.locator("#login_identity").fill(email);
-    await auth.locator("#login_pass").fill(password);
-    await auth.locator("form.auth-with-password-form button.next").click();
-    await auth.locator(".dashboard-header").waitFor();
-    const storageState = await auth.context().storageState();
-    await auth.close();
-
     const runs = [];
     const viewports = [phone.viewport, { width: 320, height: 568 }];
     for (const viewport of (videoDir ? viewports.slice(0, 1) : viewports)) {
@@ -173,7 +164,6 @@ try {
                 const context = await browser.newContext({
                     ...phone,
                     viewport,
-                    storageState,
                     colorScheme,
                     ...(record ? { recordVideo: { dir: videoDir, size: viewport } } : {}),
                 });
@@ -183,7 +173,16 @@ try {
                     const errors = [];
                     page.on("pageerror", error => errors.push(error.message));
                     const cdp = await context.newCDPSession(page);
-                    await page.goto(base + "/_/#/studio/" + (group.ids[0] === "table" ? "sql" : "table"));
+                    // Each isolated browser context uses the real login. Studio auth is in memory.
+                    await page.goto(base + "/_/#/login");
+                    await page.locator("#login_identity").fill(email);
+                    await page.locator("#login_pass").fill(password);
+                    await page.locator("form.auth-with-password-form button.next").click();
+                    await page.waitForURL("**/#/novabase");
+                    await page.evaluate(
+                        id => location.hash = "#/studio/" + id,
+                        group.ids[0] === "table" ? "sql" : "table",
+                    );
                     await page.locator(`html[data-color-scheme="${colorScheme}"] ${benchSelector}`).waitFor();
                     const results = [];
                     for (const id of group.ids) {

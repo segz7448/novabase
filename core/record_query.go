@@ -53,7 +53,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 
 				switch v := a.(type) {
 				case *Record:
-					record, err := resolveRecordOneHook(collection, op)
+					record, err := resolveRecordOneHook(app, collection, op)
 					if err != nil {
 						return err
 					}
@@ -62,7 +62,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 
 					return nil
 				case RecordProxy:
-					record, err := resolveRecordOneHook(collection, op)
+					record, err := resolveRecordOneHook(app, collection, op)
 					if err != nil {
 						return err
 					}
@@ -80,7 +80,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 
 				switch v := sliceA.(type) {
 				case *[]*Record:
-					records, err := resolveRecordAllHook(collection, op)
+					records, err := resolveRecordAllHook(app, collection, op)
 					if err != nil {
 						return err
 					}
@@ -89,7 +89,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 
 					return nil
 				case *[]Record:
-					records, err := resolveRecordAllHook(collection, op)
+					records, err := resolveRecordAllHook(app, collection, op)
 					if err != nil {
 						return err
 					}
@@ -126,7 +126,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 						return op(sliceA)
 					}
 
-					records, err := resolveRecordAllHook(collection, op)
+					records, err := resolveRecordAllHook(app, collection, op)
 					if err != nil {
 						return err
 					}
@@ -164,20 +164,38 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 	})
 }
 
-func resolveRecordOneHook(collection *Collection, op func(dst any) error) (*Record, error) {
+func resolveRecordOneHook(app App, collection *Collection, op func(dst any) error) (*Record, error) {
 	data := dbx.NullStringMap{}
 	if err := op(&data); err != nil {
 		return nil, err
 	}
-	return newRecordFromNullStringMap(collection, data)
+	record, err := newRecordFromNullStringMap(collection, data)
+	if err != nil {
+		return nil, err
+	}
+	if codec := getRecordStorageCodec(app); codec != nil {
+		if err := codec.Decode(app, []*Record{record}); err != nil {
+			return nil, err
+		}
+	}
+	return record, nil
 }
 
-func resolveRecordAllHook(collection *Collection, op func(dst any) error) ([]*Record, error) {
+func resolveRecordAllHook(app App, collection *Collection, op func(dst any) error) ([]*Record, error) {
 	data := []dbx.NullStringMap{}
 	if err := op(&data); err != nil {
 		return nil, err
 	}
-	return newRecordsFromNullStringMaps(collection, data)
+	records, err := newRecordsFromNullStringMaps(collection, data)
+	if err != nil {
+		return nil, err
+	}
+	if codec := getRecordStorageCodec(app); codec != nil && len(records) > 0 {
+		if err := codec.Decode(app, records); err != nil {
+			return nil, err
+		}
+	}
+	return records, nil
 }
 
 // dereference returns the underlying value v points to.
