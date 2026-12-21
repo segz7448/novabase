@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
+	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tools/calls"
 	"github.com/segz7448/novabase/tools/router"
@@ -23,6 +24,15 @@ import (
 
 //go:embed callclient/novabase-calls.mjs
 var callsClient []byte
+
+//go:embed callclient/e2ee.mjs
+var callsE2EE []byte
+
+//go:embed callclient/e2ee-sframe.mjs
+var callsSFrame []byte
+
+//go:embed callclient/e2ee-worker.mjs
+var callsE2EEWorker []byte
 
 const callsStoreKey = "novabase.nativeCalls"
 
@@ -71,6 +81,13 @@ func bindCallsAPI(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
 		e.Response.Header().Set("Cache-Control", "public, max-age=3600")
 		return e.Blob(http.StatusOK, "text/javascript; charset=utf-8", callsClient)
 	}).Bind(SkipSuccessActivityLog())
+	for path, script := range map[string][]byte{"/e2ee.mjs": callsE2EE, "/e2ee-sframe.mjs": callsSFrame, "/e2ee-worker.mjs": callsE2EEWorker} {
+		sub.GET(path, func(e *core.RequestEvent) error {
+			e.Response.Header().Set("Cache-Control", "no-cache")
+			e.Response.Header().Set("X-Content-Type-Options", "nosniff")
+			return e.Blob(http.StatusOK, "text/javascript; charset=utf-8", script)
+		}).Bind(SkipSuccessActivityLog())
+	}
 
 	auth := sub.Group("").Bind(RequireAuth(), BodyLimit(64<<10)).BindFunc(func(e *core.RequestEvent) error {
 		e.Response.Header().Set("Cache-Control", "no-store")
@@ -115,6 +132,7 @@ func bindCallsAPI(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
 			name = string(runes[:64])
 		}
 		personal := false
+		protected := false
 		if isPersonalRoom(room) {
 			row, err := loadPersonal(e.App, room[2:], owner)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -133,8 +151,22 @@ func bindCallsAPI(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
 					return e.NotFoundError("Personal call not available on this device.", nil)
 				}
 			}
+		} else {
+			var input struct {
+				MediaEncryption string `json:"mediaEncryption"`
+			}
+			if err := decodeCallJSON(e, &input); err != nil && !errors.Is(err, io.EOF) || input.MediaEncryption != "" && input.MediaEncryption != "sframe" {
+				return e.BadRequestError("Invalid call media policy.", nil)
+			}
+			var members int
+			if err := e.App.DB().NewQuery(`SELECT require_e2ee, json_array_length(members) FROM _nova_call_rooms WHERE id={:id}`).Bind(dbx.Params{"id": room}).Row(&protected, &members); err != nil {
+				return e.InternalServerError("Could not check call media policy.", err)
+			}
+			if protected != (input.MediaEncryption == "sframe") || protected && members != 2 {
+				return router.NewApiError(http.StatusConflict, "The requested media protection does not match this room. No fallback was selected.", validation.Errors{"reason": validation.NewError("e2ee_policy", "The room requires a different media protection mode.")})
+			}
 		}
-		ticket, err := c.media.Join(room, owner, name, personal)
+		ticket, err := c.media.Join(room, owner, name, personal || protected)
 		if err != nil {
 			return callError(e, err)
 		}
@@ -185,13 +217,14 @@ type callRoomRow struct {
 	Name        string   `db:"name" json:"name"`
 	MembersJSON string   `db:"members" json:"-"`
 	Members     []string `db:"-" json:"members,omitempty"`
+	RequireE2EE bool     `db:"require_e2ee" json:"requireE2EE,omitempty"`
 }
 
 func callIdentity(r *core.Record) string { return r.Collection().Id + ":" + r.Id }
 
 func listCallRooms(e *core.RequestEvent) error {
 	rows := make([]callRoomRow, 0)
-	q := e.App.DB().Select("id", "name", "members").From("_nova_call_rooms").OrderBy("name", "id")
+	q := e.App.DB().Select("id", "name", "members", "require_e2ee").From("_nova_call_rooms").OrderBy("name", "id")
 	if !e.HasSuperuserAuth() {
 		q.AndWhere(dbx.NewExp("EXISTS (SELECT 1 FROM json_each(_nova_call_rooms.members) AS member WHERE member.value={:identity})", dbx.Params{"identity": callIdentity(e.Auth)}))
 	}
@@ -211,8 +244,9 @@ func listCallRooms(e *core.RequestEvent) error {
 func putCallRoom(e *core.RequestEvent) error {
 	id := e.Request.PathValue("room")
 	var input struct {
-		Name    string   `json:"name"`
-		Members []string `json:"members"`
+		Name        string   `json:"name"`
+		Members     []string `json:"members"`
+		RequireE2EE *bool    `json:"requireE2EE"`
 	}
 	if !callRoomID.MatchString(id) || isPersonalRoom(id) || decodeCallJSON(e, &input) != nil {
 		return e.BadRequestError("Invalid call room identifier or body.", nil)
@@ -228,7 +262,17 @@ func putCallRoom(e *core.RequestEvent) error {
 	}
 	members := make([]string, 0, len(input.Members))
 	keep := make(map[string]bool, len(input.Members)+1)
+	var protected, disconnectAll bool
 	err := e.App.RunInTransaction(func(tx core.App) error {
+		var prior callRoomRow
+		priorErr := tx.DB().Select("id", "name", "members", "require_e2ee").From("_nova_call_rooms").Where(dbx.HashExp{"id": id}).One(&prior)
+		if priorErr != nil && !errors.Is(priorErr, sql.ErrNoRows) {
+			return e.InternalServerError("Could not read existing call room policy.", priorErr)
+		}
+		protected = prior.RequireE2EE
+		if input.RequireE2EE != nil {
+			protected = *input.RequireE2EE
+		}
 		for _, entry := range input.Members {
 			collection, id, ok := strings.Cut(entry, ":")
 			if !ok || collection == "" || id == "" || len(entry) > 160 || strings.Contains(id, ":") {
@@ -251,15 +295,19 @@ func putCallRoom(e *core.RequestEvent) error {
 				keep[key] = true
 			}
 		}
+		if protected && len(members) != 2 {
+			return e.BadRequestError("A protected room must have exactly two distinct members.", nil)
+		}
 		slices.Sort(members)
 		encoded, err := json.Marshal(members)
 		if err != nil {
 			return e.InternalServerError("Could not save call room members.", err)
 		}
-		const upsert = `INSERT INTO _nova_call_rooms (id, name, members)
-			SELECT {:id},{:name},{:members} WHERE (SELECT count(*) FROM _nova_call_rooms) < 512 OR EXISTS (SELECT 1 FROM _nova_call_rooms WHERE id={:id})
-			ON CONFLICT(id) DO UPDATE SET name=excluded.name, members=excluded.members`
-		result, err := tx.DB().NewQuery(upsert).Bind(dbx.Params{"id": id, "name": input.Name, "members": string(encoded)}).Execute()
+		disconnectAll = priorErr == nil && (protected != prior.RequireE2EE || protected && string(encoded) != prior.MembersJSON)
+		const upsert = `INSERT INTO _nova_call_rooms (id, name, members, require_e2ee)
+			SELECT {:id},{:name},{:members},{:protected} WHERE (SELECT count(*) FROM _nova_call_rooms) < 512 OR EXISTS (SELECT 1 FROM _nova_call_rooms WHERE id={:id})
+			ON CONFLICT(id) DO UPDATE SET name=excluded.name, members=excluded.members, require_e2ee=excluded.require_e2ee`
+		result, err := tx.DB().NewQuery(upsert).Bind(dbx.Params{"id": id, "name": input.Name, "members": string(encoded), "protected": protected}).Execute()
 		if err != nil {
 			return e.InternalServerError("Could not save call room.", err)
 		}
@@ -273,9 +321,12 @@ func putCallRoom(e *core.RequestEvent) error {
 	}
 	if controller != nil {
 		// Superusers can configure rooms, but must be invited explicitly to join them.
+		if disconnectAll {
+			keep = nil
+		}
 		controller.media.Evict(id, keep)
 	}
-	return e.JSON(http.StatusOK, callRoomRow{ID: id, Name: input.Name, Members: members})
+	return e.JSON(http.StatusOK, callRoomRow{ID: id, Name: input.Name, Members: members, RequireE2EE: protected})
 }
 
 func deleteCallRoom(e *core.RequestEvent) error {

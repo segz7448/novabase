@@ -99,6 +99,9 @@ export class NovaBaseCalls extends EventTarget {
     #audioOnly = false;
     #scalableVideo;
     #requiresE2EE;
+    #keyProvider;
+    #protected = null;
+    #encryptionMode = "inactive";
     #quality="full";
     #peerQuality=new Map();
     #adaptiveQuality=new Map();
@@ -126,8 +129,8 @@ export class NovaBaseCalls extends EventTarget {
     #nextRejoin = 0;
     #lastRecovery = 0;
 
-    /** @param {{baseURL?: string, token: string|(() => string|Promise<string>), pollMs?: number, relayOnly?: boolean, turnTransport?: "udp"|"tcp"|"tls", deviceKey?: string, scalableVideo?: boolean, requireEndToEndEncryption?: boolean, videoQuality?: "full"|"base"|"audio"|"auto"}} options */
-    constructor({ baseURL = globalThis.location?.origin, token, pollMs = 2000, relayOnly = false, turnTransport, deviceKey, scalableVideo = false, requireEndToEndEncryption = false, videoQuality = "full" } = {}) {
+    /** @param {{baseURL?: string, token: string|(() => string|Promise<string>), pollMs?: number, relayOnly?: boolean, turnTransport?: "udp"|"tcp"|"tls", deviceKey?: string, scalableVideo?: boolean, requireEndToEndEncryption?: boolean, e2eeKeyProvider?: (input: {room: string, signal: AbortSignal}) => Promise<{send: {audio: Uint8Array, video: Uint8Array}, receive: {audio: Uint8Array, video: Uint8Array}}>, videoQuality?: "full"|"base"|"audio"|"auto"}} options */
+    constructor({ baseURL = globalThis.location?.origin, token, pollMs = 2000, relayOnly = false, turnTransport, deviceKey, scalableVideo = false, requireEndToEndEncryption = false, e2eeKeyProvider, videoQuality = "full" } = {}) {
         super();
         if (!baseURL || !token) throw new CallError("NovaBase calls require a base URL and an auth token.");
         this.#root = new URL("api/calls/", baseURL.replace(/\/+$/, "") + "/");
@@ -143,6 +146,10 @@ export class NovaBaseCalls extends EventTarget {
         this.#device = deviceKey;
         this.#scalableVideo=!!scalableVideo;
         this.#requiresE2EE=!!requireEndToEndEncryption;
+        if (e2eeKeyProvider !== undefined && (!this.#requiresE2EE || typeof e2eeKeyProvider !== "function")) {
+            throw new CallError("A media key provider requires explicit end-to-end encryption.",0,"e2ee_unavailable");
+        }
+        this.#keyProvider=e2eeKeyProvider;
         if(!["full","base","audio","auto"].includes(videoQuality))throw new CallError("Unknown video quality.");
         this.#quality=videoQuality;
     }
@@ -153,7 +160,20 @@ export class NovaBaseCalls extends EventTarget {
 
     get id() { return this.#session?.id ?? null; }
     get participants() { return this.#roster.map((item) => ({ ...item })); }
-    get mediaEncryption() { return { mode: this.#media.state === "flowing" ? "dtls-srtp" : "inactive", endToEnd: false }; }
+    get mediaEncryption() { return { mode: this.#encryptionMode, endToEnd: this.#encryptionMode === "sframe" }; }
+
+    #setEncryption(mode) {
+        if (mode === this.#encryptionMode) return;
+        this.#encryptionMode = mode;
+        emit(this, "mediaencryption", this.mediaEncryption);
+    }
+
+    #protectedFailure(message = "End-to-end media protection stopped. The call closed without an unprotected fallback.") {
+        if (!this.#protected) return;
+        void this.leave({ stopTracks:true }).catch(() => {});
+        this.#setEncryption("e2ee-unavailable");
+        emit(this, "error", new CallError(message,0,"e2ee_unavailable"));
+    }
     get mediaState() { return { ...this.#media, subscribeRoutes: [...this.#media.subscribeRoutes] }; }
     get localStream() { return new MediaStream([...this.#tracks.values()].filter(Boolean)); }
 
@@ -174,7 +194,8 @@ export class NovaBaseCalls extends EventTarget {
         if (!response.ok) {
             let detail;
             try { detail = await response.json(); } catch { /* Use status below. */ }
-            throw new CallError(detail?.message ?? `NovaBase call request failed (${response.status}).`, response.status, detail?.data?.reason);
+            const reason = detail?.data?.reason;
+            throw new CallError(detail?.message ?? `NovaBase call request failed (${response.status}).`, response.status, typeof reason === "string" ? reason : reason?.code);
         }
         return response.status === 204 ? undefined : response.json();
     }
@@ -182,7 +203,7 @@ export class NovaBaseCalls extends EventTarget {
     listRooms() { return this.#request("rooms"); }
     listPersonalCalls({ history = false } = {}) { return this.#request(history ? "personal?history=1" : "personal"); }
     invite(callee, { mode = "voice" } = {}) {
-        if (this.#requiresE2EE) return Promise.reject(new CallError("End-to-end encrypted media is not available in this build.",0,"e2ee_unavailable"));
+        if (this.#requiresE2EE) return Promise.reject(new CallError("Protected media is available only in a pre-provisioned private room.",0,"e2ee_unavailable"));
         return this.#request("personal", { method: "POST", body: { callee, mode, device: this.#deviceKey() } });
     }
     callAction(id, action) {
@@ -237,12 +258,17 @@ export class NovaBaseCalls extends EventTarget {
     }
 
     #startSession(room, signal) {
-        const body = /^p-[0-9a-f]{32}$/.test(room) ? { device: this.#deviceKey() } : undefined;
+        const body = /^p-[0-9a-f]{32}$/.test(room) ? { device: this.#deviceKey() } :
+            this.#requiresE2EE ? { mediaEncryption: "sframe" } : undefined;
         return this.#request(`rooms/${room}/sessions`, { method: "POST", body, signal });
     }
 
     async join(room, { stream } = {}) {
-        if (this.#requiresE2EE) throw new CallError("End-to-end encrypted media is not available in this build.",0,"e2ee_unavailable");
+        if (this.#requiresE2EE && (typeof this.#keyProvider !== "function" || /^p-[0-9a-f]{32}$/.test(room) ||
+            !globalThis.isSecureContext || typeof globalThis.RTCRtpScriptTransform !== "function" ||
+            typeof globalThis.Worker !== "function")) {
+            throw new CallError("Protected media requires a supported browser and an independently provisioned private room.",0,"e2ee_unavailable");
+        }
         if (this.#session || this.#joining || this.#leaving) throw new CallError("Leave the current call before joining another.");
         if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(room)) throw new CallError("Invalid call room ID.");
         if (!globalThis.RTCPeerConnection || !globalThis.isSecureContext) {
@@ -252,6 +278,32 @@ export class NovaBaseCalls extends EventTarget {
         const controller = new AbortController();
         this.#controller = controller;
         try {
+            if (this.#requiresE2EE) {
+                this.#setEncryption("e2ee-pending");
+                try {
+                    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TIMEOUT)]);
+                    const { createProtectedMedia } = await import("./e2ee.mjs");
+                    let abort;
+                    let keys;
+                    try {
+                        signal.throwIfAborted();
+                        keys = await Promise.race([
+                            this.#keyProvider({ room, signal }),
+                            new Promise((_, reject) => {
+                                abort = () => reject(signal.reason);
+                                if (signal.aborted) abort();
+                                else signal.addEventListener("abort", abort, { once:true });
+                            }),
+                        ]);
+                    } finally {
+                        if (abort) signal.removeEventListener("abort", abort);
+                    }
+                    signal.throwIfAborted();
+                    this.#protected = await createProtectedMedia(keys, () => this.#protectedFailure(), signal);
+                } catch {
+                    throw new CallError("Could not start end-to-end media protection. No media was sent.",0,"e2ee_unavailable");
+                }
+            }
             const ticket = await this.#startSession(room, controller.signal);
             this.#session = { ...ticket, room, path: `rooms/${room}/sessions/${encodeURIComponent(ticket.id)}` };
             this.#applyTicket(this.#session, ticket);
@@ -265,6 +317,7 @@ export class NovaBaseCalls extends EventTarget {
             return ticket.id;
         } catch (error) {
             await this.leave().catch(() => {});
+            if (this.#requiresE2EE && ["e2ee_unavailable", "e2ee_policy"].includes(error.reason)) this.#setEncryption("e2ee-unavailable");
             throw error;
         } finally {
             this.#joining = false;
@@ -364,6 +417,16 @@ export class NovaBaseCalls extends EventTarget {
         return true;
     }
 
+    #attachProtection(direction, kind, endpoint) {
+        try {
+            if (!this.#protected) throw new Error("No prepared protection");
+            this.#protected.attach(direction, kind, endpoint);
+        } catch {
+            this.#protectedFailure();
+            throw new CallError("Could not attach end-to-end media protection.",0,"e2ee_unavailable");
+        }
+    }
+
     #newPeer(session) {
         return new RTCPeerConnection({
             iceServers: session.iceServers,
@@ -420,6 +483,7 @@ export class NovaBaseCalls extends EventTarget {
                     const vp9=supported.filter(c=>c.mimeType.toLowerCase()==="video/vp9"&&(!c.sdpFmtpLine||c.sdpFmtpLine.includes("profile-id=0")));
                     if (vp9.length) t.setCodecPreferences([...vp9,...supported.filter(c=>!vp9.includes(c))]);
                 }
+                if (this.#requiresE2EE) this.#attachProtection("send", kind, t.sender);
                 senders.set(kind, t.sender);
             }
             await this.#offer(session, pc, "publish");
@@ -496,6 +560,10 @@ export class NovaBaseCalls extends EventTarget {
         this.#publisher?.pc.close();
         this.#publisher = null;
         this.#tracks.clear();
+        if (this.#requiresE2EE) {
+            this.#protected?.resetEvidence();
+            this.#setMedia({ ...EMPTY_MEDIA, state:"waiting" });
+        }
         await this.#request(`${this.#session.path}/publish`, { method: "DELETE", signal: this.#controller.signal });
     }
 
@@ -515,6 +583,10 @@ export class NovaBaseCalls extends EventTarget {
         try {
             const rows = this.#feedAt && Date.now()-this.#feedAt<21000 ? this.#roster : await this.#request(`${session.path}/roster`, { signal: this.#controller.signal });
             if (session !== this.#session) return;
+            if (this.#requiresE2EE && rows.filter((row) => row.id !== session.id).length > 1) {
+                this.#protectedFailure("This protected call supports only one authenticated peer. No unprotected fallback was used.");
+                return;
+            }
             const activeIDs=new Set(rows.map(row=>row.id));
             for(const id of this.#peerQuality.keys())if(!activeIDs.has(id))this.#peerQuality.delete(id);
             for(const id of this.#adaptiveQuality.keys())if(!activeIDs.has(id))this.#adaptiveQuality.delete(id);
@@ -642,7 +714,10 @@ export class NovaBaseCalls extends EventTarget {
             emit(this, "track", { id, participant, track, stream: streams[0] ?? new MediaStream([track]) });
         };
         try {
-            for (const kind of KINDS) pc.addTransceiver(kind, { direction: "recvonly" });
+            for (const kind of KINDS) {
+                const { receiver } = pc.addTransceiver(kind, { direction: "recvonly" });
+                if (this.#requiresE2EE) this.#attachProtection("receive", kind, receiver);
+            }
             await this.#offer(session, pc, `subscribe/${encodeURIComponent(id)}`, { publication,quality });
         } catch (error) {
             pc.close();
@@ -663,6 +738,7 @@ export class NovaBaseCalls extends EventTarget {
         this.#publisher?.pc.close(); this.#publisher=null;
         for (const [id,{pc}] of this.#receivers) { pc.close();emit(this,"streamexit",{id}); }
         this.#receivers.clear(); this.#receiving.clear(); this.#samples=null;
+        this.#protected?.resetEvidence();
         this.#setMedia({ ...EMPTY_MEDIA, state:"reconnecting" });
         this.#watchRoster(this.#session);
         emit(this,"sessionreplaced",{ id:ticket.id });
@@ -673,9 +749,12 @@ export class NovaBaseCalls extends EventTarget {
     }
 
     #setMedia(next) {
-        if (JSON.stringify(this.#media) === JSON.stringify(next)) return;
+        const changed = JSON.stringify(this.#media) !== JSON.stringify(next);
         this.#media = next;
-        emit(this, "mediastate", this.mediaState);
+        this.#setEncryption(next.state === "idle" ? "inactive" :
+            this.#requiresE2EE ? (next.state === "flowing" ? "sframe" : "e2ee-pending") :
+            (next.state === "flowing" ? "dtls-srtp" : "inactive"));
+        if (changed) emit(this, "mediastate", this.mediaState);
     }
 
     async #sampleMedia(session) {
@@ -741,7 +820,12 @@ export class NovaBaseCalls extends EventTarget {
         const sfuConfirmed = !!publishing && [...(current.publish?.values() ?? [])].some((row) =>
             row.type === "remote-inbound-rtp" && KINDS.includes(row.kind ?? row.mediaType) && Number.isFinite(row.packetsLost) &&
             Number.isFinite(row.timestamp) && Date.now() - row.timestamp < Math.max(8000, 2*this.#pollMs+2500));
-        const flowing = inboundRTP && outboundRTP && sfuConfirmed;
+        const protection = this.#protected?.status();
+        const flowing = inboundRTP && outboundRTP && sfuConfirmed && (!this.#requiresE2EE || protection?.active === true);
+        if (this.#requiresE2EE && protection?.rejected) {
+            this.#protectedFailure("Protected media could not be verified with this call's keys. No unprotected fallback was used.");
+            return;
+        }
         if (flowing) this.#wasFlowing = true;
         void this.#adaptVideo(current.publish);
         this.#setMedia({ state: flowing ? "flowing" : this.#wasFlowing ? "reconnecting" : "waiting",
@@ -782,6 +866,7 @@ export class NovaBaseCalls extends EventTarget {
         this.#recovering = true;
         this.#lastRecovery = Date.now();
         this.#samples = null;
+        this.#protected?.resetEvidence();
         this.#setMedia({ ...EMPTY_MEDIA, state: "reconnecting" });
         const restart = async (pc, endpoint, data) => {
             if (pc.signalingState !== "stable" || ["closed","failed"].includes(pc.connectionState)) return false;
@@ -840,6 +925,8 @@ export class NovaBaseCalls extends EventTarget {
         }
         this.#receivers.clear();
         this.#receiving.clear();
+        this.#protected?.close();
+        this.#protected = null;
         this.#peerQuality.clear();
         this.#adaptiveQuality.clear();
         this.#roster = [];

@@ -7,7 +7,14 @@ export interface CallParticipant {
     audioOnly?: boolean;
     videoLayered?: boolean;
 }
-export interface CallRoom { id: string; name: string }
+export interface CallRoom { id: string; name: string; requireE2EE?: boolean }
+export interface CallScopedMediaKeys {
+    send: { audio: Uint8Array; video: Uint8Array };
+    receive: { audio: Uint8Array; video: Uint8Array };
+}
+export type CallMediaEncryption =
+    | { mode: "inactive" | "dtls-srtp" | "e2ee-pending" | "e2ee-unavailable"; endToEnd: false }
+    | { mode: "sframe"; endToEnd: true };
 export interface CallOptions {
     baseURL?: string;
     token: string | (() => string | Promise<string>);
@@ -16,6 +23,7 @@ export interface CallOptions {
     deviceKey?: string;
     scalableVideo?: boolean;
     requireEndToEndEncryption?: boolean;
+    e2eeKeyProvider?: (input: { room: string; signal: AbortSignal }) => Promise<CallScopedMediaKeys>;
     videoQuality?: "full" | "base" | "audio" | "auto";
     turnTransport?: "udp" | "tcp" | "tls";
 }
@@ -53,6 +61,7 @@ export interface CallEvents {
     quality: CustomEvent<{bitrate: number; loss: number; jitterMs: number; jitterBufferMs: number | null; audioConcealed:number; activity:"unknown"|"quiet"|"activity"; levels: {id: string; level: number}[]}>;
     videoquality: CustomEvent<{active: boolean; bitrate: number}>;
     mediastate: CustomEvent<CallMediaState>;
+    mediaencryption: CustomEvent<CallMediaEncryption>;
     roster: CustomEvent<CallParticipant[]>;
     track: CustomEvent<{ id: string; participant: CallParticipant; track: MediaStreamTrack; stream: MediaStream }>;
     streamexit: CustomEvent<{ id: string }>;
@@ -67,7 +76,7 @@ export class NovaBaseCalls extends EventTarget {
     constructor(options: CallOptions);
     get id(): string | null;
     get participants(): CallParticipant[];
-    get mediaEncryption(): {mode:"inactive"|"dtls-srtp";endToEnd:false};
+    get mediaEncryption(): CallMediaEncryption;
     get mediaState(): CallMediaState;
     get localStream(): MediaStream;
     listRooms(): Promise<CallRoom[]>;

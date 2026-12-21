@@ -35,6 +35,7 @@ export function callRooms() {
         placeholder: "collectionId:recordId",
         ariaLabel: "Member identities",
     });
+    const protectedMedia = t.input({ type: "checkbox" });
     const title = t.h3({}, "Create a room");
     const save = t.button({ type: "submit", className: "btn btn-primary" }, "Save room");
     const add = t.button({ type: "button", className: "btn" }, "New room");
@@ -49,6 +50,7 @@ export function callRooms() {
         id.readOnly = !!room;
         name.value = room?.name || "";
         members.value = (room?.members || []).join("\n");
+        protectedMedia.checked = room?.requireE2EE === true;
         title.textContent = room ? "Edit room" : "Create a room";
         remove.disabled = !room || busy;
         feedback.textContent = "";
@@ -100,7 +102,7 @@ export function callRooms() {
         save.disabled = next;
         add.disabled = next;
         remove.disabled = next || !currentId;
-        for (const field of [id, name, members]) field.disabled = next;
+        for (const field of [id, name, members, protectedMedia]) field.disabled = next;
     }
 
     async function load() {
@@ -262,6 +264,15 @@ export function callRooms() {
             { className: "txt-hint" },
             "Use one collection ID and record ID pair per line. Only invited accounts can join. Removing a member ends their active calls in this room.",
         ),
+        t.label(
+            { className: "studio-settings-field", style: "display:block;" },
+            protectedMedia,
+            " Require end-to-end-capable clients (two members)",
+        ),
+        t.p(
+            { className: "txt-hint" },
+            "Both members need fresh keys from a separate trusted provider. This setting does not distribute keys or report live encryption. Changing the mode ends active calls.",
+        ),
         t.div({ className: "flex gap-10" }, save, remove),
         feedback,
     );
@@ -273,7 +284,11 @@ export function callRooms() {
             feedback.textContent = "That room ID already exists. Choose Edit to make changes.";
             return;
         }
-        const body = { name: name.value.trim(), members: members.value.split(/\s+/).filter(Boolean) };
+        const body = {
+            name: name.value.trim(),
+            members: members.value.split(/\s+/).filter(Boolean),
+            requireE2EE: protectedMedia.checked,
+        };
         updateBusy(true);
         try {
             const room = await request("/rooms/" + encodeURIComponent(key), { method: "PUT", body });

@@ -59,3 +59,18 @@ done
 Set `CALLS_PROOF_DIR` to an existing directory to capture real browser
 screenshots. The TURN runs force the requested client-to-TURN protocol; the
 fixture does not certify TURN/TLS, Safari, physical networks, or device controls.
+
+For the protected-room regression, use the same routed fixture. The fixture
+creates disposable keys independently of the server and verifies that wrong
+keys do not produce decoded video, report encryption active, or downgrade:
+
+```sh
+CALLS_FIXTURE_E2EE=required bash examples/local-testing/calls_routed_browser.sh /tmp/novabase-calls direct
+CALLS_FIXTURE_E2EE=wrong-keys bash examples/local-testing/calls_routed_browser.sh /tmp/novabase-calls direct
+```
+
+Regenerate the embedded SFrame dependency from its exact lockfile with
+`npm --prefix apis/callclient/dependencies ci --ignore-scripts` and
+`npm --prefix apis/callclient/dependencies run build`. No CDN or npm is required
+at runtime. The generated modules use the pinned upstream implementation;
+the NovaBase adapter sets up the transforms and reports verified media state.

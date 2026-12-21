@@ -5,7 +5,7 @@ NovaBase Calls lets signed-in app users join private voice and video rooms on th
 | Status | What it means for your app |
 |---|---|
 | **Available now** | Private, member-only rooms; a browser Call SDK; a built-in WebRTC media server, authenticated TURN and a first-party relay mode; camera, mic and supported browser screen sharing; per-connection media encryption. Build your own call interface around the SDK. |
-| **In development** | Automatic external relay enrollment, spatial simulcast, optional end-to-end encryption and native background incoming call UI. See [relay deployment guide](calls/deployment.md) and [proof status](calls/proof.md) before deploying. |
+| **In development** | Automatic external relay enrollment, spatial simulcast, end-to-end encryption for group and personal invites, and native background incoming call UI. See [relay deployment guide](calls/deployment.md) and [proof status](calls/proof.md) before deploying. |
 
 ## How Calls work
 
@@ -13,7 +13,7 @@ NovaBase Calls lets signed-in app users join private voice and video rooms on th
 - **SFU (selective forwarding unit):** Each publisher sends the server up to one Opus audio track and one VP8 or VP9 profile 0 video track. The SFU forwards media to room participants without mixing or transcoding. The SDK can request VP9 temporal scalability (`scalableVideo: true`) where the browser and codec support it. A viewer can request full, base temporal, or audio-only subscriptions. This is one spatial layer; unsupported sources keep ordinary video.
 - **TURN (relay):** WebRTC uses ICE to find a path. When a browser cannot take the direct path to the SFU, the included TURN server can relay the browser's media to it. TURN tickets expire after 10 minutes and are scoped to an authorized call session; this relay only works with the local NovaBase SFU. You do not need a separate signaling, STUN or TURN service, a media provider account or a media API key.
 
-Media is encrypted between each participant and the SFU with **DTLS-SRTP**. The SFU terminates that encryption and is part of the trusted path. Calls do not record media, and this is **not end-to-end encryption**. Optional end-to-end media encryption is planned as a setting the NovaBase host can turn on or leave off; this build does not provide that protection. `requireEndToEndEncryption: true` rejects invites and joins with `reason: "e2ee_unavailable"` before signaling; do not fall back to plaintext from that choice.
+Media is encrypted between each participant and the SFU with **DTLS-SRTP**. The SFU terminates that encryption and is part of the trusted path. Calls do not record media, and this is **not end-to-end encryption**. Protected two-member rooms can require E2EE-capable clients with separately provisioned keys. The SDK never falls back from required E2EE to transport-only media.
 
 **Screen sharing takes the camera's place.** The SDK uses the same outgoing video slot for camera and screen. When the browser stops sharing, the SDK tries to restore the previous camera track if it is still live. Microphone audio uses its own track. Both planned templates use this same one-video-slot behavior; they do not send the presenter's camera and screen at once.
 
@@ -66,6 +66,29 @@ Open Studio → Operate → Calls as a superuser. Pick a room ID such as `custom
 - `DELETE /api/calls/admin/rooms/{id}`: remove the room and disconnect its participants.
 
 The administrative API uses an ordinary NovaBase superuser token. Only explicit members may join, including superusers who want to participate. Room settings persist in SQLite. Removing a member immediately disconnects their active sessions in that room. Regular users see only rooms they belong to, without the membership list. Pass the room ID to those users through your app. Adding a member does not send a call invitation or ring their device.
+
+## Require end-to-end media in a two-member room
+
+In Studio → Operate → Calls, choose **Require end-to-end-capable clients** on a private room with exactly two member accounts. Set `"requireE2EE": true` in the room admin API for the same policy. The server admits one current session per account and rejects normal or legacy session requests with `e2ee_policy`; changing the policy or protected membership ends active sessions. This is an admission policy, not server attestation that a client encrypted its frames.
+
+This mode requires an application-supplied, independently authenticated key provider. NovaBase does not mint, distribute, store, or log media keys. Use a trusted app and its same-origin SDK/worker assets over HTTPS. If the app that supplies the code or the endpoints themselves are compromised, this mode cannot protect the call. The SFU still sees signaling and RTP routing metadata, packet timing and sizes. Calls does not record. A peer can capture content locally. This path is for pre-provisioned two-party rooms; it has no group epoch management or protected personal invite flow. Do not enable it for general users who do not have a provider.
+
+```js
+const call = new NovaBaseCalls({
+  token: () => pb.authStore.token,
+  requireEndToEndEncryption: true,
+  e2eeKeyProvider: ({ room, signal }) => trustedAppKeys.takeForPeer(room, { signal }),
+});
+call.addEventListener("mediaencryption", ({ detail }) => {
+  // Only mode === "sframe" reports observed protection. Do not use the room
+  // setting, WebRTC connection events, or a TURN route as an encryption badge.
+  renderEncryptionBadge(detail);
+});
+```
+
+The application provider must independently verify both intended endpoints and bind the keys to a single call. It returns `{send: {audio, video}, receive: {audio, video}}`; each value is a separate, fresh, uniformly random 32-byte `Uint8Array`, with each sender's key matching the other endpoint's receiver for that media. Do not use passwords or auth tokens, put keys in URLs, or send them via the SFU/signaling service. Never issue a key package twice, including after a page reload, full leave, or on another browser or device. An in-call ICE restart retains its live workers and counters. `e2ee-pending` means protected frames have not yet been authenticated in both directions; `sframe` is reported only with recent protected-frame processing and genuine media progress. Setup or sustained verification failure reports unavailable, never transport-only. No `RTCRtpScriptTransform` browser support means no protected call, not a downgraded road.
+
+For rollback, stop the candidate and restore the matching pre-upgrade database/config. Do not run an older server against a database with protected rooms: it does not know their policy. Migration rollback refuses to discard installed protected-room policies.
 
 ## Embed a call in your app
 
