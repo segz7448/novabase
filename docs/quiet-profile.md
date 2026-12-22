@@ -16,7 +16,7 @@ These overrides apply only while `NOVABASE_QUIET=1`; they do not rewrite Studio 
 | Variable | Quiet default | Other values |
 | --- | --- | --- |
 | `NOVABASE_QUIET` | `0` (off) | `1` turns it on. |
-| `NOVABASE_QUIET_LOG_LEVEL` | `WARN` | A Go slog level, for example `INFO`, `WARN` or `ERROR`. Successful request logs are `INFO` and skipped before building their log record by default. Request errors are `ERROR`. |
+| `NOVABASE_QUIET_LOG_LEVEL` | `WARN` | A Go slog level, for example `INFO`, `WARN` or `ERROR`. Successful request logs are `INFO` and skipped before building their log record by default. Request errors, including HTTP 4xx and 5xx responses sent directly by a handler, are `ERROR`. |
 | `NOVABASE_QUIET_LOG_RETENTION_DAYS` | Inherit Studio `logs.maxDays` | Integer `0`–`365`. `0` prevents new DB log writes; the next retention pass can remove existing log rows. Choose a shorter retention only if you intend to remove older logs. This does not change the stored setting. |
 | `NOVABASE_QUIET_LOG_IP` | `0` | `1` includes IP addresses in request logs. This has no effect on authentication, throttling or trusted-proxy rules. |
 | `NOVABASE_QUIET_LOG_BATCH_SIZE` | `200` | Integer `1`–`1000`. Once this many eligible entries accumulate, a batch can write without waiting for the timer. |

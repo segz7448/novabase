@@ -62,7 +62,16 @@ jobs:
           NOVABASE_ANDROID: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
-          export GORACE='log_path=stderr exitcode=90 halt_on_error=1'
+          export GORACE="log_path=$RUNNER_TEMP/novabase-race-report exitcode=90 halt_on_error=1"
+          check_races() {
+            shopt -s nullglob
+            local reports=("$RUNNER_TEMP"/novabase-race-report.*)
+            if (( ${#reports[@]} )); then
+              cat -- "${reports[@]}"
+              return 1
+            fi
+          }
+          trap 'result=$?; if ! check_races; then result=1; fi; exit "$result"' EXIT
           go build -race -o "$RUNNER_TEMP/novabase-race" ./examples/base
           python3 examples/local-testing/smoke.py "$RUNNER_TEMP/novabase-race"
           python3 examples/local-testing/workflows_smoke.py "$RUNNER_TEMP/novabase-race"

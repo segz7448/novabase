@@ -23,7 +23,7 @@ const (
 	crashMetric      = "client_crash_count"
 	regressionMetric = "client_crash_regressions"
 	maxMonitors      = 25
-	settleDelay      = 5 * time.Second // logger flushes accumulated rows every 3 seconds
+	settleDelay      = 5 * time.Second // do not evaluate the youngest request rows while log writes settle
 )
 
 var errDisabled = errors.New("request log retention is disabled")

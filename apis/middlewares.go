@@ -370,19 +370,23 @@ func logRequest(event *core.RequestEvent, err error) {
 		return
 	}
 
-	// the non-error route has explicitly disabled the activity logger
-	if err == nil && event.Get(requestEventKeySkipSuccessActivityLog) != nil {
-		return
-	}
-
+	status := event.Status()
+	logAsError := err != nil
 	if q := core.Quiet(event.App); q != nil {
+		// A handler can write an HTTP error directly without returning a Go error.
+		logAsError = logAsError || status >= http.StatusBadRequest
 		level := slog.LevelInfo
-		if err != nil {
+		if logAsError {
 			level = slog.LevelError
 		}
 		if level < q.LogLevel {
 			return
 		}
+	}
+
+	// the non-error route has explicitly disabled the activity logger
+	if !logAsError && event.Get(requestEventKeySkipSuccessActivityLog) != nil {
+		return
 	}
 
 	attrs := make([]any, 0, 15)
@@ -398,7 +402,6 @@ func logRequest(event *core.RequestEvent, err error) {
 		attrs = append(attrs, slog.Any("meta", meta))
 	}
 
-	status := event.Status()
 	method := cutStr(strings.ToUpper(event.Request.Method), 50)
 	requestURL := *event.Request.URL
 	requestURL.RawQuery = activityLogQuery(requestURL.RawQuery)
@@ -483,7 +486,7 @@ func logRequest(event *core.RequestEvent, err error) {
 			message += requestUri
 		}
 
-		if err != nil {
+		if logAsError {
 			event.App.Logger().Error(message, attrs...)
 		} else {
 			event.App.Logger().Info(message, attrs...)
