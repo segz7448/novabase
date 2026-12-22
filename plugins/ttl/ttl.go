@@ -46,7 +46,7 @@ func Register(app core.App) {
 		e.Router.POST(Base+"/sweep", sweepHTTP).Bind(apis.RequireSuperuserAuth())
 		return e.Next()
 	})
-	app.Cron().MustAdd("novabase-ttl-sweep", "* * * * *", func() { Sweep(app) })
+	app.Store().Set(quietSweep, core.QuietDataCron(app, false, "novabase-ttl-sweep", "* * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_ttl_rules)`, func() { Sweep(app) }))
 }
 
 // Sweep deletes expired records for every rule and reports per-rule counts.
@@ -116,6 +116,7 @@ func putRule(e *core.RequestEvent) error {
 	if _, err := e.App.DB().NewQuery("INSERT OR IGNORE INTO " + table + "(collection,field,created) VALUES({:c},{:f},{:now})").Bind(p).Execute(); err != nil {
 		return e.InternalServerError("Could not save the rule.", nil)
 	}
+	wakeSweep(e.App)
 	// sweep right away so an expired backlog clears immediately
 	removed := Sweep(e.App)
 	return e.JSON(http.StatusCreated, map[string]any{"saved": true, "swept": removed})
@@ -133,10 +134,19 @@ func deleteRule(e *core.RequestEvent) error {
 	if n, _ := result.RowsAffected(); n == 0 {
 		return e.NotFoundError("Rule not found.", nil)
 	}
+	wakeSweep(e.App)
 	return e.NoContent(http.StatusNoContent)
 }
 
 func sweepHTTP(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	return e.JSON(200, map[string]any{"swept": Sweep(e.App)})
+}
+
+const quietSweep = "ttl.quiet.sweep"
+
+func wakeSweep(app core.App) {
+	if wake, ok := app.Store().Get(quietSweep).(func()); ok {
+		wake()
+	}
 }

@@ -49,11 +49,12 @@ type entry struct {
 }
 
 type guard struct {
-	cfg Config
-	mu  sync.Mutex
-	ips map[string]*entry
-	now func() time.Time
-	off bool
+	cfg   Config
+	mu    sync.Mutex
+	ips   map[string]*entry
+	now   func() time.Time
+	off   bool
+	quiet *core.QuietProfile
 }
 
 // MustRegister registers the plugin and panics on error.
@@ -115,13 +116,16 @@ func (g *guard) register(app core.App) error {
 		return e.Next()
 	})
 
-	go func() {
-		t := time.NewTicker(time.Minute)
-		defer t.Stop()
-		for range t.C {
-			g.sweep()
-		}
-	}()
+	g.quiet = core.Quiet(app)
+	if g.quiet == nil {
+		go func() {
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			for range t.C {
+				g.sweep()
+			}
+		}()
+	}
 	return nil
 }
 
@@ -166,6 +170,7 @@ func (g *guard) middleware(e *core.RequestEvent) error {
 		g.ips[ip] = en
 	}
 	en.lastSeen = now
+	g.scheduleSweep(now.Add(g.cfg.Window * 2))
 	if now.Before(en.lockedTill) {
 		wait := en.lockedTill.Sub(now)
 		g.mu.Unlock()
@@ -237,10 +242,28 @@ func (g *guard) sweep() {
 	now := g.now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	var next time.Time
 	for ip, en := range g.ips {
-		if now.After(en.lockedTill) && now.Sub(en.lastSeen) > g.cfg.Window*2 {
-			delete(g.ips, ip)
+		expires := en.lastSeen.Add(g.cfg.Window * 2)
+		if en.lockedTill.After(expires) {
+			expires = en.lockedTill
 		}
+		if !expires.After(now) {
+			delete(g.ips, ip)
+			continue
+		}
+		if next.IsZero() || expires.Before(next) {
+			next = expires
+		}
+	}
+	if !next.IsZero() {
+		g.scheduleSweep(next)
+	}
+}
+
+func (g *guard) scheduleSweep(at time.Time) {
+	if g.quiet != nil {
+		g.quiet.Scheduler.Request("authguard.sweep", at, g.sweep)
 	}
 }
 

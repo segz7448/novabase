@@ -185,8 +185,9 @@ func checkRateLimit(e *core.RequestEvent, rtId string, rule core.RateLimitRule) 
 		}
 	}
 
+	quiet := core.Quiet(e.App) != nil
 	rateLimiters := e.App.Store().GetOrSet(rateLimitersStoreKey, func() any {
-		return initRateLimitersStore(e.App)
+		return initRateLimitersStore(e.App, quiet)
 	}).(*store.Store[string, *rateLimiter])
 	if rateLimiters == nil {
 		e.App.Logger().Warn("Failed to retrieve app rate limiters store")
@@ -207,7 +208,9 @@ func checkRateLimit(e *core.RequestEvent, rtId string, rule core.RateLimitRule) 
 		return nil
 	}
 
-	if !rt.isAllowed(key) {
+	allowed := rt.isAllowed(key)
+	scheduleRateLimiterCleanup(e.App)
+	if !allowed {
 		return e.TooManyRequestsError("", errors.New("triggered rate limit rule: "+rule.String()))
 	}
 
@@ -238,20 +241,25 @@ func defaultRateLimitLabels(e *core.RequestEvent) []string {
 func destroyRateLimitersStore(app core.App) {
 	app.OnSettingsReload().Unbind(rateLimitersSettingsHookId)
 	app.Cron().Remove(rateLimitersCronKey)
+	if q := core.Quiet(app); q != nil {
+		q.Scheduler.Cancel(rateLimitersCronKey)
+	}
 	app.Store().Remove(rateLimitersStoreKey)
 }
 
-func initRateLimitersStore(app core.App) *store.Store[string, *rateLimiter] {
-	app.Cron().Add(rateLimitersCronKey, "2 * * * *", func() { // offset a little since too many cleanup tasks execute at 00
-		limitersStore, ok := app.Store().Get(rateLimitersStoreKey).(*store.Store[string, *rateLimiter])
-		if !ok {
-			return
-		}
-		limiters := limitersStore.GetAll()
-		for _, limiter := range limiters {
-			limiter.clean()
-		}
-	})
+func initRateLimitersStore(app core.App, quiet bool) *store.Store[string, *rateLimiter] {
+	if !quiet {
+		app.Cron().Add(rateLimitersCronKey, "2 * * * *", func() { // offset a little since too many cleanup tasks execute at 00
+			limitersStore, ok := app.Store().Get(rateLimitersStoreKey).(*store.Store[string, *rateLimiter])
+			if !ok {
+				return
+			}
+			limiters := limitersStore.GetAll()
+			for _, limiter := range limiters {
+				limiter.clean()
+			}
+		})
+	}
 
 	app.OnSettingsReload().Bind(&hook.Handler[*core.SettingsReloadEvent]{
 		Id: rateLimitersSettingsHookId,
@@ -269,6 +277,29 @@ func initRateLimitersStore(app core.App) *store.Store[string, *rateLimiter] {
 	})
 
 	return store.New[string, *rateLimiter](nil)
+}
+
+func scheduleRateLimiterCleanup(app core.App) {
+	q := core.Quiet(app)
+	if q == nil {
+		return
+	}
+	q.Scheduler.Request(rateLimitersCronKey, time.Now().Add(30*time.Minute), func() {
+		limiters, ok := app.Store().Get(rateLimitersStoreKey).(*store.Store[string, *rateLimiter])
+		if !ok {
+			return
+		}
+		remaining := false
+		for _, limiter := range limiters.GetAll() {
+			limiter.clean()
+			limiter.RLock()
+			remaining = remaining || len(limiter.clients) > 0
+			limiter.RUnlock()
+		}
+		if remaining {
+			scheduleRateLimiterCleanup(app)
+		}
+	})
 }
 
 func newRateLimiter(maxAllowed int, intervalInSec int64, minDeleteIntervalInSec int64) *rateLimiter {

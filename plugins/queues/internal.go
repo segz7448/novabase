@@ -49,46 +49,47 @@ func EnqueueInternal(tx core.App, name string, payload any, options Options) (*c
 	return enqueue(tx, name, payload, options, nil)
 }
 
-func (p *plugin) pumpInternal() {
-	for name, conf := range p.internal {
-		p.mu.Lock()
-		if p.running[name] > 0 {
-			p.mu.Unlock()
-			continue
-		}
-		p.running[name]++
+func (p *plugin) pumpInternalOne(name string, conf InternalQueue) bool {
+	p.mu.Lock()
+	if p.running[name] > 0 {
 		p.mu.Unlock()
-		job, err := p.claim(name, conf.Timeout+5*time.Second)
-		if err != nil || job == nil {
-			p.mu.Lock()
-			p.running[name]--
-			p.mu.Unlock()
-			continue
-		}
-		go func() {
-			defer func() { p.mu.Lock(); p.running[name]--; p.mu.Unlock() }()
-			ctx, cancel := context.WithTimeout(context.Background(), conf.Timeout)
-			defer cancel()
-			ctx = requesttrace.Attach(ctx, p.app, jobToken(job))
-			ctx, done := requesttrace.Start(ctx, "queue", job.GetInt("attempts"))
-			var result any
-			var err error
-			func() {
-				defer func() {
-					if recover() != nil {
-						err = errors.New("internal queue handler failed")
-					}
-				}()
-				result, err = conf.Handler(ctx, job)
-			}()
-			p.finish(job, result, err)
-			if err != nil {
-				done(500)
-			} else {
-				done(200)
-			}
-		}()
+		return false
 	}
+	p.running[name]++
+	p.mu.Unlock()
+	job, err := p.claim(name, conf.Timeout+5*time.Second)
+	if err != nil || job == nil {
+		p.mu.Lock()
+		p.running[name]--
+		p.mu.Unlock()
+		return false
+	}
+	p.workers.Add(1)
+	go func() {
+		defer p.workers.Done()
+		defer p.workerDone(name)
+		ctx, cancel := context.WithTimeout(context.Background(), conf.Timeout)
+		defer cancel()
+		ctx = requesttrace.Attach(ctx, p.app, jobToken(job))
+		ctx, done := requesttrace.Start(ctx, "queue", job.GetInt("attempts"))
+		var result any
+		var err error
+		func() {
+			defer func() {
+				if recover() != nil {
+					err = errors.New("internal queue handler failed")
+				}
+			}()
+			result, err = conf.Handler(ctx, job)
+		}()
+		p.finish(job, result, err)
+		if err != nil {
+			done(500)
+		} else {
+			done(200)
+		}
+	}()
+	return true
 }
 
 func (p *plugin) finishInternal(job *core.Record, result any, jobErr error) error {

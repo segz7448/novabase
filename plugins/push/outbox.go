@@ -224,6 +224,12 @@ func enqueueDevices(app core.App, who user, in SendInput, key, source string, se
 		}
 		return nil
 	})
+	if err == nil {
+		if out.Pending > 0 {
+			pushWakeOnCommit(app)
+		}
+		wakeRetention(app)
+	}
 	return out, err
 }
 
@@ -460,6 +466,10 @@ func transmit(ctx context.Context, app core.App, row claim) DeliveryResult {
 }
 
 func startWorker(app core.App) {
+	if core.Quiet(app) != nil {
+		startQuietWorker(app)
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error { cancel(); wg.Wait(); return e.Next() })

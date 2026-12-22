@@ -22,6 +22,7 @@ builds:
       - linux
       - windows
       - darwin
+      - android
     goarch:
       - amd64
       - arm64
@@ -31,6 +32,14 @@ builds:
     goarm:
       - 7
     ignore:
+      - goos: android
+        goarch: amd64
+      - goos: android
+        goarch: arm
+      - goos: android
+        goarch: s390x
+      - goos: android
+        goarch: ppc64le
       - goos: windows
         goarch: arm
       - goos: windows
@@ -62,7 +71,7 @@ checksum:
   name_template: 'checksums.txt'
 
 snapshot:
-  version_template: '{{ with index .Env "NOVABASE_RELEASE_VERSION" }}{{ . }}{{ else }}0.1.9-next{{ end }}'
+  version_template: '{{ with index .Env "NOVABASE_RELEASE_VERSION" }}{{ . }}{{ else }}0.1.10-next{{ end }}'
 
 changelog:
   sort: asc

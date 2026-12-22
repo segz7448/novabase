@@ -74,11 +74,11 @@ func Register(app core.App) error {
 		g.GET("/history", history)
 		return e.Next()
 	})
-	app.Cron().MustAdd("__nbLocalTriggerHistory__", "32 * * * *", func() {
+	app.Store().Set("recordtriggers.quiet.retention", core.QuietDataCron(app, false, "__nbLocalTriggerHistory__", "32 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_record_trigger_history)`, func() {
 		if _, err := app.DB().NewQuery(`DELETE FROM _nb_record_trigger_history WHERE at < {:cut}`).Bind(dbx.Params{"cut": time.Now().Add(-30 * 24 * time.Hour).UnixMilli()}).Execute(); err != nil {
 			app.Logger().Warn("Record trigger history cleanup failed", "error", err)
 		}
-	})
+	}))
 	for _, event := range []struct {
 		kind string
 		h    *hook.TaggedHook[*core.RecordEvent]
@@ -197,6 +197,9 @@ func deliver(ctx context.Context, app core.App, job *core.Record) (any, error) {
 	args := dbx.Params{"job": job.Id, "n": job.GetInt("attempts"), "binding": x.Rule, "at": time.Now().UnixMilli()}
 	if _, err := app.DB().NewQuery(`INSERT INTO _nb_record_trigger_history VALUES({:job},{:n},{:binding},{:at},'running') ON CONFLICT(job,attempt) DO NOTHING`).Bind(args).Execute(); err != nil {
 		return nil, err
+	}
+	if wake, ok := app.Store().Get("recordtriggers.quiet.retention").(func()); ok {
+		wake()
 	}
 	var b binding
 	err := app.DB().NewQuery(`SELECT function_name,workflow FROM _nb_record_triggers WHERE id={:id} AND config={:config} AND enabled=1`).Bind(dbx.Params{"id": x.Rule, "config": x.Config}).One(&b)

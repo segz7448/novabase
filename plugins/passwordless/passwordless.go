@@ -74,12 +74,12 @@ func Register(app core.App, config Config) error {
 		_, err := e.App.DB().NewQuery(`CREATE INDEX IF NOT EXISTS idx_nb_login_recent ON _nb_login_challenges(method,collection_id,subject,created)`).Execute()
 		return err
 	})
-	app.Cron().MustAdd("__nbLoginCleanup__", "17 * * * *", func() {
+	app.Store().Set("passwordless.quiet.retention", core.QuietDataCron(app, false, "__nbLoginCleanup__", "17 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_login_challenges)`, func() {
 		_, err := app.DB().Delete(challengeTable, dbx.NewExp("created < {:threshold}", dbx.Params{"threshold": time.Now().Add(-time.Hour).Unix()})).Execute()
 		if err != nil {
 			app.Logger().Warn("Could not purge login challenges")
 		}
-	})
+	}))
 	app.OnRecordValidate(PhonesCollection).BindFunc(func(e *core.RecordEvent) error {
 		col, err := e.App.FindCollectionByNameOrId(e.Record.GetString("auth_collection"))
 		if err != nil || !eligible(col) || col.Id != e.Record.GetString("auth_collection") {
@@ -256,6 +256,9 @@ func (c Config) request(method string) func(*core.RequestEvent) error {
 			return e.InternalServerError("Sign-in is temporarily unavailable.", nil)
 		}
 		if issued {
+			if wake, ok := e.App.Store().Get("passwordless.quiet.retention").(func()); ok {
+				wake()
+			}
 			app := e.App
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)

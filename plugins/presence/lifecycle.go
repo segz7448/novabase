@@ -68,6 +68,8 @@ func (p *plugin) checkpoint(room *core.Record, actor key, now time.Time) {
  ON CONFLICT(room,actor_col,actor_id) DO UPDATE SET seen=max(seen,excluded.seen)`).Bind(dbx.Params{"room": room.Id, "col": actor.col, "id": actor.id, "now": now.UnixMilli()}).Execute()
 	if err != nil {
 		p.app.Logger().Warn("Could not checkpoint presence", "error", err)
+	} else if p.quietCleanup != nil {
+		p.quietCleanup()
 	}
 }
 
@@ -88,6 +90,8 @@ func (p *plugin) noteLastSeen(room *core.Record, actor key) {
 	})
 	if err != nil {
 		p.app.Logger().Warn("Could not record last-seen timestamp", "error", err)
+	} else if p.quietCleanup != nil {
+		p.quietCleanup()
 	}
 }
 
@@ -203,6 +207,9 @@ func (p *plugin) setLease(e *core.RequestEvent) error {
 	})
 	if err != nil {
 		return err
+	}
+	if p.quietCleanup != nil {
+		p.quietCleanup()
 	}
 	if in.Release {
 		return e.NoContent(http.StatusNoContent)

@@ -74,10 +74,11 @@ type view struct {
 }
 
 type service struct {
-	app    core.App
-	allow  map[string]bool
-	client *http.Client
-	mu     sync.Mutex
+	app       core.App
+	allow     map[string]bool
+	client    *http.Client
+	mu        sync.Mutex
+	pruneWake func()
 }
 
 func Register(app core.App, allowedURLs string) error {
@@ -103,16 +104,79 @@ func Register(app core.App, allowedURLs string) error {
 		g.PUT("/{name}", p.save).Bind(apis.BodyLimit(8 << 10))
 		g.DELETE("/{name}", p.remove)
 		g.POST("/{name}/run", p.runHTTP)
+		p.request(time.Time{})
 		return e.Next()
 	})
-	app.Cron().MustAdd("__nbLogStreams__", "* * * * *", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
-		if err := p.tick(ctx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			app.Logger().Warn("Log stream housekeeping failed")
-		}
-	})
+	if core.Quiet(app) == nil {
+		app.Cron().MustAdd("__nbLogStreams__", "* * * * *", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			if err := p.tick(ctx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				app.Logger().Warn("Log stream housekeeping failed")
+			}
+		})
+	} else {
+		p.pruneWake = core.QuietDataCron(app, true, "__nbLogSpoolCleanup__", "7 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_log_stream_spool)`, func() {
+			if _, err := app.AuxDB().NewQuery("DELETE FROM _nb_log_stream_spool WHERE captured < datetime('now','-7 days')").Execute(); err != nil {
+				app.Logger().Warn("Log spool cleanup failed")
+			}
+		})
+		app.OnModelAfterCreateSuccess(core.LogsTableName).BindFunc(func(e *core.ModelEvent) error {
+			p.request(time.Time{})
+			p.pruneWake()
+			return e.Next()
+		})
+	}
 	return nil
+}
+
+func (p *service) request(at time.Time) {
+	q := core.Quiet(p.app)
+	if q == nil {
+		return
+	}
+	q.Scheduler.Request("logstreams.send", at, p.runQuiet)
+}
+
+func (p *service) runQuiet() {
+	if !p.app.IsBootstrapped() {
+		return
+	}
+	var due sql.NullInt64
+	next := func() error {
+		return p.app.AuxDB().NewQuery(`SELECT MIN(next) FROM _nb_log_streams WHERE enabled=1 AND (batch_end>0 OR EXISTS(SELECT 1 FROM _nb_log_stream_spool WHERE seq>cursor))`).Row(&due)
+	}
+	if err := next(); err != nil {
+		p.request(time.Now().Add(time.Second))
+		return
+	}
+	if !due.Valid {
+		return
+	}
+	if at := time.Unix(due.Int64, 0); at.After(time.Now()) {
+		p.request(at)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	err := p.tick(ctx)
+	cancel()
+	if err != nil {
+		p.app.Logger().Warn("Log stream housekeeping failed")
+	}
+	if err := next(); err != nil {
+		p.request(time.Now().Add(time.Second))
+		return
+	}
+	if due.Valid {
+		p.request(maxTime(time.Unix(due.Int64, 0), time.Now().Add(time.Second)))
+	}
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func httpClient() *http.Client {
@@ -254,6 +318,7 @@ func (p *service) save(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
+	p.request(time.Time{})
 	return e.JSON(http.StatusOK, map[string]any{"name": name, "config": cfg})
 }
 
@@ -302,8 +367,10 @@ func (p *service) tick(ctx context.Context) error {
 		return nil
 	}
 	defer p.mu.Unlock()
-	if _, err := p.app.AuxDB().NewQuery("DELETE FROM _nb_log_stream_spool WHERE captured < datetime('now','-7 days')").Execute(); err != nil {
-		return err
+	if core.Quiet(p.app) == nil {
+		if _, err := p.app.AuxDB().NewQuery("DELETE FROM _nb_log_stream_spool WHERE captured < datetime('now','-7 days')").Execute(); err != nil {
+			return err
+		}
 	}
 	now := time.Now()
 	var rows []stream

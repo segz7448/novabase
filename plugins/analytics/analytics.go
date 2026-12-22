@@ -72,10 +72,10 @@ func Register(app core.App) {
 		e.Router.GET(Base+"/retention", retentionHTTP).Bind(apis.RequireSuperuserAuth())
 		return e.Next()
 	})
-	app.Cron().MustAdd("novabase-analytics-sweep", "41 * * * *", func() {
+	app.Store().Set("analytics.quiet.retention", core.QuietDataCron(app, false, "novabase-analytics-sweep", "41 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_analytics_events)`, func() {
 		cut := time.Now().AddDate(0, 0, -keepDays).UnixMilli()
 		_, _ = app.DB().NewQuery("DELETE FROM " + table + " WHERE created<{:cut}").Bind(dbx.Params{"cut": cut}).Execute()
-	})
+	}))
 }
 
 type ipLimiter struct {
@@ -161,6 +161,9 @@ func eventHTTP(limiter *ipLimiter) func(e *core.RequestEvent) error {
 		}
 		if err := Track(e.App, in, uid); err != nil {
 			return e.BadRequestError("Invalid analytics event.", nil)
+		}
+		if wake, ok := e.App.Store().Get("analytics.quiet.retention").(func()); ok {
+			wake()
 		}
 		return e.JSON(http.StatusCreated, map[string]any{"tracked": true})
 	}

@@ -173,3 +173,7 @@ The menu is **Dashboard → Collections → Studio → Logs → Settings**. Dash
 [![Nova Inc. logo](assets/nova-inc-logo.svg)](https://license.novamail.store)
 
 NovaBase's original code uses [NASL 1.0](LICENSE). See the [inherited license](LICENSE.md), [NOTICE](NOTICE) and [third-party notices](THIRD-PARTY-NOTICES.txt) for their respective terms.
+
+### Quiet hosting on Android phones
+
+Use the opt-in [quiet hosting profile](docs/quiet-profile.md) for unattended phone hosts. The guide lists the exact flags, maintenance timing, staging and rollback.

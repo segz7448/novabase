@@ -177,7 +177,24 @@ func (s *service) start() error {
 	s.done = make(chan struct{})
 	s.db, s.remote = db, r
 	s.note = "Waiting for first archived checkpoint."
-	go s.loop(ctx, s.done, archive)
+	if q := core.Quiet(s.app); q != nil {
+		s.done = nil
+		var lastPrune time.Time
+		var run func()
+		run = func() {
+			if ctx.Err() != nil {
+				return
+			}
+			s.sync(ctx, archive, &lastPrune)
+			if ctx.Err() == nil {
+				now := time.Now()
+				q.Scheduler.Request("pitr.archive", now.Truncate(5*time.Second).Add(5*time.Second), run)
+			}
+		}
+		q.Scheduler.Request("pitr.archive", time.Time{}, run)
+	} else {
+		go s.loop(ctx, s.done, archive)
+	}
 	return nil
 }
 func (s *service) close() {
@@ -188,7 +205,11 @@ func (s *service) close() {
 		return
 	}
 	cancel()
-	<-done
+	if done != nil {
+		<-done
+	} else if q := core.Quiet(s.app); q != nil {
+		q.Scheduler.Cancel("pitr.archive")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != db {
@@ -207,30 +228,38 @@ func (s *service) loop(ctx context.Context, done chan struct{}, archive string) 
 	defer t.Stop()
 	var lastPrune time.Time
 	for {
-		contextSync, cancel := context.WithTimeout(ctx, 20*time.Second)
-		s.mu.Lock()
-		err := s.db.SyncAndWait(contextSync)
-		if err == nil && time.Since(lastPrune) > time.Minute {
-			err = s.prune(contextSync, archive)
-			lastPrune = time.Now()
-		}
-		if err == nil {
-			s.lastSync = time.Now().UTC()
-			s.note = "Archiving committed SQLite changes."
-		} else if ctx.Err() == nil {
-			if s.note != "Archiving paused or degraded; check the server log." {
-				s.app.Logger().Error("PITR archive degraded", "error", err)
-			}
-			s.note = "Archiving paused or degraded; check the server log."
-		}
-		s.mu.Unlock()
-		cancel()
+		s.sync(ctx, archive, &lastPrune)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
 	}
+}
+func (s *service) sync(ctx context.Context, archive string, lastPrune *time.Time) {
+	contextSync, cancel := context.WithTimeout(ctx, 20*time.Second)
+	s.mu.Lock()
+	if ctx.Err() != nil || s.db == nil {
+		s.mu.Unlock()
+		cancel()
+		return
+	}
+	err := s.db.SyncAndWait(contextSync)
+	if err == nil && time.Since(*lastPrune) > time.Minute {
+		err = s.prune(contextSync, archive)
+		*lastPrune = time.Now()
+	}
+	if err == nil {
+		s.lastSync = time.Now().UTC()
+		s.note = "Archiving committed SQLite changes."
+	} else if ctx.Err() == nil {
+		if s.note != "Archiving paused or degraded; check the server log." {
+			s.app.Logger().Error("PITR archive degraded", "error", err)
+		}
+		s.note = "Archiving paused or degraded; check the server log."
+	}
+	s.mu.Unlock()
+	cancel()
 }
 func (s *service) prune(ctx context.Context, archive string) error {
 	status, err := s.db.SyncStatus(ctx)

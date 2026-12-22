@@ -88,7 +88,7 @@ func Register(app core.App) {
 		e.Router.DELETE(Base, serveS3(app, lifecycle))
 		return e.Next()
 	})
-	app.Cron().MustAdd("novabase-s3-lifecycle", "*/10 * * * *", lifecycle.scheduledSweep)
+	lifecycle.wake = core.QuietDataCron(app, false, "novabase-s3-lifecycle", "*/10 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_s3_lifecycle WHERE enabled=1)`, lifecycle.scheduledSweep)
 }
 
 // ---- admin API -----------------------------------------------------------

@@ -1,0 +1,69 @@
+name: NovaBase quiet profile proof
+on:
+  push:
+    branches: [novabase]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install system-call tracing
+        run: sudo apt-get update && sudo apt-get install -y strace
+      - name: Download and check published v0.1.9 binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          root="$RUNNER_TEMP/quiet-binaries"
+          mkdir "$root"
+          gh release download novabase-v0.1.9 --dir "$root" --pattern 'novabase_0.1.9_linux_amd64.zip' --pattern checksums.txt
+          cd "$root"
+          grep 'novabase_0.1.9_linux_amd64.zip$' checksums.txt | sha256sum --check --strict
+          unzip novabase_0.1.9_linux_amd64.zip novabase
+          mv novabase stock
+      - name: Build candidate on the same host
+        run: CGO_ENABLED=0 go build -tags nodynamic -trimpath -ldflags='-s -w -X github.com/segz7448/novabase.Version=0.1.10' -o "$RUNNER_TEMP/quiet-binaries/candidate" ./examples/base
+      - name: Measure matched quiet windows and functional behavior
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          root="$RUNNER_TEMP/quiet-binaries"
+          python3 examples/local-testing/quiet_profile.py "$root/stock" "$root/candidate" "$RUNNER_TEMP/quiet-proof" --measure --functional
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quiet-profile-proof
+          path: ${{ runner.temp }}/quiet-proof
+          if-no-files-found: error
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Race test touched packages
+        run: |
+          go test -race ./apis ./core ./examples/base ./tools/{cron,logger,quiet} \
+            ./plugins/{analytics,authguard,broadcast,crash,livetelemetry,logmonitors,logstreams,passwordless,pitr,presence,push,queues,realspeed,recordtriggers,s3,ttl,turbo,uploads,workflows}
+      - name: Run durable workflow, recovery, and broader HTTP smoke using a race build
+        env:
+          NOVABASE_QUIET: "1"
+          GOMAXPROCS: "1"
+          NOVABASE_ANDROID: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          export GORACE='log_path=stderr exitcode=90 halt_on_error=1'
+          go build -race -o "$RUNNER_TEMP/novabase-race" ./examples/base
+          python3 examples/local-testing/smoke.py "$RUNNER_TEMP/novabase-race"
+          python3 examples/local-testing/workflows_smoke.py "$RUNNER_TEMP/novabase-race"
+          python3 examples/local-testing/pitr_smoke.py "$RUNNER_TEMP/novabase-race"

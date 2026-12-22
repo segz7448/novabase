@@ -181,12 +181,12 @@ func Register(app core.App) {
 		})
 	})
 	// hourly sweep of subscriptions past their browser-declared expiration
-	app.Cron().MustAdd("novabase-push-sweep", "17 * * * *", func() {
+	app.Store().Set("push.quiet.retention", core.QuietDataCron(app, false, "novabase-push-sweep", "17 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_push_subscriptions WHERE expiration IS NOT NULL UNION ALL SELECT 1 FROM _nb_push_jobs)`, func() {
 		sweepExpired(app)
 		if err := sweepQueue(app); err != nil {
 			app.Logger().Warn("push outbox sweep", "error", "storage operation failed")
 		}
-	})
+	}))
 	inbox.BindOutbox(app, enqueueInbox)
 }
 
@@ -340,6 +340,7 @@ func subscribeHTTP(e *core.RequestEvent) error {
 	if err != nil {
 		return e.InternalServerError("Could not save the subscription.", nil)
 	}
+	wakeRetention(e.App)
 	return e.JSON(http.StatusOK, map[string]any{"id": sub.ID, "subscription": sub})
 }
 

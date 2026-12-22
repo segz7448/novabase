@@ -56,8 +56,9 @@ type meta struct {
 }
 
 type plugin struct {
-	app core.App
-	mu  sync.Mutex // serializes writes per process, simple and enough for one binary
+	app  core.App
+	wake func()
+	mu   sync.Mutex // serializes writes per process, simple and enough for one binary
 }
 
 // MustRegister registers the plugin and panics on error.
@@ -74,7 +75,18 @@ func MustRegister(app core.App) {
 		g.OPTIONS("", p.options)
 		return e.Next()
 	})
-	app.Cron().MustAdd("novabaseUploadsCleanup", "17 * * * *", p.cleanup)
+	p.wake = core.QuietCron(app, "novabaseUploadsCleanup", "17 * * * *", func() (bool, error) {
+		entries, err := os.ReadDir(p.dir())
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".json") {
+				return true, nil
+			}
+		}
+		return false, err
+	}, p.cleanup)
 }
 
 func (p *plugin) dir() string { return filepath.Join(p.app.DataDir(), "uploads_tmp") }
@@ -156,6 +168,7 @@ func (p *plugin) create(e *core.RequestEvent) error {
 	if err := os.WriteFile(filepath.Join(p.dir(), id+".part"), nil, 0o644); err != nil {
 		return e.InternalServerError("", err)
 	}
+	p.wake()
 	e.Response.Header().Set("Location", "/api/novabase/uploads/"+id)
 	return e.NoContent(http.StatusCreated)
 }
@@ -232,6 +245,9 @@ func (p *plugin) del(e *core.RequestEvent) error {
 func (p *plugin) remove(id string) {
 	_ = os.Remove(filepath.Join(p.dir(), id+".part"))
 	_ = os.Remove(filepath.Join(p.dir(), id+".json"))
+	if p.wake != nil {
+		p.wake()
+	}
 }
 
 type attachBody struct {

@@ -351,6 +351,7 @@ func createCampaignHTTP(e *core.RequestEvent) error {
 	if err != nil {
 		return e.InternalServerError("Could not save campaign.", nil)
 	}
+	pushWakeOnCommit(e.App)
 	status := 201
 	if replayed {
 		status = 200

@@ -69,11 +69,11 @@ func Register(app core.App) {
 		}
 		return e.Next()
 	})
-	app.Cron().MustAdd("__nbDebugTelemetry__", "* * * * *", func() {
+	app.Store().Set("livetelemetry.quiet.sweep", core.QuietDataCron(app, false, "__nbDebugTelemetry__", "* * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_debug_sessions)`, func() {
 		if err := clean(app); err != nil {
 			app.Logger().Warn("Debug telemetry cleanup failed", "error", err)
 		}
-	})
+	}))
 }
 func clean(app core.App) error {
 	_, err := app.DB().NewQuery(`DELETE FROM _nb_debug_sessions WHERE expires<={:now}`).Bind(dbx.Params{"now": time.Now().UnixMilli()}).Execute()
@@ -104,6 +104,9 @@ func create(e *core.RequestEvent) error {
 		return err
 	}
 	e.Response.Header().Set("Cache-Control", "no-store")
+	if wake, ok := e.App.Store().Get("livetelemetry.quiet.sweep").(func()); ok {
+		wake()
+	}
 	return e.JSON(201, map[string]any{"id": id, "token": token, "expiresMs": expires})
 }
 func remove(e *core.RequestEvent) error {

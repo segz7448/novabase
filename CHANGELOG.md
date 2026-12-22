@@ -1,4 +1,11 @@
+## NovaBase v0.1.10
+
+- Add the opt-in `NOVABASE_QUIET=1` profile for phone hosting. Deadline-based maintenance keeps unused workers off, while new work still wakes dispatch without waiting for a sweep.
+- Add runtime controls for request log level, IP logging, retention and write batching. No quiet-profile schema migration. See the [quiet hosting and rollback guide](docs/quiet-profile.md).
+- Include Android ARM64, source archive, SHA-256 checksums and keyless Sigstore build provenance in the release.
+
 ## v0.40.6
+
 
 - Replaced the GitHub update command with update from the new host in relation to [#7841](https://github.com/pocketbase/pocketbase/discussions/7841).
     Note that this will be most likely the last release here on GitHub. The next time when you run update, new releases will be fetched from `https://ganigeorgiev.com` _(there is nothing there yet)_.

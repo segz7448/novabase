@@ -366,13 +366,23 @@ func activityLogger() *hook.Handler[*core.RequestEvent] {
 
 func logRequest(event *core.RequestEvent, err error) {
 	// no logs retention
-	if event.App.Settings().Logs.MaxDays == 0 {
+	if core.RuntimeLogDays(event.App) == 0 {
 		return
 	}
 
 	// the non-error route has explicitly disabled the activity logger
 	if err == nil && event.Get(requestEventKeySkipSuccessActivityLog) != nil {
 		return
+	}
+
+	if q := core.Quiet(event.App); q != nil {
+		level := slog.LevelInfo
+		if err != nil {
+			level = slog.LevelError
+		}
+		if level < q.LogLevel {
+			return
+		}
 	}
 
 	attrs := make([]any, 0, 15)
@@ -450,7 +460,11 @@ func logRequest(event *core.RequestEvent, err error) {
 		attrs = append(attrs, slog.String("auth", ""))
 	}
 
-	if event.App.Settings().Logs.LogIP {
+	logIP := event.App.Settings().Logs.LogIP
+	if q := core.Quiet(event.App); q != nil {
+		logIP = q.LogIP
+	}
+	if logIP {
 		attrs = append(
 			attrs,
 			slog.String("userIP", event.RealIP()),

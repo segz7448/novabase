@@ -48,10 +48,12 @@ type Event struct {
 }
 
 type plugin struct {
-	app           core.App
-	mu            sync.Mutex
-	known         map[string]map[key]*User // keyed by room record ID; empty means global
-	previousRooms map[string]*core.Record
+	app             core.App
+	mu              sync.Mutex
+	known           map[string]map[key]*User // keyed by room record ID; empty means global
+	previousRooms   map[string]*core.Record
+	quietCheckpoint func()
+	quietCleanup    func()
 }
 
 func MustRegister(app core.App) {
@@ -168,8 +170,12 @@ func Register(app core.App) error {
 	}
 	app.OnRecordAfterUpdateSuccess().BindFunc(refresh)
 	app.OnRecordAfterDeleteSuccess().BindFunc(refresh)
-	app.Cron().MustAdd("__nbPresenceCheckpoint__", "* * * * *", p.checkpointActive)
-	app.Cron().MustAdd("__nbPresenceCleanup__", "11 * * * *", func() {
+	p.quietCheckpoint = core.QuietCron(app, "__nbPresenceCheckpoint__", "* * * * *", func() (bool, error) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.previousRooms) > 0, nil
+	}, p.checkpointActive)
+	p.quietCleanup = core.QuietDataCron(app, false, "__nbPresenceCleanup__", "11 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_presence_lease UNION ALL SELECT 1 FROM _nb_presence_seen UNION ALL SELECT 1 FROM _nb_presence_checkpoint)`, func() {
 		now := time.Now()
 		_, err := app.DB().NewQuery(`DELETE FROM _nb_presence_lease WHERE expires < {:now}; DELETE FROM _nb_presence_seen WHERE seen < {:retention}; DELETE FROM _nb_presence_checkpoint WHERE seen < {:retention};`).Bind(dbx.Params{"now": now.UnixMilli(), "retention": now.Add(-30 * 24 * time.Hour).UnixMilli()}).Execute()
 		if err != nil {
@@ -319,6 +325,9 @@ func (p *plugin) sync() {
 	}
 	p.known = current
 	p.previousRooms = remember
+	if p.quietCheckpoint != nil {
+		p.quietCheckpoint()
+	}
 }
 
 func (p *plugin) broadcast(clients map[string]subscriptions.Client, room *core.Record, topic string, ev Event) {

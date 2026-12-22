@@ -60,5 +60,17 @@ func StartRecordTrigger(app core.App, eventID, runID string, raw json.RawMessage
 		}
 		return logStep(tx, runRow{ID: runID}, "started", "record-trigger", eventID)
 	})
+	if err == nil {
+		if info := app.TxInfo(); info != nil {
+			info.OnComplete(func(err error) error {
+				if err == nil {
+					signal(app)
+				}
+				return nil
+			})
+		} else {
+			signal(app)
+		}
+	}
 	return runID, err
 }

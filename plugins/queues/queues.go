@@ -32,6 +32,7 @@ package queues
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -47,6 +49,7 @@ import (
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/requesttrace"
+	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/types"
 )
 
@@ -58,10 +61,13 @@ const (
 var nameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 type plugin struct {
-	app      core.App
-	mu       sync.Mutex
-	running  map[string]int // queue -> in-flight jobs
-	internal map[string]InternalQueue
+	app          core.App
+	mu           sync.Mutex
+	running      map[string]int // queue -> in-flight jobs
+	internal     map[string]InternalQueue
+	wakeCleanup  func()
+	quietServing atomic.Bool
+	workers      sync.WaitGroup
 }
 
 // Options for Enqueue.
@@ -102,11 +108,36 @@ func Register(app core.App) error {
 		e.Router.POST("/api/novabase/jobs/{id}/nack", p.nackHTTP).Bind(su)
 		e.Router.POST("/api/novabase/jobs/{id}/retry", p.retryHTTP).Bind(su)
 		e.Router.GET("/api/novabase/queues", p.stats).Bind(su)
-		go p.loop()
+		if core.Quiet(app) == nil {
+			go p.loop()
+		} else {
+			p.quietServing.Store(true)
+			p.quietWake()
+		}
 		return e.Next()
 	})
 
-	app.Cron().MustAdd("__nbQueuesCleanup__", "17 * * * *", func() {
+	if core.Quiet(app) != nil {
+		app.OnTerminate().Bind(&hook.Handler[*core.TerminateEvent]{Priority: 950, Func: func(e *core.TerminateEvent) error {
+			p.quietServing.Store(false)
+			p.workers.Wait()
+			return e.Next()
+		}})
+		onChange := func(e *core.RecordEvent) error {
+			p.quietWake()
+			if e.Record.Collection().Name == JobsCollection {
+				p.wakeCleanup()
+			}
+			return e.Next()
+		}
+		for _, name := range []string{QueuesCollection, JobsCollection} {
+			app.OnRecordAfterCreateSuccess(name).BindFunc(onChange)
+			app.OnRecordAfterUpdateSuccess(name).BindFunc(onChange)
+			app.OnRecordAfterDeleteSuccess(name).BindFunc(onChange)
+		}
+	}
+
+	p.wakeCleanup = core.QuietDataCron(app, false, "__nbQueuesCleanup__", "17 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_jobs WHERE status='done')`, func() {
 		cut := types.NowDateTime().Add(-7 * 24 * time.Hour).String()
 		app.DB().NewQuery("DELETE FROM " + JobsCollection + " WHERE status = 'done' AND updated < {:c}").Bind(dbx.Params{"c": cut}).Execute()
 	})
@@ -257,11 +288,14 @@ func (p *plugin) claim(queue string, lock time.Duration) (*core.Record, error) {
 	now := types.NowDateTime()
 	var id string
 	err := p.app.DB().NewQuery(`UPDATE ` + JobsCollection + ` SET status='running', attempts=attempts+1, locked_until={:lock}, updated={:now}
-WHERE id = (SELECT id FROM ` + JobsCollection + ` WHERE queue={:q} AND ((status='pending' AND run_at<={:now}) OR (status='running' AND locked_until<{:now}))
+WHERE id = (SELECT id FROM ` + JobsCollection + ` WHERE queue={:q} AND ((status='pending' AND run_at<={:now}) OR (status='running' AND locked_until<={:now}))
 ORDER BY priority DESC, run_at ASC LIMIT 1) RETURNING id`).
 		Bind(dbx.Params{"q": queue, "now": now.String(), "lock": now.Add(lock).String()}).Row(&id)
-	if err != nil || id == "" {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && id == "") {
 		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	return p.app.FindRecordById(JobsCollection, id)
 }
@@ -311,57 +345,139 @@ func (p *plugin) loop() {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	for range t.C {
-		if !p.app.IsBootstrapped() {
+		if p.app.IsBootstrapped() {
+			_, _ = p.pump(false)
+		}
+	}
+}
+
+func (p *plugin) quietWake() {
+	if q := core.Quiet(p.app); q != nil && p.quietServing.Load() {
+		q.Scheduler.Request("queues.dispatch", time.Time{}, p.quietRun)
+	}
+}
+
+func (p *plugin) quietRun() {
+	if !p.app.IsBootstrapped() {
+		return
+	}
+	next, err := p.pump(true)
+	if err != nil {
+		next = time.Now().Add(time.Second)
+	}
+	if !next.IsZero() {
+		core.Quiet(p.app).Scheduler.Request("queues.dispatch", next, p.quietRun)
+	}
+}
+
+func (p *plugin) due(name string) (time.Time, error) {
+	var due sql.NullString
+	err := p.app.DB().NewQuery(`SELECT MIN(CASE WHEN status='running' THEN locked_until ELSE run_at END)
+  FROM _nb_jobs WHERE queue={:q} AND status IN ('pending','running')`).Bind(dbx.Params{"q": name}).Row(&due)
+	if err != nil || !due.Valid {
+		return time.Time{}, err
+	}
+	dt, err := types.ParseDateTime(due.String)
+	if err != nil || dt.IsZero() {
+		return time.Now(), nil
+	}
+	return dt.Time(), nil
+}
+
+func (p *plugin) pump(quiet bool) (time.Time, error) {
+	var next time.Time
+	eligible := func(name string) (bool, error) {
+		if !quiet {
+			return true, nil
+		}
+		due, err := p.due(name)
+		if err != nil || due.IsZero() {
+			return false, err
+		}
+		if due.After(time.Now()) {
+			if next.IsZero() || due.Before(next) {
+				next = due
+			}
+			return false, nil
+		}
+		return true, nil
+	}
+	for name, conf := range p.internal {
+		if p.atCapacity(name, 1) {
 			continue
 		}
-		p.pumpInternal()
-		confs, err := p.app.FindAllRecords(QueuesCollection)
+		due, err := eligible(name)
 		if err != nil {
+			return next, err
+		}
+		if due && !p.pumpInternalOne(name, conf) && quiet {
+			return time.Now().Add(time.Second), nil
+		}
+	}
+	confs, err := p.app.FindAllRecords(QueuesCollection)
+	if err != nil {
+		return next, err
+	}
+	for _, c := range confs {
+		ht := c.GetString("handler_type")
+		name := c.GetString("name")
+		if ht == "pull" || ht == "" || strings.HasPrefix(name, internalPrefix) {
 			continue
 		}
-		for _, c := range confs {
-			ht := c.GetString("handler_type")
-			if ht == "pull" || ht == "" {
-				continue
-			}
-			name := c.GetString("name")
-			if strings.HasPrefix(name, internalPrefix) {
-				continue
-			}
-			conc := c.GetInt("concurrency")
-			if conc <= 0 {
-				conc = 1
-			}
-			timeout := time.Duration(c.GetInt("timeout")) * time.Second
-			if timeout <= 0 {
-				timeout = 30 * time.Second
-			}
-			for {
-				p.mu.Lock()
-				if p.running[name] >= conc {
-					p.mu.Unlock()
-					break
-				}
-				p.running[name]++
-				p.mu.Unlock()
-				job, err := p.claim(name, timeout+5*time.Second)
-				if err != nil || job == nil {
-					p.mu.Lock()
-					p.running[name]--
-					p.mu.Unlock()
-					break
-				}
-				go func(job *core.Record, ht, target string) {
-					defer func() {
-						p.mu.Lock()
-						p.running[name]--
-						p.mu.Unlock()
-					}()
-					res, err := p.runHandler(job, ht, target, timeout)
-					p.finish(job, res, err)
-				}(job, ht, c.GetString("target"))
-			}
+		conc := max(c.GetInt("concurrency"), 1)
+		timeout := time.Duration(c.GetInt("timeout")) * time.Second
+		if timeout <= 0 {
+			timeout = 30 * time.Second
 		}
+		for !p.atCapacity(name, conc) {
+			due, err := eligible(name)
+			if err != nil {
+				return next, err
+			}
+			if !due {
+				break
+			}
+			p.mu.Lock()
+			p.running[name]++
+			p.mu.Unlock()
+			job, err := p.claim(name, timeout+5*time.Second)
+			if err != nil || job == nil {
+				p.mu.Lock()
+				p.running[name]--
+				p.mu.Unlock()
+				if quiet && err != nil {
+					return next, err
+				}
+				if quiet {
+					return time.Now().Add(time.Second), nil
+				}
+				break
+			}
+			p.workers.Add(1)
+			go func(job *core.Record, ht, target string) {
+				defer p.workers.Done()
+				defer p.workerDone(name)
+				res, err := p.runHandler(job, ht, target, timeout)
+				p.finish(job, res, err)
+			}(job, ht, c.GetString("target"))
+		}
+	}
+	return next, nil
+}
+
+func (p *plugin) atCapacity(name string, capacity int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.running[name] >= capacity
+}
+
+func (p *plugin) workerDone(name string) {
+	p.mu.Lock()
+	p.running[name]--
+	p.mu.Unlock()
+	p.quietWake()
+	if p.wakeCleanup != nil {
+		p.wakeCleanup()
 	}
 }
 

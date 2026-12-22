@@ -55,6 +55,7 @@ type storageLifecycle struct {
 	mu      sync.Mutex
 	buckets [128]sync.RWMutex
 	cursors map[[2]int64]lifecycleCandidate
+	wake    func()
 }
 
 func newLifecycle(app core.App) *storageLifecycle {
@@ -159,6 +160,9 @@ func (l *storageLifecycle) putHTTP(e *core.RequestEvent) error {
 	}
 	delete(l.cursors, [2]int64{rule.ID, 0})
 	delete(l.cursors, [2]int64{rule.ID, 1})
+	if l.wake != nil {
+		l.wake()
+	}
 	return e.JSON(http.StatusOK, rule)
 }
 
@@ -175,6 +179,9 @@ func (l *storageLifecycle) deleteHTTP(e *core.RequestEvent) error {
 	id, _ := strconv.ParseInt(e.Request.PathValue("id"), 10, 64)
 	delete(l.cursors, [2]int64{id, 0})
 	delete(l.cursors, [2]int64{id, 1})
+	if l.wake != nil {
+		l.wake()
+	}
 	return e.NoContent(http.StatusNoContent)
 }
 

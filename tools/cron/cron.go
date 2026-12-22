@@ -15,18 +15,22 @@ import (
 	"sync"
 	"time"
 
+	"github.com/segz7448/novabase/tools/quiet"
 	"github.com/segz7448/novabase/tools/routine"
 )
 
 // Cron is a crontab-like struct for tasks/jobs scheduling.
 type Cron struct {
-	timezone   *time.Location
-	ticker     *time.Ticker
-	startTimer *time.Timer
-	tickerDone chan bool
-	jobs       []*Job
-	interval   time.Duration
-	mux        sync.RWMutex
+	timezone        *time.Location
+	ticker          *time.Ticker
+	startTimer      *time.Timer
+	tickerDone      chan bool
+	jobs            []*Job
+	interval        time.Duration
+	mux             sync.RWMutex
+	quiet           *quiet.Scheduler
+	quietRunning    bool
+	quietGeneration uint64
 }
 
 // New create a new Cron struct with default tick interval of 1 minute
@@ -64,6 +68,7 @@ func (c *Cron) SetTimezone(l *time.Location) {
 	defer c.mux.Unlock()
 
 	c.timezone = l
+	c.refreshQuietLocked()
 }
 
 // MustAdd is similar to Add() but panic on failure.
@@ -105,6 +110,7 @@ func (c *Cron) Add(jobId string, cronExpr string, fn func()) error {
 		schedule: schedule,
 	})
 
+	c.refreshQuietLocked()
 	return nil
 }
 
@@ -120,6 +126,7 @@ func (c *Cron) Remove(jobId string) {
 	c.jobs = slices.DeleteFunc(c.jobs, func(j *Job) bool {
 		return j.Id() == jobId
 	})
+	c.refreshQuietLocked()
 }
 
 // RemoveAll removes all registered cron jobs.
@@ -128,6 +135,7 @@ func (c *Cron) RemoveAll() {
 	defer c.mux.Unlock()
 
 	c.jobs = []*Job{}
+	c.refreshQuietLocked()
 }
 
 // Total returns the current total number of registered cron jobs.
@@ -158,6 +166,11 @@ func (c *Cron) Stop() {
 	c.mux.Lock()
 	defer c.mux.Unlock()
 
+	if c.quiet != nil {
+		c.quietRunning = false
+		c.refreshQuietLocked()
+		return
+	}
 	if c.startTimer != nil {
 		c.startTimer.Stop()
 		c.startTimer = nil
@@ -177,6 +190,14 @@ func (c *Cron) Stop() {
 // Calling Start() on already started cron will restart the ticker.
 func (c *Cron) Start() {
 	c.Stop()
+	c.mux.Lock()
+	if c.quiet != nil {
+		c.quietRunning = true
+		c.refreshQuietLocked()
+		c.mux.Unlock()
+		return
+	}
+	c.mux.Unlock()
 
 	// delay the ticker to start at 00 of 1 c.interval duration
 	now := time.Now()
@@ -212,7 +233,7 @@ func (c *Cron) HasStarted() bool {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
 
-	return c.ticker != nil
+	return c.quietRunning || c.ticker != nil
 }
 
 // runDue runs all registered jobs that are scheduled for the provided time.
@@ -227,4 +248,77 @@ func (c *Cron) runDue(t time.Time) {
 			routine.FireAndForget(j.Run)
 		}
 	}
+}
+
+// UseQuiet selects a deadline-driven cron. Call before Start. Registered jobs
+// keep their calendar expressions and an empty cron never arms a timer.
+func (c *Cron) UseQuiet(s *quiet.Scheduler) {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+	c.quiet = s
+}
+
+func (c *Cron) refreshQuietLocked() {
+	if c.quiet == nil {
+		return
+	}
+	const key = "core.cron"
+	c.quietGeneration++
+	gen := c.quietGeneration
+	c.quiet.Cancel(key)
+	if !c.quietRunning || len(c.jobs) == 0 {
+		return
+	}
+	now := time.Now()
+	var next time.Time
+	for _, job := range c.jobs {
+		if due := job.schedule.next(now, c.timezone); !due.IsZero() && (next.IsZero() || due.Before(next)) {
+			next = due
+		}
+	}
+	if next.IsZero() {
+		return
+	}
+	c.quiet.Request(key, next, func() {
+		c.mux.Lock()
+		defer c.mux.Unlock()
+		if !c.quietRunning || c.quietGeneration != gen {
+			return
+		}
+		moment := NewMoment(next.In(c.timezone))
+		for _, job := range c.jobs {
+			if job.schedule.IsDue(moment) {
+				c.quiet.Request("cron.job."+job.Id(), time.Time{}, job.Run)
+			}
+		}
+		c.refreshQuietLocked()
+	})
+}
+
+func (s *Schedule) next(after time.Time, zone *time.Location) time.Time {
+	// Cron matches wall-clock time, including the repeated minute on a DST
+	// fallback. Skip whole dates that cannot match, rather than polling them.
+	t := after.In(zone).Truncate(time.Minute).Add(time.Minute)
+	end := after.AddDate(8, 0, 1)
+	for t.Before(end) {
+		y, m, d := t.Date()
+		_, day := s.Days[d]
+		_, month := s.Months[int(m)]
+		_, weekday := s.DaysOfWeek[int(t.Weekday())]
+		if !day || !month || !weekday {
+			next := time.Date(y, m, d+1, 0, 0, 0, 0, zone)
+			if next.After(t) {
+				t = next
+				continue
+			}
+		} else {
+			_, hour := s.Hours[t.Hour()]
+			_, minute := s.Minutes[t.Minute()]
+			if hour && minute {
+				return t
+			}
+		}
+		t = t.Add(time.Minute)
+	}
+	return time.Time{}
 }

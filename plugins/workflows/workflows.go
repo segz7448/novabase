@@ -16,6 +16,7 @@ import (
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/functions"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/security"
 )
 
@@ -110,6 +111,7 @@ type engine struct {
 	mu      sync.Mutex
 	cancel  context.CancelFunc
 	workers chan struct{}
+	active  sync.WaitGroup
 }
 
 func Register(app core.App) {
@@ -148,7 +150,15 @@ func Register(app core.App) {
 		p.cancel = cancel
 
 		p.mu.Unlock()
-		go p.loop(ctx)
+		if core.Quiet(app) == nil {
+			go p.loop(ctx)
+		} else {
+			app.Store().Set(quietEngine, func() { p.request(ctx, time.Time{}) })
+			wakeOnJob := func(e *core.RecordEvent) error { signal(e.App); return e.Next() }
+			app.OnRecordAfterUpdateSuccess(queues.JobsCollection).BindFunc(wakeOnJob)
+			app.OnRecordAfterDeleteSuccess(queues.JobsCollection).BindFunc(wakeOnJob)
+			p.request(ctx, time.Time{})
+		}
 		return e.Next()
 	})
 	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
@@ -159,12 +169,15 @@ func Register(app core.App) {
 		p.mu.Unlock()
 		return e.Next()
 	})
-	app.Cron().MustAdd("__nbWorkflowRetention__", "23 * * * *", func() {
+	if core.Quiet(app) != nil {
+		app.OnTerminate().Bind(&hook.Handler[*core.TerminateEvent]{Priority: 950, Func: func(e *core.TerminateEvent) error { p.active.Wait(); return e.Next() }})
+	}
+	app.Store().Set("workflows.quiet.retention", core.QuietDataCron(app, false, "__nbWorkflowRetention__", "23 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_workflow_runs WHERE state IN ('completed','failed','cancelled','rejected'))`, func() {
 		_, err := app.DB().NewQuery(`DELETE FROM _nb_workflow_runs WHERE id IN (SELECT id FROM _nb_workflow_runs WHERE state IN ('completed','failed','cancelled','rejected') AND updated < {:cut} ORDER BY updated LIMIT 500)`).Bind(dbx.Params{"cut": time.Now().Add(-30 * 24 * time.Hour).UnixMilli()}).Execute()
 		if err != nil {
 			app.Logger().Warn("workflow history retention failed", "error", err)
 		}
-	})
+	}))
 }
 
 const columns = `id,name,state,cursor,steps,attempt,ready,updated,created,owner,job,version,definition`
@@ -234,6 +247,7 @@ func (p *engine) start(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
+	signal(e.App)
 	e.Response.Header().Set("Cache-Control", "no-store")
 	return e.JSON(201, map[string]string{"id": id})
 }
@@ -321,6 +335,7 @@ func (p *engine) adminTransition(e *core.RequestEvent, cancel bool) error {
 	if err != nil {
 		return err
 	}
+	signal(e.App)
 	return e.NoContent(204)
 }
 
@@ -333,41 +348,94 @@ func (p *engine) loop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		if !p.app.IsBootstrapped() {
-			continue
+		p.pump(ctx)
+	}
+}
+
+const quietEngine = "workflows.dispatch"
+
+func signal(app core.App) {
+	if core.Quiet(app) == nil {
+		return
+	}
+	if fn, ok := app.Store().Get(quietEngine).(func()); ok {
+		fn()
+	}
+}
+
+func (p *engine) request(ctx context.Context, due time.Time) {
+	if ctx.Err() != nil {
+		return
+	}
+	core.Quiet(p.app).Scheduler.Request(quietEngine, due, func() {
+		if ctx.Err() != nil || !p.app.IsBootstrapped() {
+			return
 		}
-		for i := 0; i < 4; i++ {
-			worker := false
-			select {
-			case p.workers <- struct{}{}:
-				worker = true
-			default:
+		if !p.pump(ctx) {
+			p.request(ctx, time.Now().Add(time.Second))
+			return
+		}
+		var next sql.NullInt64
+		if wake, ok := p.app.Store().Get("workflows.quiet.retention").(func()); ok {
+			wake()
+		}
+		err := p.app.DB().NewQuery(`SELECT MIN(ready) FROM _nb_workflow_runs WHERE state IN ('ready','sleeping','running') OR (state='queue' AND NOT EXISTS(SELECT 1 FROM _nb_jobs WHERE id=_nb_workflow_runs.job AND status NOT IN ('done','dead')))`).Row(&next)
+		if err != nil {
+			p.request(ctx, time.Now().Add(time.Second))
+			return
+		}
+		if next.Valid {
+			at := time.UnixMilli(next.Int64)
+			if !at.After(time.Now()) {
+				at = time.Time{}
 			}
-			r, s, call, err := p.tick(worker)
-			if worker && !call {
+			p.request(ctx, at)
+		}
+	})
+}
+
+func (p *engine) pump(ctx context.Context) bool {
+	if !p.app.IsBootstrapped() {
+		return false
+	}
+
+	for i := 0; i < 4; i++ {
+		worker := false
+		select {
+		case p.workers <- struct{}{}:
+			worker = true
+		default:
+		}
+		r, s, call, err := p.tick(worker)
+		if worker && !call {
+			<-p.workers
+		}
+		if err != nil {
+			if worker && call {
 				<-p.workers
 			}
-			if err != nil {
-				if worker && call {
-					<-p.workers
-				}
-				p.app.Logger().Error("workflow scheduler failed", "error", err)
-				break
-			}
-			if r.ID == "" {
-				break
-			}
-			if call {
-				go func() { defer func() { <-p.workers }(); p.execute(ctx, r, s) }()
-			}
+			p.app.Logger().Error("workflow scheduler failed", "error", err)
+			return false
+		}
+		if r.ID == "" {
+			break
+		}
+		if call {
+			p.active.Add(1)
+			go func() { defer p.active.Done(); defer func() { <-p.workers; signal(p.app) }(); p.execute(ctx, r, s) }()
 		}
 	}
+	return true
 }
 
 func (p *engine) tick(worker bool) (r runRow, s step, call bool, err error) {
 	now := time.Now().UnixMilli()
 	err = p.app.RunInTransaction(func(tx core.App) error {
-		err := tx.DB().NewQuery(`SELECT ` + columns + ` FROM _nb_workflow_runs WHERE state IN ('ready','sleeping','running','queue') AND ready<={:now} ORDER BY ready,id LIMIT 1`).Bind(dbx.Params{"now": now}).One(&r)
+		filter := `state IN ('ready','sleeping','running','queue') AND ready<={:now}`
+		if core.Quiet(p.app) != nil {
+			filter = `(state IN ('ready','sleeping','running') AND ready<={:now}) OR (state='queue' AND NOT EXISTS(SELECT 1 FROM _nb_jobs WHERE id=_nb_workflow_runs.job AND status NOT IN ('done','dead')))`
+		}
+		err := tx.DB().NewQuery(`SELECT ` + columns + ` FROM _nb_workflow_runs WHERE ` + filter + ` ORDER BY ready,id LIMIT 1`).Bind(dbx.Params{"now": now}).One(&r)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -379,7 +447,7 @@ func (p *engine) tick(worker bool) (r runRow, s step, call bool, err error) {
 			return state(tx, r, "failed", false, now, r.Attempt, r.Job)
 		}
 		s = d.Steps[r.Cursor]
-		if s.Kind == "function" && !worker {
+		if s.Kind == "function" && !worker && r.State != "sleeping" && r.State != "queue" {
 			// Keep timers and jobs from being starved by a ready function.
 			return state(tx, r, r.State, false, now+500, r.Attempt, r.Job)
 		}

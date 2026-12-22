@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -1405,7 +1406,7 @@ func (app *BaseApp) registerBaseHooks() {
 		Priority: 999,
 	})
 
-	app.Cron().Add("__pbDBOptimize__", "0 0 * * *", func() {
+	app.Cron().MustAdd("__pbDBOptimize__", "0 0 * * *", func() {
 		_, execErr := app.NonconcurrentDB().NewQuery("PRAGMA wal_checkpoint(TRUNCATE)").Execute()
 		if execErr != nil {
 			app.Logger().Warn("Failed to run periodic PRAGMA wal_checkpoint for the main DB", slog.String("error", execErr.Error()))
@@ -1446,6 +1447,9 @@ func (app *BaseApp) registerBaseHooks() {
 func getLoggerMinLevel(app App) slog.Level {
 	var minLevel slog.Level
 
+	if q := Quiet(app); q != nil {
+		return q.LogLevel
+	}
 	if app.IsDev() {
 		minLevel = -99999
 	} else if app.Settings() != nil {
@@ -1458,13 +1462,32 @@ func getLoggerMinLevel(app App) slog.Level {
 func (app *BaseApp) initLogger() error {
 	var stopped atomic.Bool
 
+	var writes sync.WaitGroup
+	var writeMu sync.Mutex
 	duration := 3 * time.Second
-	ticker := time.NewTicker(duration)
+	q := Quiet(app)
+	batchSize := 200
+	var ticker *time.Ticker
+	if q == nil {
+		ticker = time.NewTicker(duration)
+	} else {
+		batchSize = q.LogBatch
+	}
+	const logKey = "core.logs.flush"
+	var handler *logger.BatchHandler
+	var onAdd func()
+	if q != nil {
+		onAdd = func() {
+			if !stopped.Load() {
+				q.Scheduler.Request(logKey, time.Now().Add(q.LogDelay), func() { _ = handler.WriteAll(context.Background()) })
+			}
+		}
+	}
 
 	done := make(chan struct{}, 1)
 
 	runLogsWrite := func(logs []*logger.Log) {
-		if !app.IsBootstrapped() || app.Settings().Logs.MaxDays == 0 {
+		if !app.IsBootstrapped() || RuntimeLogDays(app) == 0 {
 			return
 		}
 
@@ -1532,9 +1555,10 @@ func (app *BaseApp) initLogger() error {
 		}
 	}
 
-	handler := logger.NewBatchHandler(logger.BatchOptions{
+	handler = logger.NewBatchHandler(logger.BatchOptions{
 		Level:     getLoggerMinLevel(app),
-		BatchSize: 200,
+		BatchSize: batchSize,
+		OnAdd:     onAdd,
 		BeforeAddFunc: func(ctx context.Context, log *logger.Log) bool {
 			if app.IsDev() {
 				printLog(log)
@@ -1545,11 +1569,11 @@ func (app *BaseApp) initLogger() error {
 				}
 			}
 
-			if !stopped.Load() {
+			if ticker != nil && !stopped.Load() {
 				ticker.Reset(duration)
 			}
 
-			return app.Settings().Logs.MaxDays > 0
+			return RuntimeLogDays(app) > 0
 		},
 		WriteFunc: func(ctx context.Context, logs []*logger.Log) error {
 			// don't block and wait for the write transaction to complete
@@ -1560,6 +1584,13 @@ func (app *BaseApp) initLogger() error {
 			shouldBlock, _ := ctx.Value(logger.BlockKey).(bool)
 			if shouldBlock {
 				runLogsWrite(logs)
+			} else if q != nil {
+				writeMu.Lock()
+				if !stopped.Load() {
+					writes.Add(1)
+					routine.FireAndForget(func() { defer writes.Done(); runLogsWrite(logs) })
+				}
+				writeMu.Unlock()
 			} else {
 				routine.FireAndForget(func() { runLogsWrite(logs) })
 			}
@@ -1568,19 +1599,21 @@ func (app *BaseApp) initLogger() error {
 		},
 	})
 
-	routine.FireAndForget(func() {
-		ctx := context.Background()
+	if ticker != nil {
+		routine.FireAndForget(func() {
+			ctx := context.Background()
 
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				handler.WriteAll(ctx)
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+					handler.WriteAll(ctx)
+				}
 			}
-		}
-	})
+		})
 
+	}
 	app.logger = slog.New(handler)
 
 	// attempt to write all queued logs before clearing the application bootstrap state
@@ -1590,10 +1623,21 @@ func (app *BaseApp) initLogger() error {
 			// extra precaution in case the hook was manually triggered while inside aux db transaction
 			_, isTx := e.App.AuxNonconcurrentDB().(*dbx.Tx)
 			ctx := context.WithValue(context.Background(), logger.BlockKey, !isTx)
-			handler.WriteAll(ctx)
-
-			stopped.Store(true)
-			ticker.Stop()
+			if q == nil || isTx {
+				handler.WriteAll(ctx)
+				stopped.Store(true)
+			} else {
+				writeMu.Lock()
+				stopped.Store(true)
+				writeMu.Unlock()
+				handler.WriteAll(ctx)
+				writes.Wait()
+			}
+			if ticker != nil {
+				ticker.Stop()
+			} else {
+				q.Scheduler.Cancel(logKey)
+			}
 
 			// don't block in case the hook is triggered more than once
 			select {
@@ -1621,6 +1665,11 @@ func (app *BaseApp) initLogger() error {
 				}
 			}
 
+			// Runtime overrides must not delete historical entries by level or
+			// change any persisted configuration during a quiet-mode rollout.
+			if Quiet(e.App) != nil {
+				return nil
+			}
 			// try to clear old logs not matching the new settings
 			createdBefore := types.NowDateTime().AddDate(0, 0, -1*e.App.Settings().Logs.MaxDays)
 			expr := dbx.NewExp("[[created]] <= {:date} OR [[level]] < {:level}", dbx.Params{
@@ -1646,12 +1695,21 @@ func (app *BaseApp) initLogger() error {
 	})
 
 	// cleanup old logs
-	app.Cron().Add("__pbLogsCleanup__", "0 */6 * * *", func() {
-		deleteErr := app.DeleteOldLogs(time.Now().AddDate(0, 0, -1*app.Settings().Logs.MaxDays))
+	cleanup := func() {
+		deleteErr := app.DeleteOldLogs(time.Now().AddDate(0, 0, -1*RuntimeLogDays(app)))
 		if deleteErr != nil {
 			app.Logger().Warn("Failed to delete old logs", "error", deleteErr)
 		}
-	})
+	}
+	if q == nil {
+		app.Cron().MustAdd("__pbLogsCleanup__", "0 */6 * * *", cleanup)
+	} else {
+		if wake, _ := app.Store().Get("core.quiet.logs.retention").(func()); wake == nil {
+			wake = QuietDataCron(app, true, "__pbLogsCleanup__", "0 */6 * * *", `SELECT EXISTS(SELECT 1 FROM _logs)`, cleanup)
+			app.Store().Set("core.quiet.logs.retention", wake)
+			app.OnModelAfterCreateSuccess(LogsTableName).BindFunc(func(e *ModelEvent) error { wake(); return e.Next() })
+		}
+	}
 
 	return nil
 }

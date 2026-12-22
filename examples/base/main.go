@@ -98,6 +98,9 @@ func main() {
 		AuxMaxIdleConns:  8,
 	})
 
+	if err := core.EnableQuiet(app, os.Getenv); err != nil {
+		log.Fatal(err)
+	}
 	core.InstallAndroidDNS(app)
 	novatunnel.RegisterCommands(app.RootCmd)
 	calls.RegisterEdgeCommand(app.RootCmd)

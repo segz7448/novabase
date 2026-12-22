@@ -73,16 +73,23 @@ func MustRegister(app core.App) {
 		e.Router.GET("/api/novabase/log-monitors/notifications", p.historyHTTP).Bind(admin, apis.SkipSuccessActivityLog())
 		return e.Next()
 	})
-	app.Cron().MustAdd("__nbLogMonitors__", "* * * * *", func() {
+	wake := core.QuietDataCron(app, false, "__nbLogMonitors__", "* * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_log_monitors WHERE enabled=1)`, func() {
 		if _, err := p.evaluate(time.Now()); err != nil && !errors.Is(err, errDisabled) {
 			app.Logger().Error("Failed to evaluate request log monitors", "error", err.Error())
 		}
 	})
-	app.Cron().MustAdd("__nbMonitorNotificationCleanup__", "31 * * * *", func() {
+	if core.Quiet(app) != nil {
+		changed := func(e *core.RecordEvent) error { wake(); return e.Next() }
+		app.OnRecordAfterCreateSuccess(Collection).BindFunc(changed)
+		app.OnRecordAfterUpdateSuccess(Collection).BindFunc(changed)
+		app.OnRecordAfterDeleteSuccess(Collection).BindFunc(changed)
+	}
+	retention := core.QuietDataCron(app, false, "__nbMonitorNotificationCleanup__", "31 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_monitor_notifications)`, func() {
 		if err := pruneNotificationHistory(app, time.Now()); err != nil {
 			app.Logger().Error("Clean up monitor notification history", "error", err.Error())
 		}
 	})
+	app.Store().Set("logmonitors.quiet.retention", retention)
 }
 
 func ptr(v float64) *float64 { return &v }
@@ -191,6 +198,9 @@ func (p *plugin) evaluateHTTP(e *core.RequestEvent) error {
 }
 
 func (p *plugin) evaluate(now time.Time) ([]*core.Record, error) {
+	if wake, ok := p.app.Store().Get("logmonitors.quiet.retention").(func()); ok {
+		defer wake()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	logsOff := p.app.Settings().Logs.MaxDays == 0

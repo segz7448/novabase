@@ -87,11 +87,11 @@ func Register(app core.App) error {
 		return ensureDatabaseRoutes(e.App)
 	})
 
-	app.Cron().MustAdd("__nbBroadcastRetryCleanup__", "23 * * * *", func() {
+	app.Store().Set("broadcast.quiet.retention", core.QuietDataCron(app, false, "__nbBroadcastRetryCleanup__", "23 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_broadcast_retries)`, func() {
 		if err := pruneRetries(app, time.Now()); err != nil {
 			app.Logger().Error("Clean up broadcast retry keys", "error", err.Error())
 		}
-	})
+	}))
 
 	// authorize subscriptions to broadcast channels
 	app.OnRealtimeSubscribeRequest().Bind(&hook.Handler[*core.RealtimeSubscribeRequestEvent]{
@@ -403,6 +403,9 @@ func publishHTTP(e *core.RequestEvent) error {
 	}
 	if err != nil {
 		return e.InternalServerError("", err)
+	}
+	if wake, ok := e.App.Store().Get("broadcast.quiet.retention").(func()); ok {
+		wake()
 	}
 	return e.JSON(http.StatusOK, map[string]any{"ok": true, "id": id})
 }

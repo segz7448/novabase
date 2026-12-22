@@ -74,11 +74,11 @@ func Register(app core.App) {
 		e.Router.GET(Base+"/summary", summaryHTTP).Bind(admin)
 		return e.Next()
 	})
-	app.Cron().MustAdd("novabase-real-speed-retention", "17 * * * *", func() {
+	app.Store().Set("realspeed.quiet.retention", core.QuietDataCron(app, false, "novabase-real-speed-retention", "17 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_realspeed_histograms)`, func() {
 		if err := prune(app, time.Now()); err != nil {
 			app.Logger().Warn("Could not trim real-user speed aggregates", "error", err)
 		}
-	})
+	}))
 }
 
 func readJSON(r io.Reader, target any) bool {
@@ -227,6 +227,9 @@ func collectHTTP(limiter *budget) func(*core.RequestEvent) error {
 			ON CONFLICT(stream,day,metric,bucket) DO UPDATE SET n=MIN(n+1,1000000000)`).Bind(p).Execute()
 		if err != nil {
 			return e.NoContent(http.StatusServiceUnavailable)
+		}
+		if wake, ok := e.App.Store().Get("realspeed.quiet.retention").(func()); ok {
+			wake()
 		}
 		return e.NoContent(http.StatusNoContent)
 	}

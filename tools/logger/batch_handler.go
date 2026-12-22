@@ -30,6 +30,8 @@ type BatchOptions struct {
 	//
 	// Return false to skip adding the log into the batch queue.
 	BeforeAddFunc func(ctx context.Context, log *Log) bool
+	// OnAdd runs after an entry has been queued.
+	OnAdd func()
 
 	// Level reports the minimum level to log.
 	// Levels with lower levels are discarded.
@@ -189,6 +191,9 @@ func (h *BatchHandler) Handle(ctx context.Context, r slog.Record) error {
 	totalLogs := len(h.logs)
 	h.mux.Unlock()
 
+	if h.options.OnAdd != nil {
+		h.options.OnAdd()
+	}
 	if totalLogs >= h.options.BatchSize {
 		if err := h.WriteAll(ctx); err != nil {
 			return err

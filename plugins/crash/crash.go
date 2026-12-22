@@ -125,7 +125,7 @@ func Register(app core.App) {
 		e.Router.GET(Base+"/groups/{id}/events", listEvents).Bind(apis.RequireSuperuserAuth())
 		return e.Next()
 	})
-	app.Cron().MustAdd("novabase-crash-sweep", "23 * * * *", func() { sweep(app) })
+	app.Store().Set("crash.quiet.sweep", core.QuietDataCron(app, false, "novabase-crash-sweep", "23 * * * *", `SELECT EXISTS(SELECT 1 FROM _nb_crash_release_minutes UNION ALL SELECT 1 FROM _nb_crash_groups WHERE status='resolved')`, func() { sweep(app) }))
 }
 
 // sweep removes resolved groups idle for resolvedSweepDays and caps the
@@ -268,6 +268,7 @@ func reportHTTP(limiter *ipLimiter) func(e *core.RequestEvent) error {
 		if err != nil {
 			return e.InternalServerError("Could not store the report.", nil)
 		}
+		wakeSweep(e.App)
 		return e.JSON(http.StatusCreated, map[string]any{"id": id, "group": groupID})
 	}
 }
@@ -403,6 +404,7 @@ func setGroup(e *core.RequestEvent) error {
 	if _, err := e.App.DB().NewQuery("UPDATE " + groupsTable + " SET status={:status} WHERE id={:id}").Bind(dbx.Params{"status": in.Status, "id": g.ID}).Execute(); err != nil {
 		return e.InternalServerError("Could not update the group.", nil)
 	}
+	wakeSweep(e.App)
 	return e.JSON(200, map[string]any{"id": g.ID, "status": in.Status})
 }
 
@@ -456,4 +458,10 @@ func listEvents(e *core.RequestEvent) error {
 		next = strconv.FormatInt(rows[len(rows)-1].Seq, 10)
 	}
 	return e.JSON(200, map[string]any{"items": rows, "nextCursor": next})
+}
+
+func wakeSweep(app core.App) {
+	if wake, ok := app.Store().Get("crash.quiet.sweep").(func()); ok {
+		wake()
+	}
 }
