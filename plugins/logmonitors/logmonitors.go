@@ -203,7 +203,7 @@ func (p *plugin) evaluate(now time.Time) ([]*core.Record, error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	logsOff := p.app.Settings().Logs.MaxDays == 0
+	logsOff := core.RuntimeLogDays(p.app) == 0
 	records, err := p.app.FindRecordsByFilter(Collection, "enabled = true", "+id", maxMonitors+1, 0)
 	if err != nil {
 		return nil, err

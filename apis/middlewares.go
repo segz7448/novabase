@@ -450,17 +450,18 @@ func logRequest(event *core.RequestEvent, err error) {
 		slog.String("userAgent", cutStr(event.Request.UserAgent(), 2000)),
 	)
 
+	logSettings := event.App.Settings().LogSettings()
 	if event.Auth != nil {
 		attrs = append(attrs, slog.String("auth", event.Auth.Collection().Name))
 
-		if event.App.Settings().Logs.LogAuthId {
+		if logSettings.LogAuthId {
 			attrs = append(attrs, slog.String("authId", event.Auth.Id))
 		}
 	} else {
 		attrs = append(attrs, slog.String("auth", ""))
 	}
 
-	logIP := event.App.Settings().Logs.LogIP
+	logIP := logSettings.LogIP
 	if q := core.Quiet(event.App); q != nil {
 		logIP = q.LogIP
 	}

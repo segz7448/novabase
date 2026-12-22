@@ -107,7 +107,7 @@ func RuntimeLogDays(app App) int {
 	if q := Quiet(app); q != nil && q.LogDays >= 0 {
 		return q.LogDays
 	}
-	return app.Settings().Logs.MaxDays
+	return app.Settings().LogSettings().MaxDays
 }
 
 // QuietCron registers normally in the default profile. In quiet mode, it

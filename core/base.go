@@ -1453,7 +1453,7 @@ func getLoggerMinLevel(app App) slog.Level {
 	if app.IsDev() {
 		minLevel = -99999
 	} else if app.Settings() != nil {
-		minLevel = slog.Level(app.Settings().Logs.MinLevel)
+		minLevel = slog.Level(app.Settings().LogSettings().MinLevel)
 	}
 
 	return minLevel
@@ -1564,7 +1564,7 @@ func (app *BaseApp) initLogger() error {
 				printLog(log)
 
 				// manually check the log level and skip if necessary
-				if log.Level < slog.Level(app.Settings().Logs.MinLevel) {
+				if log.Level < slog.Level(app.Settings().LogSettings().MinLevel) {
 					return false
 				}
 			}
@@ -1671,10 +1671,11 @@ func (app *BaseApp) initLogger() error {
 				return nil
 			}
 			// try to clear old logs not matching the new settings
-			createdBefore := types.NowDateTime().AddDate(0, 0, -1*e.App.Settings().Logs.MaxDays)
+			logSettings := e.App.Settings().LogSettings()
+			createdBefore := types.NowDateTime().AddDate(0, 0, -logSettings.MaxDays)
 			expr := dbx.NewExp("[[created]] <= {:date} OR [[level]] < {:level}", dbx.Params{
 				"date":  createdBefore.String(),
-				"level": e.App.Settings().Logs.MinLevel,
+				"level": logSettings.MinLevel,
 			})
 			_, err = e.App.AuxNonconcurrentDB().Delete((&Log{}).TableName(), expr).Execute()
 			if err != nil {
@@ -1682,7 +1683,7 @@ func (app *BaseApp) initLogger() error {
 			}
 
 			// no logs are allowed -> try to reclaim preserved disk space after the previous delete operation
-			if e.App.Settings().Logs.MaxDays == 0 {
+			if logSettings.MaxDays == 0 {
 				err = e.App.AuxVacuum()
 				if err != nil {
 					e.App.Logger().Debug("Failed to VACUUM aux database", "error", err)

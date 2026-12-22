@@ -325,10 +325,17 @@ func (s *Settings) Merge(other *Settings) error {
 	return json.Unmarshal(raw, &s)
 }
 
+// LogSettings returns a copy of log settings under the settings reload lock.
+func (s *Settings) LogSettings() LogsConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Logs
+}
+
 // Clone creates a new deep copy of the current settings.
 func (s *Settings) Clone() (*Settings, error) {
 	clone := &Settings{
-		isNew: s.isNew,
+		isNew: s.IsNew(),
 	}
 
 	if err := clone.Merge(s); err != nil {

@@ -168,7 +168,14 @@ func TestMonitorAPIIsPrivateAndProtectsState(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"state":"no_data"`) || !strings.Contains(w.Body.String(), `"threshold":3`) {
 		t.Fatalf("unexpected edit: %s", w.Body)
 	}
-	app.Settings().Logs.MaxDays = 0
+	settings, err := app.Settings().Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Logs.MaxDays = 0
+	if err := app.Save(settings); err != nil {
+		t.Fatal(err)
+	}
 	request("POST", evaluatePath, "", token, http.StatusBadRequest)
 }
 
