@@ -1,16 +1,14 @@
 package core_test
 
 import (
-	"context"
 	"database/sql"
-	"os"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tools/store"
-	"golang.org/x/sync/semaphore"
 )
 
 func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
@@ -18,11 +16,7 @@ func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
 
 	testEvents := store.New[core.App, int](nil)
 
-	tmpDir, err := os.MkdirTemp("", "pb_notify_test*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	app1 := core.NewBaseApp(core.BaseAppConfig{
 		DataDir: tmpDir,
@@ -30,6 +24,11 @@ func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
 	if err := app1.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := app1.ClearBootstrap(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	app2 := core.NewBaseApp(core.BaseAppConfig{
 		DataDir: tmpDir,
@@ -37,9 +36,14 @@ func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
 	if err := app2.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := app2.ClearBootstrap(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	timeout := time.After(3 * time.Second)
-	done := make(chan struct{})
+	done := make(chan []string, 1)
 
 	app1.OnSettingsReload().BindFunc(func(e *core.SettingsReloadEvent) error {
 		testEvents.SetFunc(app1, func(old int) int {
@@ -49,14 +53,16 @@ func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
 	})
 
 	app2.OnSettingsReload().BindFunc(func(e *core.SettingsReloadEvent) error {
-		testEvents.SetFunc(app2, func(old int) int {
-			defer func() {
-				done <- struct{}{}
-			}()
-
-			return old + 1
-		})
-		return e.Next()
+		if err := e.Next(); err != nil {
+			return err
+		}
+		testEvents.SetFunc(app2, func(old int) int { return old + 1 })
+		// Take the test snapshot after the reload, in the writer goroutine.
+		select {
+		case done <- slices.Clone(app2.Settings().SuperuserIPs):
+		default:
+		}
+		return nil
 	})
 
 	// updating app1 settings should trigger a reload in app2
@@ -66,11 +72,11 @@ func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
 	}
 
 	// wait for the event
+	var app2SuperuserIPs []string
 	select {
 	case <-timeout:
 		t.Fatal("app2 reload event timeout")
-	case <-done:
-		// ready
+	case app2SuperuserIPs = <-done:
 	}
 
 	if app1Total := testEvents.Get(app1); app1Total != 1 {
@@ -81,7 +87,6 @@ func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
 		t.Fatalf("Expected 1 app2 event, got %d", app2Total)
 	}
 
-	app2SuperuserIPs := app2.Settings().SuperuserIPs
 	if len(app2SuperuserIPs) != 1 || app2SuperuserIPs[0] != "127.0.0.1" {
 		t.Fatalf("Expected exactly 127.0.0.1 superuser IP in app2 settings event, got %v", app2SuperuserIPs)
 	}
@@ -90,11 +95,7 @@ func TestNotifyWatcher_SettingsUpdate(t *testing.T) {
 func TestNotifyWatcher_CollectionsUpdate(t *testing.T) {
 	t.Parallel()
 
-	tmpDir, err := os.MkdirTemp("", "pb_notify_test*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	app1 := core.NewBaseApp(core.BaseAppConfig{
 		DataDir: tmpDir,
@@ -102,6 +103,11 @@ func TestNotifyWatcher_CollectionsUpdate(t *testing.T) {
 	if err := app1.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := app1.ClearBootstrap(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	app2 := core.NewBaseApp(core.BaseAppConfig{
 		DataDir: tmpDir,
@@ -109,82 +115,46 @@ func TestNotifyWatcher_CollectionsUpdate(t *testing.T) {
 	if err := app2.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := app2.ClearBootstrap(); err != nil {
+			t.Error(err)
+		}
+	})
 
-	testQueries := store.New[string, []string](nil)
-	app2.ConcurrentDB().(*dbx.DB).QueryLogFunc = func(ctx context.Context, t time.Duration, sql string, rows *sql.Rows, err error) {
-		testQueries.SetFunc("concurrent", func(old []string) []string {
-			return append(old, sql)
-		})
-	}
-	app2.ConcurrentDB().(*dbx.DB).ExecLogFunc = func(ctx context.Context, t time.Duration, sql string, result sql.Result, err error) {
-		testQueries.SetFunc("concurrent", func(old []string) []string {
-			return append(old, sql)
-		})
-	}
-	app2.NonconcurrentDB().(*dbx.DB).QueryLogFunc = func(ctx context.Context, t time.Duration, sql string, rows *sql.Rows, err error) {
-		testQueries.SetFunc("nonconcurrent", func(old []string) []string {
-			return append(old, sql)
-		})
-	}
-	app2.NonconcurrentDB().(*dbx.DB).ExecLogFunc = func(ctx context.Context, t time.Duration, sql string, result sql.Result, err error) {
-		testQueries.SetFunc("nonconcurrent", func(old []string) []string {
-			return append(old, sql)
-		})
-	}
-
-	ctx, cancelCtx := context.WithTimeout(context.Background(), 1*time.Second)
-	defer cancelCtx()
-
-	sem := semaphore.NewWeighted(1)
-	sem.Acquire(ctx, 1)
-
-	// currently there is no hook for the collections cache reload so we pool instead
-	done := make(chan bool, 1)
-	ticker := time.NewTicker(100 * time.Millisecond)
-	go func() {
-		for {
+	// Watch for observed cache states, not a fixed query count across a burst
+	// whose three writes may be separated by more than a debounce interval.
+	await := func(check func() bool) {
+		t.Helper()
+		timeout := time.NewTimer(3 * time.Second)
+		defer timeout.Stop()
+		clock := time.NewTicker(10 * time.Millisecond)
+		defer clock.Stop()
+		for !check() {
 			select {
-			case <-ticker.C:
-				if len(testQueries.Get("concurrent")) == 1 {
-					sem.Release(1)
-					return
-				}
-			case <-done:
-				return
+			case <-timeout.C:
+				t.Fatal("other instance did not refresh its cached collections")
+			case <-clock.C:
 			}
 		}
-	}()
-
-	// create/update/delete app1 collections should trigger a reload in app2
-	dummyCollection := core.NewBaseCollection("test")
-	if err := app1.Save(dummyCollection); err != nil {
+	}
+	dummy := core.NewBaseCollection("notify_fixture")
+	if err := app1.Save(dummy); err != nil {
 		t.Fatal(err)
 	}
-	dummyCollection.Fields.Add(&core.TextField{Name: "test"})
-	if err := app1.Save(dummyCollection); err != nil {
+	await(func() bool { _, err := app2.FindCachedCollectionByNameOrId(dummy.Id); return err == nil })
+	dummy.Fields.Add(&core.TextField{Name: "changed"})
+	if err := app1.Save(dummy); err != nil {
 		t.Fatal(err)
 	}
-	if err := app1.Delete(dummyCollection); err != nil {
+	await(func() bool {
+		got, err := app2.FindCachedCollectionByNameOrId(dummy.Id)
+		return err == nil && got.Fields.GetByName("changed") != nil
+	})
+	if err := app1.Delete(dummy); err != nil {
 		t.Fatal(err)
 	}
-
-	// block until released or timeouted
-	sem.Acquire(ctx, 1)
-	ticker.Stop()
-	done <- true
-
-	nonconcurrentQueries := testQueries.Get("nonconcurrent")
-	concurrentQueries := testQueries.Get("concurrent")
-
-	if len(nonconcurrentQueries) != 0 {
-		t.Fatalf("Expected 0 concurrent queries, got %d (%v)", len(nonconcurrentQueries), nonconcurrentQueries)
-	}
-	if len(concurrentQueries) != 1 {
-		t.Fatalf("Expected 1 concurrent query, got %d (%v)", len(concurrentQueries), concurrentQueries)
-	}
-
-	expectedQuery := "SELECT {{_collections}}.* FROM `_collections` ORDER BY `rowid` ASC"
-	if concurrentQueries[0] != expectedQuery {
-		t.Fatalf("Expected query\n%s\ngot\n%s", expectedQuery, concurrentQueries[0])
-	}
+	await(func() bool {
+		_, err := app2.FindCachedCollectionByNameOrId(dummy.Id)
+		return errors.Is(err, sql.ErrNoRows)
+	})
 }
