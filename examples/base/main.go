@@ -39,6 +39,7 @@ import (
 	"github.com/segz7448/novabase/plugins/hybrid"
 	"github.com/segz7448/novabase/plugins/imports"
 	"github.com/segz7448/novabase/plugins/inbox"
+	"github.com/segz7448/novabase/plugins/instancesync"
 	"github.com/segz7448/novabase/plugins/ipfirewall"
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/livequery"
@@ -215,6 +216,11 @@ func main() {
 		cdcRetention = n
 	}
 	if err := cdc.Register(app, cdc.Config{Collections: os.Getenv("NOVABASE_CDC"), RetentionDays: cdcRetention}); err != nil {
+		log.Fatal(err)
+	}
+
+	instancesync.RegisterCommands(app, app.RootCmd)
+	if err := instancesync.Register(app, os.Getenv("NOVABASE_INSTANCE_SYNC_CONFIG")); err != nil {
 		log.Fatal(err)
 	}
 

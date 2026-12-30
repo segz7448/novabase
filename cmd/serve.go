@@ -14,7 +14,7 @@ import (
 func NewServeCommand(app core.App, showStartBanner bool) *cobra.Command {
 	var allowedOrigins []string
 	var httpAddr string
-	var httpsAddr string
+	var httpsAddr, certFile, keyFile string
 
 	command := &cobra.Command{
 		Use:          "serve [domain(s)]",
@@ -24,14 +24,14 @@ func NewServeCommand(app core.App, showStartBanner bool) *cobra.Command {
 		RunE: func(command *cobra.Command, args []string) error {
 			// set default listener addresses if at least one domain is specified
 			if len(args) > 0 {
-				if httpAddr == "" {
+				if httpAddr == "" && certFile == "" && keyFile == "" {
 					httpAddr = "0.0.0.0:80"
 				}
 				if httpsAddr == "" {
 					httpsAddr = "0.0.0.0:443"
 				}
 			} else {
-				if httpAddr == "" {
+				if httpAddr == "" && certFile == "" && keyFile == "" {
 					httpAddr = "127.0.0.1:8090"
 				}
 			}
@@ -42,6 +42,8 @@ func NewServeCommand(app core.App, showStartBanner bool) *cobra.Command {
 				ShowStartBanner:    showStartBanner,
 				AllowedOrigins:     allowedOrigins,
 				CertificateDomains: args,
+				TLSCertFile:        certFile,
+				TLSKeyFile:         keyFile,
 			})
 
 			if errors.Is(err, http.ErrServerClosed) {
@@ -72,6 +74,9 @@ func NewServeCommand(app core.App, showStartBanner bool) *cobra.Command {
 		"",
 		"TCP address to listen for the HTTPS server\n(if domain args are specified - default to 0.0.0.0:443, otherwise - default to empty string, aka. no TLS)\nThe incoming HTTP traffic also will be auto redirected to the HTTPS version",
 	)
+
+	command.PersistentFlags().StringVar(&certFile, "tls-cert-file", "", "PEM certificate chain for operator-managed HTTPS")
+	command.PersistentFlags().StringVar(&keyFile, "tls-key-file", "", "PEM private key for operator-managed HTTPS")
 
 	return command
 }

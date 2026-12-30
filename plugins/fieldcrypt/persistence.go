@@ -338,6 +338,16 @@ func verifyExistingKey(app core.App, r Rule) error {
 func enroll(app core.App, col *core.Collection, field string) (int, error) {
 	var n int
 	err := app.RunInTransaction(func(tx core.App) error {
+		if tx.HasTable("_nb_instance_scope") {
+			var found int
+			err := tx.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM _nb_instance_scope WHERE collection={:c} AND field={:f})`).Bind(dbx.Params{"c": col.Id, "f": field}).Row(&found)
+			if err != nil {
+				return err
+			}
+			if found != 0 {
+				return errors.New("cannot protect a field while it is enrolled in instance sync")
+			}
+		}
 		r := Rule{Collection: col.Name, Field: field}
 		result, err := tx.DB().NewQuery("INSERT OR IGNORE INTO " + table + "(collection,field,created,storage_version) VALUES({:c},{:f},{:now},2)").Bind(dbx.Params{"c": r.Collection, "f": r.Field, "now": time.Now().UnixMilli()}).Execute()
 		if err != nil {

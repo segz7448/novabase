@@ -60,7 +60,7 @@ def main():
                 expect(page['items'][0]['data']['item'] == 'invoice' and page['items'][0]['schema'], 'bad insert data')
                 cursor = page['cursor']
 
-                # credentials are captured for replication but never served
+                # auth record changes are captured without storing or serving credentials
                 secret = secrets.token_hex(12)
                 api.request('POST', '/api/collections/users/records', {'email': 'u@example.test', 'password': secret, 'passwordConfirm': secret}, admin)
                 page = feed(admin, f'after={cursor}&collection=users')

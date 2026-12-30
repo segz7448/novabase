@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -44,6 +45,10 @@ type ServeConfig struct {
 	// redirect will be automatically added.
 	CertificateDomains []string
 
+	// Optional operator-managed TLS certificate and key. HTTPS is required.
+	TLSCertFile string
+	TLSKeyFile  string
+
 	// AllowedOrigins is an optional list of CORS origins (default to "*").
 	AllowedOrigins []string
 }
@@ -60,6 +65,18 @@ type ServeConfig struct {
 //		ShowStartBanner: false,
 //	})
 func Serve(app core.App, config ServeConfig) error {
+	var staticCert *tls.Certificate
+	if config.TLSCertFile != "" || config.TLSKeyFile != "" {
+		if config.HttpsAddr == "" || config.HttpAddr != "" || config.TLSCertFile == "" || config.TLSKeyFile == "" {
+			return errors.New("static TLS requires an HTTPS address, certificate and key without an HTTP listener")
+		}
+		loaded, err := tls.LoadX509KeyPair(config.TLSCertFile, config.TLSKeyFile)
+		if err != nil {
+			return fmt.Errorf("load static TLS certificate: %w", err)
+		}
+		staticCert = &loaded
+	}
+
 	if len(config.AllowedOrigins) == 0 {
 		config.AllowedOrigins = []string{"*"}
 	}
@@ -170,6 +187,12 @@ func Serve(app core.App, config ServeConfig) error {
 			return baseCtx
 		},
 		ErrorLog: log.New(&serverErrorLogWriter{app: app}, "", 0),
+	}
+
+	if staticCert != nil {
+		server.TLSConfig.GetCertificate = nil
+		server.TLSConfig.NextProtos = nil
+		server.TLSConfig.Certificates = []tls.Certificate{*staticCert}
 	}
 
 	var listener net.Listener

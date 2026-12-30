@@ -1,0 +1,374 @@
+// Package instancesync connects two enrolled NovaBase application instances
+// with Turbo Engine X100 transactional CDC windows. Configuration is opt-in.
+package instancesync
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/segz7448/novabase/apis"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/cdc"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/inbox"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/pair"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/records"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/wire"
+	"github.com/segz7448/novabase/tools/hook"
+)
+
+type Config struct {
+	Node             string              `json:"node"`
+	Epoch            string              `json:"epoch"`
+	Slot             uint8               `json:"slot"`
+	Peer             string              `json:"peer"`
+	PeerEpoch        string              `json:"peerEpoch"`
+	PeerOrigin       string              `json:"peerOrigin"`
+	BaselineDigest   string              `json:"baselineDigest"`
+	Collections      map[string][]string `json:"collections"` // stable collection IDs
+	InboundTokenEnv  string              `json:"inboundTokenEnv"`
+	OutboundTokenEnv string              `json:"outboundTokenEnv"`
+}
+
+var identityPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{16,100}$`)
+var envPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,79}$`)
+
+func LoadConfig(path string) (Config, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Config{}, err
+	}
+	defer f.Close()
+	meta, err := f.Stat()
+	if err != nil {
+		return Config{}, err
+	}
+	if !meta.Mode().IsRegular() || meta.Size() > 32<<10 {
+		return Config{}, errors.New("instance sync config must be a regular file up to 32 KiB")
+	}
+	d := json.NewDecoder(io.LimitReader(f, (32<<10)+1))
+	d.DisallowUnknownFields()
+	var c Config
+	if err := d.Decode(&c); err != nil {
+		return Config{}, err
+	}
+	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return Config{}, errors.New("configuration must contain one JSON object")
+	}
+	return c, c.validate()
+}
+
+func (c Config) validate() error {
+	if c.Slot > 1 || c.Node == c.Peer || !identityPattern.MatchString(c.Node) || !identityPattern.MatchString(c.Epoch) || !identityPattern.MatchString(c.Peer) || !identityPattern.MatchString(c.PeerEpoch) || len(c.Collections) == 0 || len(c.Collections) > 64 {
+		return errors.New("invalid instance sync identities or scope")
+	}
+	if c.InboundTokenEnv == c.OutboundTokenEnv || !envPattern.MatchString(c.InboundTokenEnv) || !envPattern.MatchString(c.OutboundTokenEnv) {
+		return errors.New("use separate credential environment variables for each replication direction")
+	}
+	return nil
+}
+
+type plugin struct {
+	app     core.App
+	config  Config
+	pair    pair.Pair
+	inbound func() string
+	sender  *wire.Sender
+	mu      sync.Mutex
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
+// Register sets up an opt-in pair. With no path, it creates no data tables or
+// network endpoints. Secrets are read from the process environment by name.
+func Register(app core.App, path string) error {
+	return register(app, path, nil)
+}
+
+func register(app core.App, path string, transport http.RoundTripper) error {
+	app.OnBackupRestore().Bind(&hook.Handler[*core.BackupEvent]{Priority: -9000, Func: func(e *core.BackupEvent) error {
+		// Do not replay old counters under the same peer epoch, even when
+		// the operator disabled the network config before attempting restore.
+		if e.App.HasTable("_nb_instance_scope") {
+			return errors.New("an enrolled instance must recover to a detached copy and a new pairing")
+		}
+		return e.Next()
+	}})
+	if path == "" {
+		return nil
+	}
+	config, err := LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	if b, err := hex.DecodeString(config.BaselineDigest); err != nil || len(b) != 32 {
+		return errors.New("a verified baseline SHA-256 is required for instance sync")
+	}
+	p := &plugin{app: app, config: config, inbound: func() string { return os.Getenv(config.InboundTokenEnv) }}
+	p.sender, err = wire.NewSender(config.PeerOrigin, func() string { return os.Getenv(config.OutboundTokenEnv) }, transport)
+	if err != nil {
+		return err
+	}
+	if err := wire.ValidateCredentials(p.inbound(), os.Getenv(config.OutboundTokenEnv)); err != nil {
+		return err
+	}
+	app.OnBootstrap().Bind(&hook.Handler[*core.BootstrapEvent]{Priority: -7000, Func: func(e *core.BootstrapEvent) error {
+		if err := e.Next(); err != nil {
+			return err
+		}
+		return p.bootstrap(e.App)
+	}})
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		e.Router.POST(wire.Path, p.receive)
+		admin := e.Router.Group("/api/novabase/instance-sync/v1/admin").Bind(apis.RequireSuperuserAuth())
+		admin.GET("/conflicts/{collection}", p.conflicts)
+		admin.POST("/conflicts/{collection}/{record}", p.resolve).Bind(apis.BodyLimit(16 << 10))
+		if err := e.Next(); err != nil {
+			return err
+		}
+		p.start()
+		return nil
+	})
+	app.OnTerminate().Bind(&hook.Handler[*core.TerminateEvent]{Priority: -7000, Func: func(e *core.TerminateEvent) error { p.stop(); return e.Next() }})
+	app.OnBootstrapClear().Bind(&hook.Handler[*core.BootstrapEvent]{Priority: -7000, Func: func(e *core.BootstrapEvent) error { p.stop(); return e.Next() }})
+	core.EnableScopedAtomicRecordWrites(app, func(record *core.Record) bool {
+		for _, name := range config.Collections[record.Collection().Id] {
+			if _, ok := record.Collection().Fields.GetByName(name).(*core.FileField); ok {
+				return true
+			}
+		}
+		return false
+	})
+	archive := func(e *core.RecordEvent) error {
+		if err := pair.ArchiveUploads(e.App, e.Record, config.Collections[e.Record.Collection().Id]); err != nil {
+			return err
+		}
+		return e.Next()
+	}
+	// Freeze and archive inputs inside the SQL transaction before NovaBase's
+	// storage interceptor saves them (priority 99).
+	app.OnRecordCreateExecute().Bind(&hook.Handler[*core.RecordEvent]{Priority: 80, Func: archive})
+	app.OnRecordUpdateExecute().Bind(&hook.Handler[*core.RecordEvent]{Priority: 80, Func: archive})
+	core.AddSchemaGuard(app, core.SchemaGuard{Before: func(tx core.App, c *core.Collection) error {
+		if _, selected := config.Collections[c.Id]; !selected || !tx.HasTable("_nb_instance_scope") {
+			return nil
+		}
+		return errors.New("deactivate and re-pair instance sync before changing this collection schema")
+	}})
+	app.OnCollectionDeleteExecute().Bind(&hook.Handler[*core.CollectionEvent]{Priority: -8000, Func: func(e *core.CollectionEvent) error {
+		if _, selected := config.Collections[e.Collection.Id]; selected && e.App.HasTable("_nb_instance_scope") {
+			return errors.New("deactivate and re-pair instance sync before deleting this collection")
+		}
+		return e.Next()
+	}})
+	return nil
+}
+
+func (p *plugin) bootstrap(app core.App) error {
+	if !cdc.Enabled(app) {
+		return errors.New("instance sync requires change data capture")
+	}
+	v, err := describe(app, p.config)
+	if err != nil {
+		return err
+	}
+	if err := v.ValidateBinding(app); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := v.Baseline(context.Background(), app, strings.ToLower(p.config.BaselineDigest)); err != nil {
+			return err
+		}
+	}
+	p.pair = v
+	return nil
+}
+
+func describe(app core.App, c Config) (pair.Pair, error) {
+	v := pair.Pair{LocalID: c.Node, Epoch: c.Epoch, Slot: c.Slot, RemoteID: c.Peer, RemoteEpoch: c.PeerEpoch, Scope: map[string]pair.Projection{}, BaselineDigest: strings.ToLower(c.BaselineDigest)}
+	for id, fields := range c.Collections {
+		col, err := app.FindCollectionByNameOrId(id)
+		if err != nil {
+			return pair.Pair{}, err
+		}
+		if col.Id != id {
+			return pair.Pair{}, errors.New("use stable collection IDs in instance sync configuration")
+		}
+		schema, err := cdc.SchemaID(app, col)
+		if err != nil {
+			return pair.Pair{}, err
+		}
+		keys := map[string]bool{}
+		for _, field := range fields {
+			if keys[field] {
+				return pair.Pair{}, errors.New("duplicate field in instance sync scope")
+			}
+			keys[field] = true
+		}
+		v.Scope[id] = pair.Projection{Schema: schema, Fields: keys}
+	}
+	return v, nil
+}
+
+func (p *plugin) receive(e *core.RequestEvent) error {
+	r := wire.Receiver{Sender: p.pair.RemoteID, Epoch: p.pair.RemoteEpoch, Secret: p.inbound, Apply: func(ctx context.Context, w pair.Window) (bool, error) {
+		replayed, err := p.pair.Apply(p.app, w, func(tx core.App, r records.Record) error { return p.pair.Project(ctx, tx, r) })
+		if errors.Is(err, inbox.ErrGap) || errors.Is(err, inbox.ErrOverlap) || errors.Is(err, inbox.ErrEpoch) {
+			return false, wire.ErrPeerWindow
+		}
+		return replayed, err
+	}, ReportError: func(err error) {
+		p.app.Logger().Warn("Instance sync rejected a staged window", "detail", errorClass(err))
+	}}
+	r.ServeHTTP(e.Response, e.Request)
+	return nil
+}
+
+func (p *plugin) conflicts(e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
+	if err := p.pair.ValidateBinding(e.App); err != nil {
+		return e.InternalServerError("Instance scope is not available.", nil)
+	}
+	col := e.Request.PathValue("collection")
+	if _, ok := p.pair.Scope[col]; !ok {
+		return e.NotFoundError("Collection is not enrolled.", nil)
+	}
+	after := e.Request.URL.Query().Get("after")
+	if len(after) > 100 {
+		return e.BadRequestError("Invalid conflict cursor.", nil)
+	}
+	out, err := records.ListConflicts(e.App, col, after)
+	if err != nil {
+		return e.InternalServerError("Could not read conflict state.", nil)
+	}
+	next := ""
+	if len(out) == 100 {
+		next = out[len(out)-1].ID
+	}
+	return e.JSON(200, map[string]any{"items": out, "nextCursor": next})
+}
+
+func (p *plugin) resolve(e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
+	if err := p.pair.ValidateBinding(e.App); err != nil {
+		return e.InternalServerError("Instance scope is not available.", nil)
+	}
+	col := e.Request.PathValue("collection")
+	if _, ok := p.pair.Scope[col]; !ok {
+		return e.NotFoundError("Collection is not enrolled.", nil)
+	}
+	var req struct {
+		Revision string           `json:"revision"`
+		Choices  map[string]uint8 `json:"choices"`
+	}
+	if err := e.BindBody(&req); err != nil || len(req.Revision) != 64 || len(req.Choices) == 0 {
+		return e.BadRequestError("Supply a current revision and a selected replica slot per field.", nil)
+	}
+	err := p.pair.Resolve(e.Request.Context(), e.App, col, e.Request.PathValue("record"), req.Revision, req.Choices)
+	if errors.Is(err, records.ErrStaleConflict) {
+		return e.Error(409, "Conflict has changed. Refresh it before resolving.", nil)
+	}
+	if err != nil {
+		return e.BadRequestError("The chosen replication conflict could not be resolved.", nil)
+	}
+	return e.NoContent(204)
+}
+
+func errorClass(err error) string {
+	switch {
+	case errors.Is(err, cdc.ErrCursorExpired), errors.Is(err, cdc.ErrCursorAhead):
+		return "baseline required"
+	case errors.Is(err, wire.ErrPeerWindow):
+		return "peer receipt mismatch"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return fmt.Sprintf("%T", err) // database errors may contain record contents
+	}
+}
+
+func (p *plugin) start() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cancel != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	p.done = make(chan struct{})
+	done := p.done
+	go func() { defer close(done); p.run(ctx) }()
+}
+
+func (p *plugin) stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cancel == nil {
+		return
+	}
+	p.cancel()
+	<-p.done
+	p.cancel = nil
+}
+
+func (p *plugin) run(ctx context.Context) {
+	delay := time.Second
+	var lastLog time.Time
+	for ctx.Err() == nil {
+		err := p.exchange(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if time.Since(lastLog) >= time.Minute {
+				p.app.Logger().Warn("Instance sync paused before acknowledgment", "detail", errorClass(err))
+				lastLog = time.Now()
+			}
+			delay = min(delay*2, time.Minute)
+		} else {
+			delay = time.Second
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (p *plugin) exchange(ctx context.Context) error {
+	if err := p.pair.StagePending(p.app); err != nil {
+		return err
+	}
+	for i := 0; i < 4; i++ { // bounded work per tick, even for a large existing backlog
+		w, err := pair.Next(p.app)
+		if err != nil || w == nil {
+			return err
+		}
+		if err := p.pair.ValidateBinding(p.app); err != nil {
+			return err
+		}
+		ack, err := p.sender.Deliver(ctx, *w)
+		if err != nil {
+			return err
+		}
+		if err := pair.Acknowledge(p.app, ack.Head); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var _ http.Handler = wire.Receiver{}

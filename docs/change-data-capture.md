@@ -1,9 +1,9 @@
 # Change data capture (Turbo Engine X100)
 
-SQLite triggers record every insert, update and delete of a tracked collection
-in the same transaction as the write. Record API calls, hooks, batch requests,
-imports, raw SQL and other processes writing to `data.db` are all captured. A
-rolled back write leaves no change.
+SQLite triggers record tracked inserts, changed fields on updates, and deletes
+in the same transaction as the write. The same triggers run for API calls,
+imports, direct SQL and ordinary mutations from another SQLite process. A
+rolled-back write leaves no change.
 
 ## Turn it on
 
@@ -49,6 +49,13 @@ while a registered in-process consumer has not read them.
 
 ## Limits
 
+- No-op writes and updates limited to omitted credentials may leave no event.
+- An implicit delete performed by SQLite's `REPLACE` conflict policy may not
+  fire delete triggers if the writer disabled recursive triggers. Do not use
+  `REPLACE` as a portable update or replication operation.
+- Capture requires JSON-representable storage; raw SQLite BLOB values are not
+  supported in tracked application columns.
+
 - File bytes are not in the feed, only file names.
 - Creating or dropping a collection is not a row change and is not listed.
 - To drop or rename a tracked column, use the collection editor or API. A raw
@@ -71,6 +78,7 @@ alternating rounds of 4 seconds, zero request errors. Median requests per second
 | reads while 20 clients write | 2903 | 2912 | 3011 |
 | writes while 20 clients read | 103 | 107 | 97 |
 
-With capture off, results match v0.1.10. With it on, writes are roughly 6-10%
-slower. Reproduce with `go run ./examples/local-testing/turbobench -bin ./novabase`
+Capture-off differences were within the variation of this short run; that is
+not evidence of zero overhead. With capture on, median write rates were roughly
+6-10% lower. Reproduce with `go run ./examples/local-testing/turbobench -bin ./novabase`
 (add `-env 'NOVABASE_CDC=*'`).

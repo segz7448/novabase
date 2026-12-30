@@ -2,7 +2,7 @@
 // binary on a fresh data directory, drives the record API and prints measured
 // throughput and latency.
 //
-//	go run ./examples/local-testing/turbobench -bin ./novabase -rounds 3 [-env K=V,...]
+//	go run ./examples/local-testing/turbobench -bin ./novabase [-duration 8s] [-env K=V;K2=V2]
 package main
 
 import (
@@ -25,10 +25,12 @@ import (
 )
 
 var (
-	bin      = flag.String("bin", "", "NovaBase binary")
-	env      = flag.String("env", "", "extra server environment, K=V separated by ;")
-	duration = flag.Duration("duration", 8*time.Second, "time per scenario")
-	label    = flag.String("label", "run", "label printed with the results")
+	bin           = flag.String("bin", "", "NovaBase binary")
+	env           = flag.String("env", "", "extra server environment, K=V separated by ;")
+	duration      = flag.Duration("duration", 8*time.Second, "time per scenario")
+	label         = flag.String("label", "run", "label printed with the results")
+	readP95Budget = flag.Duration("read-p95-budget", 0, "optional maximum HTTP mixed-read p95, including pool and server time")
+	workloads     = flag.String("workloads", "all", "all, c100, mixed, or c100,mixed")
 )
 
 var client = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 600, MaxConnsPerHost: 0}}
@@ -73,6 +75,7 @@ func must(method, path string, body any) []byte {
 type result struct {
 	n, errors int
 	lat       []time.Duration
+	elapsed   time.Duration
 }
 
 func load(workers int, op func(i int) bool) result {
@@ -82,7 +85,8 @@ func load(workers int, op func(i int) bool) result {
 		next atomic.Int64
 		wg   sync.WaitGroup
 	)
-	end := time.Now().Add(*duration)
+	began := time.Now()
+	end := began.Add(*duration)
 	for range workers {
 		wg.Add(1)
 		go func() {
@@ -104,6 +108,7 @@ func load(workers int, op func(i int) bool) result {
 		}()
 	}
 	wg.Wait()
+	res.elapsed = time.Since(began)
 	res.n = len(res.lat)
 	slices.Sort(res.lat)
 	return res
@@ -116,8 +121,8 @@ func report(name string, r result) {
 		}
 		return float64(r.lat[int(q*float64(r.n-1))].Microseconds()) / 1000
 	}
-	fmt.Printf("%s | %-18s ok=%-6d err=%-3d req/s=%-7.0f p50=%.2fms p95=%.2fms p99=%.2fms\n",
-		*label, name, r.n, r.errors, float64(r.n)/duration.Seconds(), p(.5), p(.95), p(.99))
+	fmt.Printf("%s | %-18s ok=%-6d err=%-3d s=%.3f req/s=%-7.0f p50=%.2fms p95=%.2fms p99=%.2fms\n",
+		*label, name, r.n, r.errors, r.elapsed.Seconds(), float64(r.n)/r.elapsed.Seconds(), p(.5), p(.95), p(.99))
 }
 
 func record(i int) map[string]any {
@@ -126,6 +131,13 @@ func record(i int) map[string]any {
 
 func main() {
 	flag.Parse()
+	selected := map[string]bool{}
+	for _, w := range strings.Split(*workloads, ",") {
+		if w != "all" && w != "c100" && w != "mixed" {
+			log.Fatalf("unknown workload %q", w)
+		}
+		selected[w] = true
+	}
 	root, err := os.MkdirTemp("", "turbobench")
 	if err != nil {
 		log.Fatal(err)
@@ -188,9 +200,17 @@ func main() {
 		return err == nil && status == 200
 	}
 	for _, c := range []int{1, 20, 100} {
+		if !selected["all"] && (c != 100 || !selected["c100"]) {
+			continue
+		}
 		report(fmt.Sprintf("create c=%d", c), load(c, create))
 	}
-	report("update c=20", load(20, update))
+	if selected["all"] {
+		report("update c=20", load(20, update))
+	}
+	if !selected["all"] && !selected["mixed"] {
+		return
+	}
 	// reads while 20 writers are busy
 	var reads, writes result
 	var wg sync.WaitGroup
@@ -200,4 +220,12 @@ func main() {
 	wg.Wait()
 	report("mixed reads c=20", reads)
 	report("mixed writes c=20", writes)
+	if *readP95Budget > 0 {
+		if reads.errors != 0 || reads.n == 0 || reads.lat[(reads.n-1)*95/100] > *readP95Budget {
+			// Exit only after stopping the child and removing ephemeral state.
+			stop()
+			_ = os.RemoveAll(root)
+			log.Fatalf("mixed-read p95 budget not met: %s", *readP95Budget)
+		}
+	}
 }

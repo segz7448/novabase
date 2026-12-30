@@ -377,3 +377,62 @@ func TestConcurrentWriters(t *testing.T) {
 		t.Fatal(len(got), len(seen))
 	}
 }
+
+func TestReadPageRetentionAndClockMovesBackward(t *testing.T) {
+	app := newApp(t, "*")
+	c := notes(t, app)
+	for range 3 {
+		r := core.NewRecord(c)
+		if err := app.Save(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, head, err := cdc.ReadPage(app, 0, 0, 1, c.Id)
+	if err != nil || len(first) != 1 || first[0].Seq != 1 || head != 3 {
+		t.Fatal(first, head, err)
+	}
+	exec(t, app, "UPDATE _nb_changes SET at=10 WHERE seq!=2")
+	exec(t, app, "UPDATE _nb_changes SET at=50 WHERE seq=2")
+	if err := cdc.Prune(app, time.UnixMilli(25)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cdc.ReadPage(app, 0, head, 1, c.Id); !errors.Is(err, cdc.ErrCursorExpired) {
+		t.Fatal(err)
+	}
+	remaining, _, err := cdc.ReadPage(app, first[0].Seq, head, 5, c.Id)
+	if err != nil || len(remaining) != 2 || remaining[0].Seq != 2 || remaining[1].Seq != 3 {
+		t.Fatal(remaining, err)
+	}
+	if _, _, err := cdc.ReadPage(app, head+1, 0, 1, c.Id); !errors.Is(err, cdc.ErrCursorAhead) {
+		t.Fatal(err)
+	}
+	if n, err := cdc.Consume(app, "new-reader", 1, func(core.App, []cdc.Change) error { t.Error("incomplete feed delivered"); return nil }); n != 0 || !errors.Is(err, cdc.ErrCursorExpired) {
+		t.Fatal(n, err)
+	}
+}
+
+func TestConsumeWindowCannotSplitOneLargeSourceTransaction(t *testing.T) {
+	app := newApp(t, "*")
+	_ = notes(t, app)
+	if err := app.RunInTransaction(func(tx core.App) error {
+		_, err := tx.DB().NewQuery(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1001) INSERT INTO notes(id,title) SELECT printf('%015d',i),'window' FROM n`).Execute()
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cb := func(_ core.App, after, head int64, ch []cdc.Change) error {
+		if after != 0 || head != 1001 || len(ch) != 1001 {
+			t.Fatal(after, head, len(ch))
+		}
+		return nil
+	}
+	if err := cdc.ConsumeWindow(app, "range", 1000, 1<<20, func(core.App, int64, int64, []cdc.Change) error { t.Error("partial window delivered"); return nil }); err == nil {
+		t.Fatal("short limit accepted")
+	}
+	if err := cdc.ConsumeWindow(app, "range", 2000, 1<<20, cb); err != nil {
+		t.Fatal(err)
+	}
+	if err := cdc.ConsumeWindow(app, "range", 2000, 1<<20, func(core.App, int64, int64, []cdc.Change) error { t.Error("window replayed"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,33 @@
+package instancesync
+
+import (
+	"encoding/json"
+
+	"github.com/segz7448/novabase/core"
+	"github.com/spf13/cobra"
+)
+
+// RegisterCommands provides a local-only scope fingerprint; it never seeds a
+// peer, opens a network connection, or changes its synchronization cursor.
+func RegisterCommands(app core.App, root *cobra.Command) {
+	parent := &cobra.Command{Use: "instance-sync", Short: "Inspect Turbo Engine X100 instance replication"}
+	parent.AddCommand(&cobra.Command{Use: "fingerprint CONFIG", Short: "Compute a logical fingerprint for selected data", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		cfg, err := LoadConfig(args[0])
+		if err != nil {
+			return err
+		}
+		p, err := describe(app, cfg)
+		if err != nil {
+			return err
+		}
+		proof, err := p.Fingerprint(cmd.Context(), app)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(proof)
+	}})
+	parent.AddCommand(&cobra.Command{Use: "recovery-snapshot OUTPUT", Short: "Create a detached recovery data.db copy without changing either live peer", Args: cobra.ExactArgs(1), Annotations: map[string]string{core.SkipBootstrapAnnotation: "true"}, RunE: func(cmd *cobra.Command, args []string) error {
+		return RecoverySnapshot(cmd.Context(), app, args[0])
+	}})
+	root.AddCommand(parent)
+}

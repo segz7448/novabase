@@ -371,3 +371,10 @@ func (errs Errors) Error() string {
 	}
 	return b.String()
 }
+
+// Unwrap preserves the underlying errors when both a statement and its
+// rollback fail. In particular, SQLite can roll back a transaction itself on
+// SQLITE_FULL; the failed explicit rollback must not hide that error code.
+func (errs Errors) Unwrap() []error {
+	return []error(errs)
+}

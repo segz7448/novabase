@@ -25,10 +25,10 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -82,6 +82,7 @@ type Config struct {
 }
 
 type plugin struct {
+	active    atomic.Bool
 	app       core.App
 	retention time.Duration
 
@@ -122,11 +123,17 @@ func Register(app core.App, cfg Config) error {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return setup(e.App, spec)
+		if err := setup(e.App, spec); err != nil {
+			return err
+		}
+		p.active.Store(Enabled(e.App))
+		return nil
 	})
 
 	notify := func(e *core.RecordEvent) error {
-		p.wake()
+		if p.active.Load() {
+			p.wake()
+		}
 		return e.Next()
 	}
 	app.OnRecordAfterCreateSuccess().BindFunc(notify)
@@ -134,8 +141,11 @@ func Register(app core.App, cfg Config) error {
 	app.OnRecordAfterDeleteSuccess().BindFunc(notify)
 
 	app.OnCollectionAfterDeleteSuccess().BindFunc(func(e *core.CollectionEvent) error {
-		// the table (and its triggers) are gone, drop its saved selection
-		if _, err := e.App.DB().NewQuery("DELETE FROM _nb_cdc_collections WHERE id={:id}").Bind(dbx.Params{"id": e.Collection.Id}).Execute(); err != nil && Enabled(e.App) {
+		// the table (and its triggers) are gone, drop its saved selection.
+		if !p.active.Load() {
+			return e.Next()
+		}
+		if _, err := e.App.DB().NewQuery("DELETE FROM _nb_cdc_collections WHERE id={:id}").Bind(dbx.Params{"id": e.Collection.Id}).Execute(); err != nil {
 			e.App.Logger().Warn("cdc: failed to forget a deleted collection", "error", err)
 		}
 		return e.Next()
@@ -162,7 +172,9 @@ func ensureTables(app core.App) error {
 	for _, q := range []string{
 		// AUTOINCREMENT: a sequence number is never reused, even after pruning.
 		`CREATE TABLE IF NOT EXISTS _nb_changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL, record_id TEXT NOT NULL, op TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL, origin TEXT NOT NULL, schema TEXT NOT NULL)`,
-		`CREATE INDEX IF NOT EXISTS _nb_changes_at ON _nb_changes(at)`,
+		// Retention removes a sequence prefix. An at index costs work at
+		// every write, despite being unnecessary on the read hot path.
+		`DROP INDEX IF EXISTS _nb_changes_at`,
 		`CREATE TABLE IF NOT EXISTS _nb_cdc_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS _nb_cdc_collections(id TEXT PRIMARY KEY)`,
 		`CREATE TABLE IF NOT EXISTS _nb_cdc_cursors(name TEXT PRIMARY KEY, seq INTEGER NOT NULL)`,
@@ -204,6 +216,11 @@ func setup(app core.App, spec string) error {
 			// reinstall on every start so triggers always match the current columns
 			if err := dropTriggers(tx, c.Id); err != nil {
 				return err
+			}
+			if c.IsAuth() {
+				if _, err := tx.DB().NewQuery(`UPDATE _nb_changes SET data=json_remove(data,'$.password','$.tokenKey') WHERE collection={:c} AND data!='' AND (json_type(data,'$.password') IS NOT NULL OR json_type(data,'$.tokenKey') IS NOT NULL)`).Bind(dbx.Params{"c": c.Id}).Execute(); err != nil {
+					return err
+				}
 			}
 			if ok {
 				if err := installTriggers(tx, c); err != nil {
@@ -316,24 +333,60 @@ func dropTriggers(app core.App, collectionID string) error {
 	return nil
 }
 
+// SchemaID describes the record's SQLite storage columns. Application-level
+// policies, constraints, and field settings require a separate contract.
+func SchemaID(app core.App, c *core.Collection) (string, error) {
+	_, id, err := storageLayout(app, c)
+	return id, err
+}
+
+func storageLayout(app core.App, c *core.Collection) ([]string, string, error) {
+	// Include actual SQLite column definitions, not only names. A consumer
+	// can identify incompatible stored-column versions before applying rows.
+	var layout []struct {
+		Name       string         `db:"name"`
+		Type       string         `db:"type"`
+		NotNull    int            `db:"notnull"`
+		Default    sql.NullString `db:"dflt_value"`
+		PrimaryKey int            `db:"pk"`
+	}
+	if err := app.DB().NewQuery(`SELECT name,type,"notnull",dflt_value,pk FROM pragma_table_info({:t}) ORDER BY name COLLATE BINARY`).Bind(dbx.Params{"t": c.Name}).All(&layout); err != nil {
+		return nil, "", err
+	}
+	if len(layout) == 0 {
+		return nil, "", errors.New("cdc: record table has no visible columns")
+	}
+	cols := make([]string, 0, len(layout))
+	for _, col := range layout {
+		cols = append(cols, col.Name)
+	}
+	layoutJSON, err := json.Marshal(layout)
+	if err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(layoutJSON)
+	return cols, "v2:" + hex.EncodeToString(sum[:16]), nil
+
+}
+
 func installTriggers(app core.App, c *core.Collection) error {
-	var cols []string
-	if err := app.DB().NewQuery("SELECT name FROM pragma_table_info({:t})").Bind(dbx.Params{"t": c.Name}).Column(&cols); err != nil {
+	cols, schemaID, err := storageLayout(app, c)
+	if err != nil {
 		return err
 	}
-	if len(cols) == 0 {
-		return nil
-	}
-	sort.Strings(cols)
 
 	if len(cols) > 500 { // SQLite's compound SELECT limit
 		return fmt.Errorf("cdc: %s has more than 500 columns", c.Name)
 	}
 
-	var all, diff, any []string
+	var all, fast, diff, any []string
 	for _, col := range cols {
+		if c.IsAuth() && (strings.EqualFold(col, core.FieldNamePassword) || strings.EqualFold(col, core.FieldNameTokenKey)) {
+			continue
+		}
 		q := ident(col)
 		all = append(all, "SELECT "+literal(col)+" AS k, NEW."+q+" AS v")
+		fast = append(fast, literal(col), "NEW."+q)
 		// compare the stored bytes so a case-only edit of a NOCASE column counts
 		changed := "(NEW." + q + " IS NOT OLD." + q + " COLLATE BINARY)"
 		diff = append(diff, "SELECT "+literal(col)+" AS k, NEW."+q+" AS v, "+changed+" AS changed")
@@ -345,18 +398,23 @@ func installTriggers(app core.App, c *core.Collection) error {
 	const now = "CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)"
 	const origin = "COALESCE((SELECT origin FROM _nb_cdc_ctx LIMIT 1),'')"
 	cid := literal(c.Id)
-	sum := sha256.Sum256([]byte(strings.Join(cols, ",")))
-	schema := literal(hex.EncodeToString(sum[:8]))
+	schema := literal(schemaID)
 	table := ident(c.Name)
+	from := " FROM (" + strings.Join(all, " UNION ALL ") + ")"
+	object := "json_group_object(k,v)"
+	if len(fast) <= 126 { // keep support for older SQLite clients' 127 arg limit
+		object = "json_object(" + strings.Join(fast, ",") + ")"
+		from = ""
+	}
 
 	stmts := []string{
 		// a changed primary key is a delete of the old id followed by an insert
 		"CREATE TRIGGER " + ident(triggerName(c.Id, "k")) + " AFTER UPDATE OF id ON " + table +
 			" WHEN NEW.id IS NOT OLD.id BEGIN " +
 			insert + "VALUES(" + cid + ",OLD.id,'delete',''," + now + "," + origin + "," + schema + "); " +
-			insert + "SELECT " + cid + ",NEW.id,'insert',json_group_object(k,v)," + now + "," + origin + "," + schema + " FROM (" + strings.Join(all, " UNION ALL ") + "); END",
+			insert + "SELECT " + cid + ",NEW.id,'insert'," + object + "," + now + "," + origin + "," + schema + from + "; END",
 		"CREATE TRIGGER " + ident(triggerName(c.Id, "i")) + " AFTER INSERT ON " + table + " BEGIN " +
-			insert + "SELECT " + cid + ",NEW.id,'insert',json_group_object(k,v)," + now + "," + origin + "," + schema + " FROM (" + strings.Join(all, " UNION ALL ") + "); END",
+			insert + "SELECT " + cid + ",NEW.id,'insert'," + object + "," + now + "," + origin + "," + schema + from + "; END",
 		"CREATE TRIGGER " + ident(triggerName(c.Id, "u")) + " AFTER UPDATE ON " + table +
 			" WHEN NEW.id IS OLD.id AND (" + strings.Join(any, " OR ") + ") BEGIN " +
 			insert + "SELECT " + cid + ",NEW.id,'update',json_group_object(k,v)," + now + "," + origin + "," + schema + " FROM (" + strings.Join(diff, " UNION ALL ") + ") WHERE changed; END",
@@ -408,6 +466,66 @@ func ReadRange(app core.App, after, until int64, limit int, collectionID string)
 	return out, err
 }
 
+// ErrCursorExpired means retention has removed rows needed by the reader.
+var ErrCursorExpired = errors.New("cdc cursor expired")
+
+// ErrCursorAhead means the supplied position is not present in this database.
+var ErrCursorAhead = errors.New("cdc cursor is ahead of the current log")
+
+// ReadPage reads its retention watermark, head and rows from one SQLite
+// snapshot. A page can split a transaction; consumers retaining atomicity
+// must stage through a head observed on the first page, then apply together.
+func ReadPage(app core.App, after, until int64, limit int, collectionID string) ([]Change, int64, error) {
+	if limit <= 0 || limit > maxLimit {
+		limit = maxLimit
+	}
+	args := dbx.Params{"after": after, "until": until, "limit": limit}
+	q := `WITH bounds AS MATERIALIZED (
+   SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='_nb_changes'),0) AS live_head,
+          COALESCE((SELECT CAST(value AS INTEGER) FROM _nb_cdc_state WHERE key='pruned'),0) AS floor
+ ), window AS MATERIALIZED (
+   SELECT * FROM _nb_changes WHERE seq > {:after} AND seq <= (SELECT CASE WHEN {:until}=0 THEN live_head ELSE min(live_head,{:until}) END FROM bounds)
+     AND {:after} >= (SELECT floor FROM bounds)`
+	if collectionID != "" {
+		q += ` AND collection={:collection}`
+		args["collection"] = collectionID
+	}
+	q += ` ORDER BY seq LIMIT {:limit}
+ ) SELECT live_head, floor, COALESCE(window.seq,0), COALESCE(window.collection,''), COALESCE(window.record_id,''),
+ COALESCE(window.op,''), COALESCE(window.data,''), COALESCE(window.at,0), COALESCE(window.origin,''), COALESCE(window.schema,'')
+ FROM bounds LEFT JOIN window ON true ORDER BY window.seq`
+	rows, err := app.ConcurrentDB().NewQuery(q).Bind(args).Rows()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	changes := []Change{}
+	var head int64
+	for rows.Next() {
+		var floor int64
+		var ch Change
+		if err := rows.Scan(&head, &floor, &ch.Seq, &ch.CollectionID, &ch.RecordID, &ch.Op, &ch.Data, &ch.At, &ch.Origin, &ch.Schema); err != nil {
+			return nil, 0, err
+		}
+		if after < floor {
+			return nil, head, ErrCursorExpired
+		}
+		if after > head || until > head {
+			return nil, head, ErrCursorAhead
+		}
+		if ch.Seq != 0 {
+			changes = append(changes, ch)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if until != 0 {
+		head = until
+	}
+	return changes, head, nil
+}
+
 // Head returns the last assigned sequence number.
 func Head(app core.App) (int64, error) {
 	var seq int64
@@ -430,8 +548,9 @@ func Pruned(app core.App) (int64, error) {
 func Prune(app core.App, before time.Time) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		var upto int64
-		err := tx.DB().NewQuery(`SELECT COALESCE(MAX(seq),0) FROM _nb_changes WHERE at<{:t}
-			AND seq<=COALESCE((SELECT MIN(seq) FROM _nb_cdc_cursors), 9223372036854775807)`).
+		err := tx.DB().NewQuery(`SELECT COALESCE(MAX(seq),0) FROM _nb_changes WHERE seq < COALESCE(
+            (SELECT seq FROM _nb_changes WHERE at >= {:t} ORDER BY seq LIMIT 1), 9223372036854775807)
+            AND seq<=COALESCE((SELECT MIN(seq) FROM _nb_cdc_cursors), 9223372036854775807)`).
 			Bind(dbx.Params{"t": before.UnixMilli()}).Row(&upto)
 		if err != nil || upto == 0 {
 			return err
@@ -451,7 +570,9 @@ func (p *plugin) schedulePrune() {
 			p.app.Logger().Warn("cdc: retention cleanup failed", "error", err)
 		}
 	}
-	core.QuietDataCron(p.app, false, "__nbChangesRetention__", "17 * * * *", "SELECT EXISTS(SELECT 1 FROM _nb_changes)", job)
+	// An external SQLite process cannot notify the quiet scheduler. An
+	// opted-in log needs this hourly check even while NovaBase itself is idle.
+	p.app.Cron().MustAdd("__nbChangesRetention__", "17 * * * *", job)
 }
 
 func (p *plugin) wake() {
@@ -484,7 +605,7 @@ func Consume(app core.App, name string, limit int, fn func(tx core.App, changes 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		changes, err := Read(tx, after, limit, "")
+		changes, _, err := ReadPage(tx, after, 0, limit, "")
 		if err != nil || len(changes) == 0 {
 			return err
 		}
@@ -536,13 +657,6 @@ func (p *plugin) list(e *core.RequestEvent) error {
 		}
 		collectionID = c.Id
 	}
-	pruned, err := Pruned(e.App)
-	if err != nil {
-		return err
-	}
-	if after < pruned {
-		return e.Error(http.StatusGone, "The cursor is older than the retained changes, take a new snapshot.", nil)
-	}
 	until, err := parseInt(query.Get("until"), 0)
 	if err != nil {
 		return e.BadRequestError("Invalid upper bound.", nil)
@@ -554,14 +668,11 @@ func (p *plugin) list(e *core.RequestEvent) error {
 	var head int64
 	for {
 		signal := Changed(e.App) // taken before reading so no write is missed
-		// Any committed head is a transaction boundary.
-		if head, err = Head(e.App); err != nil {
-			return err
+		changes, head, err = ReadPage(e.App, after, until, int(limit), collectionID)
+		if errors.Is(err, ErrCursorExpired) || errors.Is(err, ErrCursorAhead) {
+			return e.Error(http.StatusGone, "The cursor is outside the retained log. Take a new snapshot.", nil)
 		}
-		if until > 0 && until < head {
-			head = until
-		}
-		if changes, err = ReadRange(e.App, after, head, int(limit), collectionID); err != nil {
+		if err != nil {
 			return err
 		}
 		if len(changes) > 0 || wait == 0 || ctx.Err() != nil {

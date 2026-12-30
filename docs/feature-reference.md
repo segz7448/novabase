@@ -17,6 +17,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | SQLite recovery checks | [Migration rehearsal and backup verification](sqlite-recovery.md) | `plugins/recovery` | `novabase rehearse-migrations`, `novabase verify-backup` |
 | Durable record webhooks | [SQLite transactional deliveries](sqlite-record-webhooks.md) | `plugins/agenthooks`, `plugins/queues` | Stable signed delivery IDs |
 | Change data capture | [SQLite-level change feed, Turbo Engine X100](change-data-capture.md) | `plugins/cdc` | Off until `NOVABASE_CDC` is set |
+| Instance sync | [Two-instance active/active replication](instance-sync.md) | `plugins/instancesync` | Off until `NOVABASE_INSTANCE_SYNC_CONFIG` is set |
 | Live totals | [Counts and sums pushed over realtime, Turbo Engine X100](live-totals.md) | `plugins/livetotals` | Off until `NOVABASE_AGGREGATES` is set |
 | Auto-numbers | [Server assigned order and invoice numbers](auto-numbers.md) | `core` | Per number field |
 | Conditional batches | [Run a step only if an earlier one succeeded or failed](conditional-batches.md) | `apis` | Per request keys |
