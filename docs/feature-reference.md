@@ -17,6 +17,9 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | SQLite recovery checks | [Migration rehearsal and backup verification](sqlite-recovery.md) | `plugins/recovery` | `novabase rehearse-migrations`, `novabase verify-backup` |
 | Durable record webhooks | [SQLite transactional deliveries](sqlite-record-webhooks.md) | `plugins/agenthooks`, `plugins/queues` | Stable signed delivery IDs |
 | Change data capture | [SQLite-level change feed, Turbo Engine X100](change-data-capture.md) | `plugins/cdc` | Off until `NOVABASE_CDC` is set |
+| Live totals | [Counts and sums pushed over realtime, Turbo Engine X100](live-totals.md) | `plugins/livetotals` | Off until `NOVABASE_AGGREGATES` is set |
+| Auto-numbers | [Server assigned order and invoice numbers](auto-numbers.md) | `core` | Per number field |
+| Conditional batches | [Run a step only if an earlier one succeeded or failed](conditional-batches.md) | `apis` | Per request keys |
 | SQLite performance advisor | [Measure SQLite filter reads and review index candidates](sqlite-advisor.md) | `plugins/sqliteadvisor` | Studio → Operate → SQLite advisor |
 | Request traces | [Follow sampled HTTP, functions and durable webhook attempts locally](request-traces.md) | `plugins/requesttrace` | Studio → Operate → Request traces |
 | Collection aggregates | [Compute app-facing counts and numeric metrics within list rules](aggregates.md) | `apis/record_aggregate.go` | API reference → Aggregates |

@@ -72,8 +72,9 @@ var ValidBatchActions = map[*regexp.Regexp]BatchActionHandlerFunc{
 }
 
 type BatchRequestResult struct {
-	Body   any `json:"body"`
-	Status int `json:"status"`
+	Body    any  `json:"body"`
+	Status  int  `json:"status"`
+	Skipped bool `json:"skipped,omitempty"`
 }
 
 type batchRequestsForm struct {
@@ -147,6 +148,9 @@ func batchTransaction(e *core.RequestEvent) error {
 	if err != nil {
 		return e.BadRequestError("Invalid batch request data.", err)
 	}
+	if err := validateBatchConditions(form.Requests); err != nil {
+		return e.BadRequestError("Invalid batch request data.", err)
+	}
 
 	event := new(core.BatchRequestEvent)
 	event.RequestEvent = e
@@ -196,8 +200,15 @@ func (p *batchProcessor) Process(batch []*core.InternalRequest, timeout time.Dur
 			p.stopCh <- struct{}{}
 		}()
 
+		conditional := isConditionalBatch(batch)
+
 		routine.FireAndForget(func() {
-			err := p.process(txApp, batch, 0)
+			var err error
+			if conditional {
+				err = p.processConditional(txApp, batch)
+			} else {
+				err = p.process(txApp, batch, 0)
+			}
 
 			if err != nil {
 				err = validation.Errors{
@@ -212,7 +223,7 @@ func (p *batchProcessor) Process(batch []*core.InternalRequest, timeout time.Dur
 			}
 
 			// note: to avoid copying and due to the process recursion the final results order is reversed
-			if err == nil {
+			if err == nil && !conditional {
 				slices.Reverse(p.results)
 			}
 

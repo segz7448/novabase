@@ -722,6 +722,10 @@ func onCollectionDeleteExecute(e *CollectionEvent) error {
 				return err
 			}
 		} else {
+			if err := deleteAutoNumbers(txApp, e.Collection.Id); err != nil {
+				return err
+			}
+
 			if err := txApp.DeleteTable(e.Collection.Name); err != nil {
 				return err
 			}

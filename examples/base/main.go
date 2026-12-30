@@ -43,6 +43,7 @@ import (
 	"github.com/segz7448/novabase/plugins/jsvm"
 	"github.com/segz7448/novabase/plugins/livequery"
 	"github.com/segz7448/novabase/plugins/livetelemetry"
+	"github.com/segz7448/novabase/plugins/livetotals"
 	"github.com/segz7448/novabase/plugins/logmonitors"
 	"github.com/segz7448/novabase/plugins/logstreams"
 	"github.com/segz7448/novabase/plugins/mcp"
@@ -282,6 +283,9 @@ func main() {
 	featureflags.MustRegister(app)
 	uploads.MustRegister(app)
 	stats.MustRegister(app)
+	if err := livetotals.Register(app, os.Getenv("NOVABASE_AGGREGATES")); err != nil {
+		log.Fatal(err)
+	}
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		if err := apis.BindRecordAggregates(e.Router, os.Getenv("NOVABASE_AGGREGATES")); err != nil {
 			return err

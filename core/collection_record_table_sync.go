@@ -146,6 +146,10 @@ func (app *BaseApp) SyncRecordTableSchema(newCollection *Collection, oldCollecti
 			}
 		}
 
+		if err := reconcileAutoNumbers(txApp, newCollection); err != nil {
+			return err
+		}
+
 		return runSchemaGuards(txApp, false, newCollection)
 	})
 	if txErr != nil {

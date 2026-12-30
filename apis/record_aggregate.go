@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tools/router"
 	"github.com/segz7448/novabase/tools/search"
@@ -106,28 +107,76 @@ func recordsAggregate(e *core.RequestEvent, selections aggregateSelection) error
 			return e.BadRequestError("Repeat neither metrics nor filter.", nil)
 		}
 	}
+	prepared, err := prepareAggregate(e.App, col, info, selections, values.Get("metrics"), values.Get("filter"))
+	if err != nil {
+		return err
+	}
+	result, err := prepared.Run(e.Request.Context())
+	if err != nil {
+		return err
+	}
+	return e.JSON(http.StatusOK, result)
+}
+
+// PreparedAggregate is an access checked aggregate query, ready to run.
+type PreparedAggregate struct {
+	app    core.App
+	fields []string
+	sql    string
+	params dbx.Params
+}
+
+// AggregateResult is the response of an aggregate query.
+type AggregateResult struct {
+	Count  int64                         `json:"count"`
+	Fields map[string]aggregateFunctions `json:"fields"`
+}
+
+// AggregateSelection lists the collections and fields opted into aggregates.
+type AggregateSelection struct{ selections aggregateSelection }
+
+// ParseAggregateSelection parses the NOVABASE_AGGREGATES format.
+func ParseAggregateSelection(raw string) (AggregateSelection, error) {
+	s, err := parseAggregateSelection(raw)
+	return AggregateSelection{s}, err
+}
+
+// Prepare validates and builds an aggregate over an opted-in collection with
+// the collection list rule of the caller described by info. metrics is a comma
+// separated list of number fields.
+func (s AggregateSelection) Prepare(app core.App, col *core.Collection, info *core.RequestInfo, metrics, filter string) (*PreparedAggregate, error) {
+	if col == nil || !col.IsBase() || col.System || s.selections[col.Name] == nil {
+		return nil, router.NewNotFoundError("Aggregates are not enabled for this collection.", nil)
+	}
+	if col.ListRule == nil && !info.HasSuperuserAuth() {
+		return nil, router.NewForbiddenError("This collection does not allow listing records.", nil)
+	}
+	return prepareAggregate(app, col, info, s.selections, metrics, filter)
+}
+
+func prepareAggregate(app core.App, col *core.Collection, info *core.RequestInfo, selections aggregateSelection, metrics, filter string) (*PreparedAggregate, error) {
 	var fields []string
-	if raw := values.Get("metrics"); raw != "" {
+	if raw := metrics; raw != "" {
 		if len(raw) > aggregateLimit*101 {
-			return e.BadRequestError("Too many aggregate fields.", nil)
+			return nil, router.NewBadRequestError("Too many aggregate fields.", nil)
 		}
 		fields = strings.Split(raw, ",")
 		if len(fields) > aggregateLimit {
-			return e.BadRequestError("Choose at most eight aggregate fields.", nil)
+			return nil, router.NewBadRequestError("Choose at most eight aggregate fields.", nil)
 		}
 		seen := map[string]bool{}
 		for _, name := range fields {
 			if !aggregateSymbol.MatchString(name) || seen[name] {
-				return e.BadRequestError("Invalid or repeated aggregate field.", nil)
+				return nil, router.NewBadRequestError("Invalid or repeated aggregate field.", nil)
 			}
 			seen[name] = true
 			field, ok := col.Fields.GetByName(name).(*core.NumberField)
 			if !selections[col.Name][name] || !ok || field.Hidden || field.System {
-				return e.BadRequestError("Aggregate field is not available.", nil)
+				return nil, router.NewBadRequestError("Aggregate field is not available.", nil)
 			}
 		}
 	}
-	db := e.App.ConcurrentDB()
+	db := app.ConcurrentDB()
 	// Apply the same database resolver as list, including policy-relation joins.
 	// Project the record ID and selected columns with DISTINCT before aggregating:
 	// one record can match multiple joined rows, but must count only once.
@@ -135,30 +184,36 @@ func recordsAggregate(e *core.RequestEvent, selections aggregateSelection) error
 	for _, f := range fields {
 		inner.AndSelect("[[" + col.Name + "." + f + "]]")
 	}
-	resolver := core.NewRecordFieldResolver(e.App, col, info, true)
+	resolver := core.NewRecordFieldResolver(app, col, info, true)
 	if !info.HasSuperuserAuth() && col.ListRule != nil && *col.ListRule != "" {
 		exp, err := search.FilterData(*col.ListRule).BuildExpr(resolver)
 		if err != nil {
-			return e.InternalServerError("Could not check collection access.", nil)
+			return nil, router.NewInternalServerError("Could not check collection access.", nil)
 		}
 		inner.AndWhere(exp)
 	}
-	if userFilter := values.Get("filter"); userFilter != "" {
+	if userFilter := filter; userFilter != "" {
 		if len(userFilter) > search.MaxFilterLength {
-			return e.BadRequestError("Filter is too long.", nil)
+			return nil, router.NewBadRequestError("Filter is too long.", nil)
 		}
-		client := aggregateFilter{core.NewRecordFieldResolver(e.App, col, info, false), col}
+		client := aggregateFilter{core.NewRecordFieldResolver(app, col, info, false), col}
 		exp, err := search.FilterData(userFilter).BuildExprWithLimit(client, 32)
 		if err != nil {
-			return e.BadRequestError("Invalid filter. Use visible scalar fields from this collection.", nil)
+			return nil, router.NewBadRequestError("Invalid filter. Use visible scalar fields from this collection.", nil)
 		}
 		inner.AndWhere(exp)
 	}
 	if err := resolver.UpdateQuery(inner); err != nil {
-		return e.InternalServerError("Could not check collection access.", nil)
+		return nil, router.NewInternalServerError("Could not check collection access.", nil)
 	}
 	built := inner.Build()
-	ctx, cancel := context.WithTimeout(e.Request.Context(), 3*time.Second)
+	return &PreparedAggregate{app: app, fields: fields, sql: built.SQL(), params: built.Params()}, nil
+}
+
+// Run executes the aggregate with a three second database deadline.
+func (p *PreparedAggregate) Run(parent context.Context) (*AggregateResult, error) {
+	db, fields := p.app.ConcurrentDB(), p.fields
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	var expressions = []string{"COUNT(*)"}
 	var count int64
@@ -171,18 +226,18 @@ func recordsAggregate(e *core.RequestEvent, selections aggregateSelection) error
 			dest = append(dest, &accum[i][j])
 		}
 	}
-	outer := db.NewQuery("SELECT " + strings.Join(expressions, ", ") + " FROM (" + built.SQL() + ") AS aggregate_rows").Bind(built.Params()).WithContext(ctx)
+	outer := db.NewQuery("SELECT " + strings.Join(expressions, ", ") + " FROM (" + p.sql + ") AS aggregate_rows").Bind(p.params).WithContext(ctx)
 	if err := outer.Row(dest...); err != nil {
 		if ctx.Err() != nil {
-			return router.NewApiError(http.StatusServiceUnavailable, "Aggregate query ran out of time.", nil)
+			return nil, router.NewApiError(http.StatusServiceUnavailable, "Aggregate query ran out of time.", nil)
 		}
-		return e.InternalServerError("Aggregate query could not complete.", nil)
+		return nil, router.NewInternalServerError("Aggregate query could not complete.", nil)
 	}
 	result := map[string]aggregateFunctions{}
 	for i, field := range fields {
 		n := accum[i]
 		if slices.ContainsFunc(n[:], func(v sql.NullFloat64) bool { return v.Valid && (math.IsNaN(v.Float64) || math.IsInf(v.Float64, 0)) }) || (count > 0 && (!n[0].Valid || !n[1].Valid || !n[2].Valid || !n[3].Valid)) {
-			return router.NewApiError(http.StatusUnprocessableEntity, "The aggregate is outside the supported numeric range.", nil)
+			return nil, router.NewApiError(http.StatusUnprocessableEntity, "The aggregate is outside the supported numeric range.", nil)
 		}
 		value := aggregateFunctions{Sum: n[0].Float64}
 		if count > 0 {
@@ -192,5 +247,5 @@ func recordsAggregate(e *core.RequestEvent, selections aggregateSelection) error
 		}
 		result[field] = value
 	}
-	return e.JSON(http.StatusOK, map[string]any{"count": count, "fields": result})
+	return &AggregateResult{Count: count, Fields: result}, nil
 }

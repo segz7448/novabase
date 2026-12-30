@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"math"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
@@ -20,6 +21,8 @@ const FieldTypeNumber = "number"
 var (
 	_ Field        = (*NumberField)(nil)
 	_ SetterFinder = (*NumberField)(nil)
+
+	_ RecordInterceptor = (*NumberField)(nil)
 )
 
 var (
@@ -75,6 +78,17 @@ type NumberField struct {
 
 	// OnlyInt will require the field value to be integer.
 	OnlyInt bool `form:"onlyInt" json:"onlyInt"`
+
+	// AutoNumber makes the server assign the next integer of a per-field
+	// sequence when a record is created (order or invoice numbers).
+	//
+	// The first number is Min when set, otherwise 1. The number is reserved in
+	// the same transaction as the insert, so a failed or rolled back create does
+	// not use one up, and numbers of deleted records are not handed out again.
+	//
+	// record.Set() (and so the record API) cannot write or change the value;
+	// use record.SetRaw() from Go to import existing numbers.
+	AutoNumber bool `form:"autoNumber" json:"autoNumber,omitzero"`
 
 	// Required will require the field value to be non-zero.
 	Required bool `form:"required" json:"required"`
@@ -147,6 +161,9 @@ func (f *NumberField) ValidateValue(ctx context.Context, app App, record *Record
 	}
 
 	if val == 0 {
+		if f.AutoNumber && record.IsNew() {
+			return nil // assigned on insert
+		}
 		if f.Required {
 			if err := validation.Required.Validate(val); err != nil {
 				return err
@@ -208,8 +225,52 @@ func (f *NumberField) checkOnlyInt(value any) error {
 	return nil
 }
 
+// Intercept implements the [RecordInterceptor] interface.
+func (f *NumberField) Intercept(
+	ctx context.Context,
+	app App,
+	record *Record,
+	actionName string,
+	actionFunc func() error,
+) error {
+	if !f.AutoNumber || actionName != InterceptorActionCreateExecute || record.Collection().IsView() {
+		return actionFunc()
+	}
+
+	marker := autoNumberAssignedPrefix + f.Name
+	current := cast.ToFloat64(record.GetRaw(f.Name))
+	assigned, _ := record.GetRaw(marker).(float64)
+
+	// a value left over from a rolled back create is assigned again
+	reserve := current == 0 || current == assigned
+	if reserve {
+		n, err := nextAutoNumber(app, record.Collection(), f)
+		if errors.Is(err, errAutoNumberExhausted) {
+			return validation.Errors{f.Name: validation.NewError("validation_auto_number_exhausted", "No more numbers are available for this field")}
+		}
+		if err != nil {
+			return err
+		}
+		record.SetRaw(f.Name, float64(n))
+		record.SetRaw(marker, float64(n))
+	} else if err := bumpAutoNumber(app, record.Collection(), f, current); err != nil {
+		return err
+	}
+
+	err := actionFunc()
+	if err != nil && reserve {
+		record.SetRaw(f.Name, float64(0))
+	}
+
+	return err
+}
+
 // FindSetter implements the [SetterFinder] interface.
 func (f *NumberField) FindSetter(key string) SetterFunc {
+	if f.AutoNumber && (key == f.Name || key == f.Name+"+" || key == f.Name+"-") {
+		return noopSetter // only the server numbers records
+	}
+
 	switch key {
 	case f.Name:
 		return f.setValue

@@ -46,10 +46,6 @@ func (app *BaseApp) needsRecordTransaction(m Model, auxiliary bool) bool {
 	if auxiliary {
 		return false
 	}
-	policy, enabled := app.Store().Get(atomicRecordWritesKey).(atomicRecordPolicy)
-	if !enabled {
-		return false
-	}
 	if _, ok := app.NonconcurrentDB().(*dbx.Tx); ok {
 		return false
 	}
@@ -60,7 +56,12 @@ func (app *BaseApp) needsRecordTransaction(m Model, auxiliary bool) bool {
 	case RecordProxy:
 		r = m.ProxyRecord()
 	}
-	if !AtomicRecordEligible(r) {
+	// an auto-numbered create must reserve its number and insert atomically
+	if r != nil && r.IsNew() && len(collectionAutoNumbers(r.Collection())) > 0 {
+		return true
+	}
+	policy, enabled := app.Store().Get(atomicRecordWritesKey).(atomicRecordPolicy)
+	if !enabled || !AtomicRecordEligible(r) {
 		return false
 	}
 	if policy.all {

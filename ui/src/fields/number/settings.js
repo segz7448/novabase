@@ -94,6 +94,27 @@ export function settings(props) {
                 t.input({
                     className: "sm",
                     type: "checkbox",
+                    id: uniqueId + ".autoNumber",
+                    name: () => `fields.${props.fieldIndex}.autoNumber`,
+                    checked: () => !!props.field.autoNumber,
+                    onchange: (e) => (props.field.autoNumber = e.target.checked),
+                }),
+                t.label(
+                    { htmlFor: uniqueId + ".autoNumber" },
+                    t.span({ className: "txt" }, "Auto-number"),
+                    t.i({
+                        className: "ri-information-line link-hint",
+                        ariaDescription: app.attrs.tooltip(
+                            "The server numbers each new record 1, 2, 3... (or from Min). Clients cannot set or change it.",
+                        ),
+                    }),
+                ),
+            ),
+            t.div(
+                { className: "field" },
+                t.input({
+                    className: "sm",
+                    type: "checkbox",
                     id: uniqueId + ".onlyInt",
                     name: () => `fields.${props.fieldIndex}.onlyInt`,
                     checked: () => !!props.field.onlyInt,
