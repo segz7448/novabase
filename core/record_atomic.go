@@ -8,11 +8,16 @@ import (
 
 const atomicRecordWritesKey = "__nbAtomicRecordWrites__"
 
+type atomicRecordPolicy struct {
+	all    bool
+	scopes []func(*Record) bool
+}
+
 // EnableAtomicRecordWrites lets enabled plugins save companion rows from
 // record execute hooks in the same primary SQLite transaction. Configure it
 // during startup, before accepting record writes.
 func EnableAtomicRecordWrites(app App) {
-	app.Store().Set(atomicRecordWritesKey, true)
+	app.Store().Set(atomicRecordWritesKey, atomicRecordPolicy{all: true})
 }
 
 // AtomicRecordEligible excludes internal collections, which may hold secrets
@@ -22,19 +27,49 @@ func AtomicRecordEligible(r *Record) bool {
 	return r != nil && !r.Collection().System && !r.Collection().IsView() && !strings.HasPrefix(r.Collection().Name, "_nb_")
 }
 
+// EnableScopedAtomicRecordWrites lets opt-in plugins declare their exact
+// model scope without putting unrelated saves on the transaction path. Set
+// predicates during startup; they must be side-effect-free and concurrency-safe.
+func EnableScopedAtomicRecordWrites(app App, predicate func(*Record) bool) {
+	if predicate == nil {
+		return
+	}
+	policy, _ := app.Store().Get(atomicRecordWritesKey).(atomicRecordPolicy)
+	if policy.all {
+		return
+	}
+	policy.scopes = append(append([]func(*Record) bool(nil), policy.scopes...), predicate)
+	app.Store().Set(atomicRecordWritesKey, policy)
+}
+
 func (app *BaseApp) needsRecordTransaction(m Model, auxiliary bool) bool {
-	if auxiliary || !app.Store().Has(atomicRecordWritesKey) {
+	if auxiliary {
+		return false
+	}
+	policy, enabled := app.Store().Get(atomicRecordWritesKey).(atomicRecordPolicy)
+	if !enabled {
 		return false
 	}
 	if _, ok := app.NonconcurrentDB().(*dbx.Tx); ok {
 		return false
 	}
-	switch r := m.(type) {
+	var r *Record
+	switch m := m.(type) {
 	case *Record:
-		return AtomicRecordEligible(r)
+		r = m
 	case RecordProxy:
-		return AtomicRecordEligible(r.ProxyRecord())
-	default:
+		r = m.ProxyRecord()
+	}
+	if !AtomicRecordEligible(r) {
 		return false
 	}
+	if policy.all {
+		return true
+	}
+	for _, match := range policy.scopes {
+		if match(r) {
+			return true
+		}
+	}
+	return false
 }

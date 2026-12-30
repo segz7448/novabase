@@ -11,6 +11,21 @@ The example uses only the Python standard library and your locally built binary.
 
 The owner/peer/guest checks exercise the real Data API with ordinary users, not superuser shortcuts. The realtime check opens and closes a real SSE stream, verifies ordered catch-up, and makes sure an expired checkpoint returns `history_gap`. It also checks retry-safe publishing against a real SSE subscriber, feature flag rollout and rollback, and monitor notifications through a local pull worker with no external destination. Use this pattern for your own auth, storage and function integration tests. This is an isolated NOVABASE test instance, not a Firebase emulator or a Firestore-compatible client.
 
+## Full disk test (Linux)
+
+`disk_full_smoke.py` fills a filesystem until the kernel returns `ENOSPC`, then
+checks that the server stays up, the failed write leaves no row or change event,
+the retry commits once, and SQLite passes `quick_check` after a process kill. It
+needs an empty, dedicated mount of at most 32 MiB:
+
+```sh
+unshare -Ur -m bash -c 'mount --make-rprivate / && mkdir -p /tmp/nb-full &&
+  mount -t tmpfs -o size=24M tmpfs /tmp/nb-full &&
+  python3 examples/local-testing/disk_full_smoke.py ./novabase /tmp/nb-full'
+```
+
+This is not a power loss test.
+
 ## Sustained load test
 
 Open **Actions → NovaBase soak test → Run workflow** on the public `novabase`

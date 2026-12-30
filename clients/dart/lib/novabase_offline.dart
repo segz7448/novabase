@@ -21,17 +21,20 @@ class OfflineCollection {
     required String accountId,
     required String collection,
     required String Function() getToken,
+    ({String field, Object equals})? slice,
   }) : _collection = collection,
        _setUrl = server.resolve('/api/novabase/sync/change-sets'),
        _url = server.resolve('/api/novabase/sync/$collection'),
        _authCollection = authCollectionId,
        _account = accountId,
        _getToken = getToken,
+       _slice = slice,
        _scope = jsonEncode([
          server.origin,
          authCollectionId,
          accountId,
          collection,
+         if (slice != null) [slice.field, slice.equals],
        ]),
        _file = File(databasePath).absolute.path {
     if (!_identity.hasMatch(authCollectionId) ||
@@ -48,6 +51,14 @@ class OfflineCollection {
         'Use a NovaBase HTTPS origin and stable auth identity',
       );
     }
+    final equal = slice?.equals;
+    if (slice != null &&
+        (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,99}$').hasMatch(slice.field) ||
+            !(equal is String ||
+                equal is bool ||
+                (equal is num && equal.isFinite)))) {
+      throw ArgumentError('Use a slice field and scalar equals value');
+    }
     _db = sqlite3.open(_file);
     _db.execute(
       'CREATE TABLE IF NOT EXISTS offline_scopes (scope TEXT PRIMARY KEY, state TEXT NOT NULL)',
@@ -56,6 +67,7 @@ class OfflineCollection {
 
   final Uri _url, _setUrl;
   final String _collection;
+  final ({String field, Object equals})? _slice;
   final _changes = StreamController<bool>.broadcast();
   final String _authCollection, _account, _scope, _file;
   final String Function() _getToken;
@@ -171,7 +183,39 @@ class OfflineCollection {
           }, group);
       }
     });
-    return (items: records.values.toList(), changes: changes);
+    return (items: records.values.where(_matches).toList(), changes: changes);
+  }
+
+  bool _matches(Map? row) {
+    final slice = _slice;
+    final values = row?['values'];
+    return slice == null ||
+        (values is Map &&
+            values.containsKey(slice.field) &&
+            values[slice.field] == slice.equals);
+  }
+
+  static Map<String, dynamic>? _baseFor(
+    Map fields,
+    Map? prior,
+    Map? row,
+    Object? revision,
+  ) {
+    final frozen = prior?['baseValues'] as Map? ?? {};
+    final confirmed = row?['revision'] == revision
+        ? (row?['values'] as Map? ?? {})
+        : {};
+    final out = <String, dynamic>{};
+    for (final key in fields.keys.cast<String>()) {
+      if (frozen.containsKey(key)) {
+        out[key] = frozen[key];
+      } else if (confirmed.containsKey(key)) {
+        out[key] = confirmed[key];
+      } else {
+        return null;
+      }
+    }
+    return out;
   }
 
   static String _requestId() =>
@@ -289,12 +333,15 @@ class OfflineCollection {
       pending.remove(id);
     } else {
       final action = prior?['kind'] == 'create' ? 'create' : kind;
+      final rev = prior?['rev'] ?? row?['revision'];
+      final edits = {...?prior?['values'] as Map<String, dynamic>?, ...?values};
+      final base = action == 'update' ? _baseFor(edits, prior, row, rev) : null;
       pending[id] = {
         'kind': action,
-        'rev': prior?['rev'] ?? row?['revision'],
+        'rev': rev,
         'requestId': prior?['requestId'] ?? _requestId(),
-        if (action != 'delete')
-          'values': {...?prior?['values'] as Map<String, dynamic>?, ...?values},
+        if (action != 'delete') 'values': edits,
+        if (base != null) 'baseValues': base,
       };
     }
     _save(st);
@@ -367,20 +414,28 @@ class OfflineCollection {
     }
     final records = <String, dynamic>{};
     var cursor = '';
+    final slice = _slice;
     for (var page = 0; ; page++) {
       if (page >= 200)
         throw StateError(
           'Offline cache supports at most 10,000 visible records',
         );
-      final (status, data) = await _send(
-        'GET',
-        _url.replace(queryParameters: {'after': cursor}),
-      );
+      final (status, data) = slice == null
+          ? await _send('GET', _url.replace(queryParameters: {'after': cursor}))
+          : await _send(
+              'POST',
+              _url.replace(pathSegments: [..._url.pathSegments, 'slice']),
+              body: {
+                'field': slice.field,
+                'equals': slice.equals,
+                'cursor': cursor,
+              },
+            );
       if ([401, 403, 404].contains(status)) _purge();
       if (status != 200 || data == null)
         throw StateError('Offline list failed ($status)');
       for (final row in data['items']) {
-        records[row['id'] as String] = row;
+        if (_matches(row as Map)) records[row['id'] as String] = row;
       }
       cursor = data['nextCursor'] as String;
       if (cursor.isEmpty) break;
@@ -422,6 +477,7 @@ class OfflineCollection {
                 'kind': kind,
                 if (kind != 'create') 'revision': op['rev'],
                 if (kind != 'delete') 'values': op['values'],
+                if (op['baseValues'] != null) 'baseValues': op['baseValues'],
               },
             ],
           },
@@ -432,9 +488,9 @@ class OfflineCollection {
             data?['committed'] == true &&
             data?['id'] == requestId) {
           final (view, record) = await _send('GET', path);
-          if (view == 200 && record?['revision'] != null)
+          if (view == 200 && record?['revision'] != null && _matches(record))
             records[id] = record;
-          else if ([403, 404].contains(view))
+          else if ([200, 403, 404].contains(view))
             records.remove(id);
           else
             throw StateError('Could not verify committed record ($view)');
@@ -442,7 +498,10 @@ class OfflineCollection {
           applied++;
         } else {
           final server = records[id] as Map<String, dynamic>?;
-          if (server == null && kind != 'create') op.remove('values');
+          if (server == null && kind != 'create') {
+            op.remove('values');
+            op.remove('baseValues');
+          }
           op['conflict'] = {
             ...?server,
             'code': data?['code'],
@@ -466,7 +525,11 @@ class OfflineCollection {
         'update' => await _send(
           'PATCH',
           path,
-          body: {'revision': op['rev'], 'changes': op['values']},
+          body: {
+            'revision': op['rev'],
+            'changes': op['values'],
+            if (op['baseValues'] != null) 'baseValues': op['baseValues'],
+          },
         ),
         'delete' => await _send('DELETE', path, rev: op['rev'] as String),
         _ => throw StateError('Unknown offline operation'),
@@ -480,12 +543,19 @@ class OfflineCollection {
       if (status == 409 && data != null) {
         op['conflict'] = data;
         if (data['revision'] is String &&
-            (data['revision'] as String).isNotEmpty)
+            (data['revision'] as String).isNotEmpty &&
+            _matches(data)) {
           records[id] = data;
+        } else {
+          records.remove(id);
+        }
         conflicts++;
       } else if ([200, 204, 403, 404].contains(status)) {
         final revision = data?['revision'];
-        if (status == 200 && revision is String && revision.isNotEmpty) {
+        if (status == 200 &&
+            revision is String &&
+            revision.isNotEmpty &&
+            _matches(data)) {
           records[id] = data;
         } else {
           records.remove(id);

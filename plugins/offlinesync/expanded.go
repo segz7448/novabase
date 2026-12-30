@@ -19,8 +19,11 @@ import (
 var clientID = regexp.MustCompile(`^[a-z0-9]{15}$`)
 
 func (p *plugin) list(e *core.RequestEvent) error {
+	return p.listPage(e, e.Request.URL.Query().Get("after"), nil)
+}
+
+func (p *plugin) listPage(e *core.RequestEvent, cursor string, selector *sliceSelector) error {
 	const pageSize = 50
-	cursor := e.Request.URL.Query().Get("after")
 	if len(cursor) > 255 {
 		return e.BadRequestError("Invalid cursor.", nil)
 	}
@@ -39,13 +42,16 @@ func (p *plugin) list(e *core.RequestEvent) error {
 		return e.ForbiddenError("Offline listing is not permitted.", nil)
 	}
 	list := *info
-	list.Query = map[string]string{}
+	list.Method, list.Query, list.Body = "GET", map[string]string{}, nil
 	out := struct {
 		Items []snapshot `json:"items"`
 		Next  string     `json:"nextCursor"`
 	}{Items: []snapshot{}}
 	err = e.App.RunInTransaction(func(tx core.App) error {
-		q := tx.RecordQuery(c).AndWhere(dbx.NewExp("[["+c.Name+"]].[[id]] > {:cursor}", dbx.Params{"cursor": cursor})).OrderBy(c.Name + ".id ASC").Limit(pageSize + 1)
+		q := tx.RecordQuery(c).WithContext(e.Request.Context()).AndWhere(dbx.NewExp("[["+c.Name+"]].[[id]] > {:cursor}", dbx.Params{"cursor": cursor})).OrderBy(c.Name + ".id ASC").Limit(pageSize + 1)
+		if selector != nil {
+			q.AndWhere(dbx.HashExp{c.Name + "." + selector.field: selector.value})
+		}
 		if !e.HasSuperuserAuth() {
 			r := core.NewRecordFieldResolver(tx, c, &list, true)
 			for _, rule := range []*string{c.ListRule, c.ViewRule} {
@@ -69,13 +75,18 @@ func (p *plugin) list(e *core.RequestEvent) error {
 		for i, r := range records {
 			if i == pageSize {
 				out.Next = records[i-1].Id
+				if selector != nil {
+					out.Next = selector.encode(out.Next)
+				}
 				break
 			}
 			s, err := p.pack(tx, e, r)
 			if err != nil {
 				return err
 			}
-			out.Items = append(out.Items, s)
+			if selector == nil || selector.matches(s.Values) {
+				out.Items = append(out.Items, s)
+			}
 		}
 		return nil
 	})

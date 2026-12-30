@@ -23,6 +23,7 @@ type changeOperation struct {
 	Kind       string         `json:"kind"`
 	Revision   string         `json:"revision,omitempty"`
 	Values     map[string]any `json:"values,omitempty"`
+	BaseValues map[string]any `json:"baseValues,omitempty"`
 }
 
 func changeSetHandler(plugins []*plugin) func(*core.RequestEvent) error {
@@ -42,7 +43,7 @@ func changeSetHandler(plugins []*plugin) func(*core.RequestEvent) error {
 		seen := map[[2]string]bool{}
 		for _, op := range input.Operations {
 			key := [2]string{op.Collection, op.ID}
-			if seen[key] || byCollection[op.Collection] == nil || op.ID == "" || len(op.ID) > 255 || len(op.Values) > 32 {
+			if seen[key] || byCollection[op.Collection] == nil || op.ID == "" || len(op.ID) > 255 || len(op.Values) > 32 || (op.BaseValues != nil && (op.Kind != "update" || !validBase(op.BaseValues, op.Values))) {
 				return e.BadRequestError("Invalid collection, record, or duplicate operation.", nil)
 			}
 			seen[key] = true
@@ -149,7 +150,20 @@ func (p *plugin) applyAtomic(tx core.App, e *core.RequestEvent, op changeOperati
 		return qerr
 	}
 	if revision != op.Revision {
-		return revisionMismatch
+		if op.Kind != "update" || op.BaseValues == nil {
+			return revisionMismatch
+		}
+		current, err := p.pack(tx, e, r)
+		if err != nil {
+			return err
+		}
+		merge, alreadyApplied := compareBase(op.BaseValues, fields, current.Values)
+		if !merge {
+			return revisionMismatch
+		}
+		if alreadyApplied {
+			return nil
+		}
 	}
 	if op.Kind == "delete" {
 		return apis.ApplyOfflineDelete(tx, e, c, op.ID)

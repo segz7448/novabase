@@ -9,6 +9,16 @@ function recordID() {
     }
     return value;
 }
+function baseFor(edits, prior, current, revision) {
+    const confirmed = current?.revision === revision ? current.values : {};
+    const base = {};
+    for (const key of Object.keys(edits)) {
+        if (Object.hasOwn(prior?.baseValues ?? {}, key)) Object.defineProperty(base, key, {value: prior.baseValues[key], enumerable: true});
+        else if (Object.hasOwn(confirmed ?? {}, key)) Object.defineProperty(base, key, {value: confirmed[key], enumerable: true});
+        else return undefined;
+    }
+    return base;
+}
 function openDB() {
     return new Promise((resolve, reject) => {
         const r = indexedDB.open('novabase-offline-v1', 1);
@@ -35,10 +45,11 @@ export class OfflineCollection {
     #getToken;
     #identity;
     #collection;
+    #slice;
     #setsPath;
     #listeners = new Set();
     #channel;
-    constructor({baseURL = location.origin, authCollectionId, accountId, collection, getToken}) {
+    constructor({baseURL = location.origin, authCollectionId, accountId, collection, getToken, slice}) {
         const base = new URL(baseURL);
         if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('Invalid NovaBase URL');
         if (!/^[A-Za-z][A-Za-z0-9_]{0,99}$/.test(collection) || typeof getToken !== 'function') throw new Error('A collection and token callback are required');
@@ -46,7 +57,13 @@ export class OfflineCollection {
         this.#collection = collection;
         this.#setsPath = `${root}/api/novabase/sync/change-sets`;
         this.#identity = [safeID(authCollectionId), safeID(accountId)];
-        this.#scope = JSON.stringify([root, ...this.#identity, collection]);
+        if (slice !== undefined) {
+            if (!slice || !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(slice.field) ||
+                !['string', 'boolean', 'number'].includes(typeof slice.equals) ||
+                (typeof slice.equals === 'number' && !Number.isFinite(slice.equals))) throw new TypeError('A slice requires a field and string, number or boolean equals value');
+            this.#slice = {field: slice.field, equals: slice.equals};
+        }
+        this.#scope = JSON.stringify([root, ...this.#identity, collection, ...(this.#slice ? [[this.#slice.field, this.#slice.equals]] : [])]);
         this.#path = `${root}/api/novabase/sync/${encodeURIComponent(collection)}`;
         this.#getToken = getToken;
         this.#db = openDB();
@@ -91,6 +108,9 @@ export class OfflineCollection {
         const data = res.status === 204 ? null : await res.json();
         return [res.status, data];
     }
+    #matches(row) {
+        return !this.#slice || (row?.values && Object.hasOwn(row.values, this.#slice.field) && row.values[this.#slice.field] === this.#slice.equals);
+    }
     async #state() {
         const token = this.#token();
         const state = await this.#cache(s => {
@@ -106,7 +126,7 @@ export class OfflineCollection {
             for (const [id, group] of Object.entries(s.groups ?? {})) {
                 for (const op of group.operations) if (op.collection === this.#collection) overlay(op.id, {...op, conflict: group.conflict}, id);
             }
-            return {result: {items: [...rows.values()], changes}};
+            return {result: {items: [...rows.values()].filter(row => this.#matches(row)), changes}};
         });
         if (this.#token() !== token) throw new Error('The active session changed');
         return state;
@@ -134,9 +154,11 @@ export class OfflineCollection {
             if (kind === 'delete' && prior?.kind === 'create') delete s.pending[id];
             else {
                 const action = prior?.kind === 'create' ? 'create' : kind;
-                Object.defineProperty(s.pending, id, {value: {kind: action, rev: prior?.rev ?? current?.revision,
-                    requestId: prior?.requestId ?? crypto.randomUUID(),
-                    values: action === 'delete' ? undefined : {...prior?.values, ...values}}, enumerable: true, writable: true, configurable: true});
+                const rev = prior?.rev ?? current?.revision;
+                const edits = action === 'delete' ? undefined : {...prior?.values, ...values};
+                const baseValues = action === 'update' ? baseFor(edits, prior, current, rev) : undefined;
+                Object.defineProperty(s.pending, id, {value: {kind: action, rev,
+                    requestId: prior?.requestId ?? crypto.randomUUID(), values: edits, baseValues}, enumerable: true, writable: true, configurable: true});
             }
             return {save: s, result: id};
         }));
@@ -227,10 +249,12 @@ export class OfflineCollection {
             let cursor = '';
             for (let page = 0; ; page++) {
                 if (page >= 200) throw new Error('Offline cache limit: at most 10,000 visible records per collection');
-                const [status, data] = await this.#request(`?after=${encodeURIComponent(cursor)}`);
+                const [status, data] = await (this.#slice
+                    ? this.#request('/slice', {method: 'POST', body: JSON.stringify({...this.#slice, cursor})})
+                    : this.#request(`?after=${encodeURIComponent(cursor)}`));
                 if (status === 401 || status === 403 || status === 404) await this.#cache(() => ({remove: true}));
                 if (status !== 200) throw new Error(`Offline list failed (${status})`);
-                for (const row of data.items) visible.set(row.id, row);
+                for (const row of data.items) if (this.#matches(row)) visible.set(row.id, row);
                 if (!data.nextCursor) break;
                 cursor = data.nextCursor;
             }
@@ -247,7 +271,7 @@ export class OfflineCollection {
                 const path = '/' + encodeURIComponent(id);
                 if (op.requestId) {
                     await this.#cache(s => { s.pending[id].attempted = true; return {save: s}; });
-                    const [status, reply] = await this.#sendGroup(op.requestId, [{kind: op.kind, id, collection: this.#collection, revision: op.rev, values: op.values}]);
+                    const [status, reply] = await this.#sendGroup(op.requestId, [{kind: op.kind, id, collection: this.#collection, revision: op.rev, values: op.values, baseValues: op.baseValues}]);
                     if (status === 401 || status === 429 || status >= 500) throw new Error(`Sync paused (${status}); changes remain queued`);
                     if (status === 200 && reply?.committed && reply.id === op.requestId) {
                         // If the read or acknowledgement is lost, keep the exact
@@ -255,7 +279,7 @@ export class OfflineCollection {
                         const [viewStatus, record] = await this.#request(path);
                         if (viewStatus !== 200 && ![403, 404].includes(viewStatus)) throw new Error(`Could not verify committed row (${viewStatus})`);
                         await this.#cache(s => {
-                            if (viewStatus === 200 && record?.revision) Object.defineProperty(s.records, id, {value: record, enumerable: true, writable: true, configurable: true});
+                            if (viewStatus === 200 && record?.revision && this.#matches(record)) Object.defineProperty(s.records, id, {value: record, enumerable: true, writable: true, configurable: true});
                             else delete s.records[id];
                             delete s.pending[id];
                             return {save: s};
@@ -265,7 +289,7 @@ export class OfflineCollection {
                         await this.#cache(s => {
                             // Keep the proposed values only if the record is still
                             // visible (creates do not have existing server values).
-                            if (!visible.has(id) && op.kind !== 'create') s.pending[id].values = undefined;
+                            if (!visible.has(id) && op.kind !== 'create') { s.pending[id].values = undefined; s.pending[id].baseValues = undefined; }
                             s.pending[id].conflict = {...visible.get(id), code: reply?.code, message: 'Write rejected; review the current record before retrying'};
                             return {save: s};
                         });
@@ -279,20 +303,21 @@ export class OfflineCollection {
                 const [status, data] = await (op.kind === 'create'
                     ? this.#request('', {method: 'POST', body: JSON.stringify({id, values: op.values})})
                     : op.kind === 'update'
-                    ? this.#request(path, {method: 'PATCH', body: JSON.stringify({revision: op.rev, changes: op.values})})
+                    ? this.#request(path, {method: 'PATCH', body: JSON.stringify({revision: op.rev, changes: op.values, baseValues: op.baseValues})})
                     : this.#request(path, {method: 'DELETE', headers: {'If-Match': op.rev}}));
                 if (status === 401) { await this.#cache(() => ({remove: true})); throw new Error('Sign in again to sync'); }
                 if (status === 429 || status >= 500) throw new Error(`Sync paused (${status}); unsent changes are still queued`);
                 await this.#cache(s => {
                     if (status === 409) {
                         s.pending[id].conflict = data;
-                        if (data.revision) s.records[id] = data;
+                        if (data.revision && this.#matches(data)) s.records[id] = data;
+                        else delete s.records[id];
                         result.conflicts++;
                     } else if (status === 400 && op.kind === 'create') {
                         s.pending[id].conflict = {message: 'Create rejected. Check your permissions and required fields.'};
                         result.conflicts++;
                     } else {
-                        if (status === 200 && data?.revision) Object.defineProperty(s.records, id, {value: data, enumerable: true, writable: true, configurable: true});
+                        if (status === 200 && data?.revision && this.#matches(data)) Object.defineProperty(s.records, id, {value: data, enumerable: true, writable: true, configurable: true});
                         else if ([200, 204, 403, 404].includes(status)) delete s.records[id];
                         else { s.pending[id].conflict = {message: `Write rejected (${status})`}; result.conflicts++; return {save: s}; }
                         delete s.pending[id];

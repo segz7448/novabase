@@ -15,7 +15,7 @@ from smoke import HOST, Instance, expect
 
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
-    env = {**os.environ, 'NOVABASE_OFFLINE_SYNC':'notes:content'}
+    env = {**os.environ, 'NOVABASE_OFFLINE_SYNC':'notes:content,detail'}
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         admin_email, admin_pw = 'offline-admin@example.test', secrets.token_hex(20)
@@ -45,8 +45,8 @@ def main():
                 owner_id, owner = user('owner')
                 _, stranger = user('stranger')
                 rule = 'owner = @request.auth.id && @request.auth.id != ""'
-                api.request('POST','/api/collections',{'name':'notes','type':'base','viewRule':rule,'updateRule':rule,'fields':[
-                    {'name':'owner','type':'text'},{'name':'content','type':'text'},{'name':'privateHint','type':'text'}]},token=admin)
+                api.request('POST','/api/collections',{'name':'notes','type':'base','listRule':rule,'viewRule':rule,'updateRule':rule,'fields':[
+                    {'name':'owner','type':'text'},{'name':'content','type':'text'},{'name':'detail','type':'text'},{'name':'privateHint','type':'text'}]},token=admin)
                 r = api.request('POST','/api/collections/notes/records',{'owner':owner_id,'content':'initial','privateHint':'not synced'},token=admin)
                 key = r['id']
                 sync_path = '/api/novabase/offline-sync/'+key
@@ -59,8 +59,13 @@ def main():
                     second = OfflineStore(root/'other-device.sqlite',client,account=owner_id,collection='notes')
                     try:
                         start_snapshot = store.refresh(key)
-                        expect(start_snapshot['values']=={'content':'initial'}, 'non-allowlisted fields leaked')
+                        expect(start_snapshot['values']=={'content':'initial','detail':''}, 'non-allowlisted fields leaked')
                         second.refresh(key)
+                        with_slice=OfflineStore(root/'slice.sqlite',client,account=owner_id,collection='notes',slice_selector={'field':'content','equals':'initial'})
+                        try:
+                            expect(len(with_slice.refresh_slice())==1,'slice did not select matching authorized row')
+                        finally:
+                            with_slice.close()
                         p.terminate(); p.wait(timeout=10)
                         store.queue(key,{'content':'written while offline'})
                         expect(store.flush()[0]['state']=='pending', 'offline edit was lost')
@@ -72,6 +77,11 @@ def main():
                         second.queue(key,{'content':'stale edit'})
                         expect(second.flush()[0]['state']=='conflict','stale edit overwrote newer value')
                         expect(second.cached(key)['values']['content']=='written while offline','conflict did not include current allowed values')
+                        second.discard(key); second.refresh(key)
+                        second.queue(key,{'detail':'second device detail'})
+                        api.request('PATCH',regular_path,{'content':'different field edit'},token=owner)
+                        expect(second.flush()[0]['state']=='applied','disjoint fields did not merge')
+                        expect(second.cached(key)['values']=={'content':'different field edit','detail':'second device detail'},'merged values wrong')
                         store.refresh(key)
                         store.queue(key,{'content':'queued before server edit'})
                         api.request('PATCH',regular_path,{'content':'normal API edit'},token=owner)
@@ -84,7 +94,7 @@ def main():
                         else:
                             raise RuntimeError('ownership change did not revoke sync access')
                         expect(store.cached(key) is None, 'revoked record remained in cache')
-                        print('PASS offline sync: private SQLite queue survived disconnect and reopen, reconnect applied edit, stale revisions conflicted, ordinary API writes invalidated revisions, revocation cleared cache')
+                        print('PASS offline sync: private SQLite queue survived disconnect and reopen, reconnect applied edit, stale revisions conflicted, disjoint merge and slice worked, ordinary API writes invalidated revisions, revocation cleared cache')
                     finally:
                         store.close(); second.close()
             finally:

@@ -10,8 +10,13 @@ Future<void> main() async {
   final server = Uri.parse(args['origin'] as String);
   final path = args['local'] as String;
   final item = args['item'] as String;
-  OfflineCollection open(String c) => OfflineCollection(
-    databasePath: path,
+  OfflineCollection open(
+    String c, {
+    String? local,
+    ({String field, Object equals})? slice,
+  }) => OfflineCollection(
+    databasePath: local ?? path,
+    slice: slice,
     server: server,
     authCollectionId: args['authCollection'],
     accountId: args['account'],
@@ -20,14 +25,21 @@ Future<void> main() async {
   );
   var first = open('work_items');
   final other = open('notes');
+  final peer = open('work_items', local: '$path.peer');
+  final slice = open('work_items', slice: (field: 'text', equals: 'Fixture 1'));
   try {
     await first.sync();
     await other.sync();
+    await peer.sync();
+    await slice.sync();
+    if ((await slice.list()).length != 1)
+      throw StateError('Slice did not isolate a single record');
     await first.create({
       'owner': args['account'],
       'text': 'created by Dart client',
     });
     await first.update(item, {'text': 'changed by Dart client'});
+    await peer.update(item, {'detail': 'independent Dart device edit'});
     await other.remove(args['remove']);
     await first.close();
     first = open('work_items');
@@ -37,7 +49,18 @@ Future<void> main() async {
     final sent = await first.sync(), removed = await other.sync();
     if (sent.applied != 2 || sent.conflicts != 0 || removed.applied != 1)
       throw StateError('Unexpected sync results: $sent / $removed');
+    final merged = await peer.sync();
+    if (merged.applied != 1 || merged.conflicts != 0)
+      throw StateError('Disjoint writes did not merge');
+    await first.sync();
     final refreshed = await first.list();
+    if (!refreshed.any(
+      (r) =>
+          r['id'] == item &&
+          r['values']['text'] == 'changed by Dart client' &&
+          r['values']['detail'] == 'independent Dart device edit',
+    ))
+      throw StateError('Merged device writes missing');
     if (!refreshed.any((r) => r['values']['text'] == 'created by Dart client'))
       throw StateError('Missing created record');
     final current = refreshed.firstWhere((r) => r['id'] == item);
@@ -112,10 +135,12 @@ Future<void> main() async {
     await first.purge();
     if ((await first.list()).isNotEmpty) throw StateError('Cache purge failed');
     stdout.writeln(
-      'PASS native Dart SQLite: 2 collections, atomic queue survives reopen, real SSE external change, auth switch clears rows, purge confirmed',
+      'PASS native Dart SQLite: two device caches merged disjoint writes, isolated slice, atomic queue survives reopen, real SSE update, auth purge',
     );
   } finally {
     await first.close();
     await other.close();
+    await peer.close();
+    await slice.close();
   }
 }

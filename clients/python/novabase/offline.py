@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import base64
@@ -20,7 +21,7 @@ class OfflineStore:
     stored. Keep the file private and purge it when this account signs out.
     """
 
-    def __init__(self, path, client, *, account: str, collection: str):
+    def __init__(self, path, client, *, account: str, collection: str, slice_selector=None):
         if not account or not collection:
             raise ValueError('account and collection are required')
         try:
@@ -32,20 +33,32 @@ class OfflineStore:
             os.close(fd)
         self.client = client
         self.account = account
-        self.scope = json.dumps([client.base_url, account, collection], separators=(',', ':'))
+        self.collection = collection
+        self.slice = None
+        if slice_selector is not None:
+            if (not isinstance(slice_selector, dict) or not isinstance(slice_selector.get('field'), str)
+                    or type(slice_selector.get('equals')) not in (str, int, float, bool)
+                    or (type(slice_selector['equals']) is float and not math.isfinite(slice_selector['equals']))):
+                raise ValueError('a slice requires a field and a scalar equals value')
+            self.slice = {'field': slice_selector['field'], 'equals': slice_selector['equals']}
+        scope = [client.base_url, account, collection]
+        if self.slice:
+            scope.append([self.slice['field'], self.slice['equals']])
+        self.scope = json.dumps(scope, separators=(',', ':'))
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS snapshot(scope TEXT, id TEXT, revision TEXT, values_json TEXT, PRIMARY KEY(scope,id));
         CREATE TABLE IF NOT EXISTS pending(scope TEXT,id TEXT,revision TEXT, changes_json TEXT,
           state TEXT, conflict_json TEXT,PRIMARY KEY(scope,id));
+        CREATE TABLE IF NOT EXISTS pending_base(scope TEXT,id TEXT,values_json TEXT,PRIMARY KEY(scope,id));
         ''')
 
     def close(self):
         self.db.close()
 
     def _store(self, record: str, snapshot):
-        if not snapshot.get('revision'):
+        if not snapshot.get('revision') or not self._matches(snapshot):
             self.db.execute('DELETE FROM snapshot WHERE scope=? AND id=?', (self.scope, record))
             return
         self.db.execute('INSERT OR REPLACE INTO snapshot VALUES (?,?,?,?)',
@@ -61,8 +74,49 @@ class OfflineStore:
         if claims.get('id') != self.account:
             raise ValueError('client is signed in as a different cache account')
 
+    def _matches(self, snapshot):
+        if self.slice is None:
+            return True
+        values = snapshot.get('values') or {}
+        field, expected = self.slice['field'], self.slice['equals']
+        got = values.get(field)
+        return got is not None and (type(got) is bool) == (type(expected) is bool) and got == expected
+
+    def _collection_endpoint(self):
+        return '/api/novabase/sync/' + quote(self.collection, safe='')
+
     def _endpoint(self, record: str):
-        return '/api/novabase/offline-sync/' + quote(record, safe='')
+        route = self._collection_endpoint() + '/' if self.slice else '/api/novabase/offline-sync/'
+        return route + quote(record, safe='')
+
+    def refresh_slice(self):
+        """Replace only this slice's snapshots after a complete authorized page scan."""
+        if self.slice is None:
+            raise ValueError('configure a slice first')
+        self._check_identity()
+        items, cursor = {}, ''
+        try:
+            for _ in range(200):
+                self._check_identity()
+                page = self.client._req('POST', self._collection_endpoint() + '/slice',
+                                        json_body={**self.slice, 'cursor': cursor})
+                for snapshot in page['items']:
+                    if self._matches(snapshot):
+                        items[snapshot['id']] = snapshot
+                cursor = page['nextCursor']
+                if not cursor:
+                    break
+            else:
+                raise ValueError('offline cache supports at most 10,000 snapshots per slice')
+        except NovaBaseError as err:
+            if err.status in (401, 403, 404):
+                self.purge()
+            raise
+        with self.db:
+            self.db.execute('DELETE FROM snapshot WHERE scope=?', (self.scope,))
+            for record, snapshot in items.items():
+                self._store(record, snapshot)
+        return list(items.values())
 
     def refresh(self, record: str):
         """Cache a known record after server authorization. Remove revoked data on 404."""
@@ -81,6 +135,7 @@ class OfflineStore:
     def _hide(self, record: str):
         self.db.execute('DELETE FROM snapshot WHERE scope=? AND id=?', (self.scope, record))
         self.db.execute('DELETE FROM pending WHERE scope=? AND id=?', (self.scope, record))
+        self.db.execute('DELETE FROM pending_base WHERE scope=? AND id=?', (self.scope, record))
 
     def cached(self, record: str):
         """Read cached server values and an optional separate queued edit."""
@@ -107,20 +162,33 @@ class OfflineStore:
             if not set(merged).issubset(row['values']):
                 raise ValueError('the edit includes fields outside the cached snapshot')
             rev = old['revision'] if old else row['revision']
+            old_base = self.db.execute('SELECT values_json FROM pending_base WHERE scope=? AND id=?', (self.scope, record)).fetchone()
+            saved = json.loads(old_base['values_json']) if old_base else {}
+            confirmed = row['values'] if row['revision'] == rev else {}
+            base = {key: saved[key] if key in saved else confirmed[key]
+                    for key in merged if key in saved or key in confirmed}
+            if len(base) == len(merged):
+                self.db.execute('INSERT OR REPLACE INTO pending_base VALUES (?,?,?)',
+                                (self.scope, record, json.dumps(base, allow_nan=False)))
+            else:
+                self.db.execute('DELETE FROM pending_base WHERE scope=? AND id=?', (self.scope, record))
             self.db.execute('INSERT OR REPLACE INTO pending VALUES (?,?,?,?,?,NULL)',
                             (self.scope, record, rev, json.dumps(merged, allow_nan=False), 'pending'))
 
     def flush(self):
         """Try pending edits. Network failures leave them queued; conflicts require a decision."""
         self._check_identity()
-        rows = self.db.execute('SELECT * FROM pending WHERE scope=? AND state=? ORDER BY rowid',
+        rows = self.db.execute('SELECT p.*, b.values_json AS base_json FROM pending p LEFT JOIN pending_base b USING(scope,id) WHERE p.scope=? AND p.state=? ORDER BY p.rowid',
                                (self.scope, 'pending')).fetchall()
         results = []
         for row in rows:
             record = row['id']
             try:
+                payload = {'revision': row['revision'], 'changes': json.loads(row['changes_json'])}
+                if row['base_json'] is not None:
+                    payload['baseValues'] = json.loads(row['base_json'])
                 response = self.client._http.request('PATCH', self._endpoint(record),
-                    json={'revision': row['revision'], 'changes': json.loads(row['changes_json'])},
+                    json=payload,
                     headers=build_headers(self.client.token, self.client.api_key))
             except httpx.TransportError:
                 results.append({'id': record, 'state': 'pending'})
@@ -140,6 +208,7 @@ class OfflineStore:
                     snap = check(response)
                     self._store(record, snap)
                     self.db.execute('DELETE FROM pending WHERE scope=? AND id=?', (self.scope, record))
+                    self.db.execute('DELETE FROM pending_base WHERE scope=? AND id=?', (self.scope, record))
                     state = 'applied'
             results.append({'id': record, 'state': state})
         return results
@@ -148,9 +217,11 @@ class OfflineStore:
         """Drop this queued change or conflict. Refresh and queue a new edit to rebase."""
         with self.db:
             self.db.execute('DELETE FROM pending WHERE scope=? AND id=?', (self.scope, record))
+            self.db.execute('DELETE FROM pending_base WHERE scope=? AND id=?', (self.scope, record))
 
     def purge(self):
         """Remove all locally cached rows and edits for this account and collection."""
         with self.db:
             self.db.execute('DELETE FROM pending WHERE scope=?', (self.scope,))
+            self.db.execute('DELETE FROM pending_base WHERE scope=?', (self.scope,))
             self.db.execute('DELETE FROM snapshot WHERE scope=?', (self.scope,))

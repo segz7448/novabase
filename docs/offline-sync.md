@@ -38,7 +38,8 @@ with NovaBase(base_url) as client:
         store.close()
 ```
 
-This first version edits existing records only. It does not auto-merge, detect
+This single-record workflow edits existing records only. It merges edits to
+different fields (see [Automatic merge](#automatic-merge)). It does not detect
 raw SQLite writes, sync attachment bytes, or erase copies a device already made
 while offline. A network failure leaves an edit queued. If the first attempt
 actually committed but its response was lost, a retry may surface a conflict,
@@ -58,7 +59,8 @@ address the first collection, `notes` in this example.
 | GET | `/api/novabase/sync/{collection}?after={cursor}` | List 50 authorized snapshots. Start with no cursor; stop when `nextCursor` is empty. |
 | GET | `/api/novabase/sync/{collection}/{record}` | Read a known record and its revision. |
 | POST | `/api/novabase/sync/{collection}` | Submit `{"id":"15lowercasechars", "values":{...}}` with a random lowercase alphanumeric ID; success is HTTP 200. |
-| PATCH | `/api/novabase/sync/{collection}/{record}` | Submit `{"revision":"...", "changes":{...}}`. HTTP 409 includes current permitted values. |
+| POST | `/api/novabase/sync/{collection}/slice` | Submit `{"field":"region", "equals":"west", "cursor":""}` for one slice. |
+| PATCH | `/api/novabase/sync/{collection}/{record}` | Submit `{"revision":"...", "changes":{...}, "baseValues":{...}}`. `baseValues` is optional. HTTP 409 includes current permitted values. |
 | DELETE | `/api/novabase/sync/{collection}/{record}` | Set `If-Match` to the base revision. Returns 204 or a 409 conflict snapshot. |
 
 The list enforces both list and view rules and returns only configured visible
@@ -101,7 +103,42 @@ sign-out must purge the cache. Permission removals take effect locally when the
 client reconnects. Scanning across pages is not a point-in-time snapshot, so
 concurrent changes can require another sync. The browser cache supports up to
 10,000 records per collection. It does not sync attachments or relations, offer
-background sync when the app is closed, or auto-merge competing edits.
+background sync when the app is closed.
+
+## Automatic merge
+
+The bundled browser, Dart and Python clients remember the value each edited
+field had when the edit was queued, and send it as `baseValues`. If the record
+changed in the meantime, the server applies the edit when every edited field
+still holds its base value, or already holds the proposed value. Edits to
+different fields from two devices are both kept. If any edited field changed to
+something else, the whole edit is a conflict: nothing is applied and you decide.
+
+Merged edits go through the same rules, validation and hooks as any update. A
+rule that depends on several fields is evaluated against the merged record.
+Deletes never merge. Requests without `baseValues`, including those from older
+clients, keep the strict revision check. In change sets, `baseValues` is allowed
+on update operations only and must name exactly the edited fields.
+
+## Download a slice
+
+A slice caches only the records where one configured field equals one value.
+The field must be in the sync allowlist, visible, not encrypted, and a text,
+single select, number or bool field. Current list and view rules still apply to
+every page, so a slice never widens access. Pages hold up to 50 records.
+
+```js
+const west = new OfflineCollection({
+    collection: 'notes', slice: {field: 'region', equals: 'west'},
+    authCollectionId, accountId, getToken,
+});
+await west.sync();
+```
+
+Dart takes `slice: (field: 'region', equals: 'west')`. In Python, pass
+`slice_selector={'field': 'region', 'equals': 'west'}` and call
+`refresh_slice()`. Each slice has its own cache. A record that stops matching
+leaves that cache on the next sync; queued edits are still sent.
 
 ### Native Flutter and Dart
 

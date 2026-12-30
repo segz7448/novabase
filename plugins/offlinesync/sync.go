@@ -98,7 +98,13 @@ func Register(app core.App, selection string) error {
 	if err != nil {
 		return err
 	}
-	core.EnableAtomicRecordWrites(app)
+	selected := map[string]bool{}
+	for _, p := range ps {
+		selected[p.collection] = true
+	}
+	core.EnableScopedAtomicRecordWrites(app, func(record *core.Record) bool {
+		return record.Collection().IsBase() && selected[record.Collection().Name]
+	})
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
@@ -134,6 +140,7 @@ CREATE TABLE IF NOT EXISTS _nb_sync_change_set (
 		for _, p := range ps {
 			g := e.Router.Group("/api/novabase/sync/" + p.collection).Bind(apis.RequireAuth())
 			g.GET("", p.list)
+			g.POST("/slice", p.slice).Bind(apis.BodyLimit(8 << 10))
 			g.POST("", p.create).Bind(apis.BodyLimit(64 << 10))
 			g.GET("/{record}", p.pull)
 			g.PATCH("/{record}", p.patch).Bind(apis.BodyLimit(64 << 10))
@@ -266,10 +273,11 @@ func (p *plugin) pull(e *core.RequestEvent) error {
 }
 func (p *plugin) patch(e *core.RequestEvent) error {
 	var input struct {
-		Revision string         `json:"revision"`
-		Changes  map[string]any `json:"changes"`
+		Revision   string         `json:"revision"`
+		Changes    map[string]any `json:"changes"`
+		BaseValues map[string]any `json:"baseValues,omitempty"`
 	}
-	if err := e.BindBody(&input); err != nil || len(input.Revision) != 32 || len(input.Changes) == 0 || len(input.Changes) > 32 {
+	if err := e.BindBody(&input); err != nil || len(input.Revision) != 32 || len(input.Changes) == 0 || len(input.Changes) > 32 || !validBase(input.BaseValues, input.Changes) {
 		return e.BadRequestError("A revision and one or more field changes are required.", nil)
 	}
 	var out snapshot
@@ -295,8 +303,14 @@ func (p *plugin) patch(e *core.RequestEvent) error {
 			return err
 		}
 		if out.Revision != input.Revision {
-			conflict = true
-			return nil
+			merge, alreadyApplied := compareBase(input.BaseValues, input.Changes, out.Values)
+			if !merge {
+				conflict = true
+				return nil
+			}
+			if alreadyApplied {
+				return nil
+			}
 		}
 		if err := apis.ValidateInternalRequest(tx, e, &core.InternalRequest{
 			Method: http.MethodPatch,

@@ -16,7 +16,7 @@ def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        env = {**os.environ, 'NOVABASE_OFFLINE_SYNC': 'notes:content;work_items:owner,text'}
+        env = {**os.environ, 'NOVABASE_OFFLINE_SYNC': 'notes:content;work_items:owner,text,detail'}
         email = 'sync-ci@example.test'
         pw = secrets.token_hex(20)
         opts = ['--dir', str(root/'data'), '--hooksWatch=false']
@@ -67,14 +67,14 @@ def main():
                     'createRule':'@request.auth.id != "" && @request.body.owner = @request.auth.id',
                     'updateRule':own+' && @request.body.owner:changed = false','deleteRule':own,
                     'fields':[{'name':'owner','type':'text','required':True},{'name':'text','type':'text','required':True},
-                        {'name':'private','type':'text','hidden':True}]}, token=admin)
+                        {'name':'private','type':'text','hidden':True},{'name':'detail','type':'text'}]}, token=admin)
                 root_path='/api/novabase/sync/work_items'
                 args={'id':'offlinerecord01','values':{'owner':owner,'text':'Offline creation'}}
                 api.request('GET',root_path,status=401)
                 api.request('POST',root_path,args,token=peer,status=400)
                 api.request('POST',root_path,{'id':args['id'],'values':{**args['values'],'private':'blocked'}},token=user,status=400)
                 created=api.request('POST',root_path,args,token=user)
-                expect(created['values']==args['values'],'offline create values mismatch')
+                expect(created['values']=={**args['values'],'detail':''},'offline create values mismatch')
                 expect(api.request('POST',root_path,args,token=user)==created,'create replay mismatch')
                 api.request('POST',root_path,{'id':args['id'],'values':{**args['values'],'text':'different'}},token=user,status=400)
                 api.request('POST',root_path,args,token=peer,status=400)
@@ -105,7 +105,8 @@ def main():
                         'origin':f'http://{HOST}:{port}', 'local':str(root/'native.sqlite'),
                         'item':'fixture00000000', 'remove':rec['id'],
                     }).encode(), timeout=40)
-                    expect(api.request('GET','/api/collections/work_items/records/fixture00000000',token=user)['text']=='Remote live Dart update','native Dart write not stored')
+                    final=api.request('GET','/api/collections/work_items/records/fixture00000000',token=user)
+                    expect(final['text']=='Remote live Dart update' and final['detail']=='independent Dart device edit','native Dart write or peer detail not stored')
                     expect(api.request('GET','/api/collections/notes/records/dartreceipt0001',token=user)['content']=='atomic Dart receipt','native change set receipt missing')
                     api.request('GET',regular,token=user,status=404)
                 print('PASS expanded sync: 2 configured collections, 51 visible records across 2 pages, owner/peer isolation, field allowlist, create replay and delete conflict')
