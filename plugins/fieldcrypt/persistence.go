@@ -299,7 +299,12 @@ func dropLegacyFTS(app core.App, collectionID, field string) error {
 	if count == 0 {
 		return nil
 	}
-	for _, target := range []string{table, table + "_map"} {
+	for _, op := range []string{"insert", "update", "delete"} {
+		if _, err := app.DB().NewQuery("DROP TRIGGER IF EXISTS " + ident(table+"_txfts1_"+op)).Execute(); err != nil {
+			return err
+		}
+	}
+	for _, target := range []string{table, table + "_map", table + "_txfts1"} {
 		if _, err := app.DB().NewQuery("DROP TABLE IF EXISTS " + ident(target)).Execute(); err != nil {
 			return err
 		}

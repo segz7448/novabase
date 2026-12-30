@@ -7,20 +7,20 @@
 //	field         the JSON field that holds the array
 //	dims          required vector length (writes with another length are rejected)
 //	metric        cosine (default) | dot | l2
+//	encoding      float32 (default) | int8 | int4 | binary
 //	embed_from    optional text field to embed automatically on create and update
 //	embed_url     optional OpenAI-compatible embeddings endpoint
 //	              (OpenAI, Ollama http://localhost:11434/v1/embeddings, LM Studio, ...)
 //	embed_model   model name sent to the endpoint
 //	embed_key_env optional name of the environment variable that holds the API key
 //
-// Vectors are mirrored into a compact float32 side table, so a search is one
-// linear scan over raw bytes with no JSON parsing (brute force, exact). That is
-// fast for hundreds of thousands of vectors and needs no extra service. The
-// collection's listRule is applied to every hit, and hidden fields stay hidden.
+// The default float32 index scans raw bytes exactly. Optional compact modes
+// scan quantized bytes and rerank a bounded shortlist using the original record
+// vectors. Only records allowed by the collection's list rule are returned.
 //
 //	POST /api/novabase/vector/{collection}/search
 //	     {"vector":[...]}  or  {"text":"query"} (needs embed_url)
-//	     optional: field, limit (default 10, max 100), min_score
+//	     optional: field, limit (default 10, max 100), min_score, exact
 //
 // The response items hold the record and its score: cosine and dot are higher
 // is better; for l2 the score is the negative distance, and distance is
@@ -30,6 +30,8 @@ package vector
 import (
 	"bytes"
 	"container/heap"
+	"context"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -47,14 +49,16 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/fieldcrypt"
 )
 
 const ConfigCollection = "_nb_vector_fields"
+const configReady = "__nbVectorConfigReady"
 
 var safeRe = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 
 type conf struct {
-	collection, field, metric             string
+	collection, field, metric, encoding   string
 	dims                                  int
 	embedFrom, embedURL, embedModel, keyE string
 }
@@ -73,61 +77,132 @@ func Register(app core.App) error {
 	p := &plugin{app: app}
 	instances.Store(app, p)
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
+		e.App.Store().Remove(configReady)
 		if err := e.Next(); err != nil {
 			return err
 		}
 		if err := p.ensureConfig(); err != nil {
 			return err
 		}
-		for _, c := range p.confs("") {
-			p.rebuildIfNeeded(c)
+		cs, err := confs(e.App, "")
+		if err != nil {
+			return err
 		}
+		for _, c := range cs {
+			if err := e.App.RunInTransaction(func(tx core.App) error { return rebuild(tx, c, false) }); err != nil {
+				e.App.Logger().Error("vector: failed to open index", "collection", c.collection, "field", c.field, "error", err)
+			}
+		}
+		e.App.Store().Set(configReady, true)
 		return nil
 	})
+	// Config and its replacement index commit together. Queries never see a
+	// half-built table or a new encoding pointed at old bytes.
+	config := func(update, remove bool) func(*core.RecordEvent) error {
+		return func(e *core.RecordEvent) error {
+			if e.Record.Collection().Name != ConfigCollection {
+				return e.Next()
+			}
+			current := toConf(e.Record)
+			return e.App.RunInTransaction(func(tx core.App) error {
+				old := e.App
+				e.App = tx
+				defer func() { e.App = old }()
+				var prior conf
+				if update || remove {
+					r, err := tx.FindRecordById(ConfigCollection, e.Record.Id)
+					if err != nil {
+						return err
+					}
+					prior = toConf(r)
+				}
+				// Legacy table names use a separator. Refuse ambiguous config pairs
+				// rather than overwriting or dropping another vector field's index.
+				saved, err := tx.FindAllRecords(ConfigCollection)
+				if err != nil {
+					return err
+				}
+				for _, r := range saved {
+					if r.Id != e.Record.Id && (strings.EqualFold(table(prior), table(toConf(r))) || strings.EqualFold(table(current), table(toConf(r)))) {
+						return errors.New("vector fields resolve to the same index name")
+					}
+				}
+				if err := e.Next(); err != nil {
+					return err
+				}
+				if remove {
+					return dropIndex(tx, prior)
+				}
+				if update && !strings.EqualFold(table(prior), table(current)) {
+					if err := dropIndex(tx, prior); err != nil {
+						return err
+					}
+				}
 
-	// a new or changed config builds its index
-	cfgChanged := func(e *core.RecordEvent) error {
-		err := e.Next()
-		if e.Record.Collection().Name == ConfigCollection && err == nil {
-			c := toConf(e.Record)
-			p.dropTable(c)
-			p.rebuildIfNeeded(c)
+				return rebuild(tx, current, true)
+			})
 		}
-		return err
 	}
-	app.OnRecordAfterCreateSuccess().BindFunc(cfgChanged)
-	app.OnRecordAfterUpdateSuccess().BindFunc(cfgChanged)
-
+	app.OnRecordCreate().BindFunc(config(false, false))
+	app.OnRecordUpdate().BindFunc(config(true, false))
+	app.OnRecordDelete().BindFunc(config(false, true))
 	app.OnRecordValidate().BindFunc(func(e *core.RecordEvent) error {
-		for _, c := range p.confs(e.Record.Collection().Name) {
+		if e.Record.Collection().Name == ConfigCollection || e.App.Store().Get(configReady) == nil {
+			return e.Next()
+		}
+		cs, err := confs(e.App, e.Record.Collection().Name)
+		if err != nil {
+			return err
+		}
+		for _, c := range cs {
 			if _, err := parse(e.Record.GetString(c.field), c.dims, false); err != nil {
 				return fmt.Errorf("%s: %w", c.field, err)
 			}
 		}
 		return e.Next()
 	})
-
-	after := func(e *core.RecordEvent) error {
-		if err := e.Next(); err != nil {
-			return err
+	syncRecord := func(remove bool) func(*core.RecordEvent) error {
+		return func(e *core.RecordEvent) error {
+			if err := e.Next(); err != nil {
+				return err
+			}
+			if e.Record.Collection().Name == ConfigCollection || e.App.Store().Get(configReady) == nil {
+				return nil
+			}
+			cs, err := confs(e.App, e.Record.Collection().Name)
+			if err != nil {
+				e.App.Logger().Error("vector: failed to load configuration", "error", err)
+				return nil
+			}
+			if len(cs) == 0 {
+				return nil
+			}
+			if err := e.App.RunInTransaction(func(tx core.App) error {
+				// Re-read under the same writer lock used for index replacement.
+				fresh, err := confs(tx, e.Record.Collection().Name)
+				if err != nil {
+					return err
+				}
+				for _, c := range fresh {
+					if err := syncOne(tx, c, e.Record.Id); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				e.App.Logger().Error("vector: failed to update index", "collection", e.Record.Collection().Name, "error", err)
+			}
+			if !remove {
+				for _, c := range cs {
+					p.maybeEmbed(c, e.Record)
+				}
+			}
+			return nil
 		}
-		for _, c := range p.confs(e.Record.Collection().Name) {
-			p.upsert(c, e.Record)
-			p.maybeEmbed(c, e.Record)
-		}
-		return nil
 	}
-	app.OnRecordAfterCreateSuccess().BindFunc(after)
-	app.OnRecordAfterUpdateSuccess().BindFunc(after)
-	app.OnRecordAfterDeleteSuccess().BindFunc(func(e *core.RecordEvent) error {
-		if err := e.Next(); err != nil {
-			return err
-		}
-		for _, c := range p.confs(e.Record.Collection().Name) {
-			p.app.DB().NewQuery("DELETE FROM " + table(c) + " WHERE id={:i}").Bind(dbx.Params{"i": e.Record.Id}).Execute()
-		}
-		return nil
-	})
+	app.OnRecordAfterCreateSuccess().BindFunc(syncRecord(false))
+	app.OnRecordAfterUpdateSuccess().BindFunc(syncRecord(false))
+	app.OnRecordAfterDeleteSuccess().BindFunc(syncRecord(true))
 
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		e.Router.POST("/api/novabase/vector/{collection}/search", p.search)
@@ -137,12 +212,20 @@ func Register(app core.App) error {
 }
 
 func (p *plugin) ensureConfig() error {
-	if _, err := p.app.FindCollectionByNameOrId(ConfigCollection); err == nil {
-		return nil
+	encoding := &core.SelectField{Name: "encoding", MaxSelect: 1, Values: []string{float32Encoding, int8Encoding, int4Encoding, binaryEncoding}}
+	if existing, err := p.app.FindCollectionByNameOrId(ConfigCollection); err == nil {
+		if existing.Fields.GetByName("encoding") != nil {
+			return nil
+		}
+		existing.Fields.Add(encoding)
+		return p.app.Save(existing)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 	c := core.NewBaseCollection(ConfigCollection)
 	c.System = true
 	c.Fields.Add(
+		encoding,
 		&core.TextField{Name: "collection", Required: true},
 		&core.TextField{Name: "field", Required: true},
 		&core.NumberField{Name: "dims", Required: true, OnlyInt: true, Min: floatPtr(1), Max: floatPtr(8192)},
@@ -164,36 +247,44 @@ func toConf(r *core.Record) conf {
 	if m == "" {
 		m = "cosine"
 	}
-	return conf{collection: r.GetString("collection"), field: r.GetString("field"), dims: r.GetInt("dims"), metric: m,
+	encoding := r.GetString("encoding")
+	if encoding == "" {
+		encoding = float32Encoding
+	}
+	return conf{encoding: encoding, collection: r.GetString("collection"), field: r.GetString("field"), dims: r.GetInt("dims"), metric: m,
 		embedFrom: r.GetString("embed_from"), embedURL: r.GetString("embed_url"), embedModel: r.GetString("embed_model"), keyE: r.GetString("embed_key_env")}
 }
 
-func (p *plugin) confs(collection string) []conf {
-	recs, err := p.app.FindAllRecords(ConfigCollection)
+func confs(app core.App, collection string) ([]conf, error) {
+	var args []dbx.Expression
+	if collection != "" {
+		args = append(args, dbx.HashExp{"collection": collection})
+	}
+	recs, err := app.FindAllRecords(ConfigCollection, args...)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	var out []conf
+	out := make([]conf, 0, len(recs))
 	for _, r := range recs {
-		c := toConf(r)
-		if collection == "" || c.collection == collection {
-			out = append(out, c)
-		}
+		out = append(out, toConf(r))
 	}
-	return out
+	return out, nil
 }
 
 func table(c conf) string {
-	return "`_nbv_" + safeRe.ReplaceAllString(c.collection, "_") + "__" + safeRe.ReplaceAllString(c.field, "_") + "`"
+	return "`" + tableName(c) + "`"
 }
 
-func (p *plugin) dropTable(c conf) {
-	p.app.DB().NewQuery("DROP TABLE IF EXISTS " + table(c)).Execute()
+func tableName(c conf) string {
+	return "_nbv_" + safeRe.ReplaceAllString(c.collection, "_") + "__" + safeRe.ReplaceAllString(c.field, "_")
 }
 
-func (p *plugin) ensureTable(c conf) {
-	p.app.DB().NewQuery("CREATE TABLE IF NOT EXISTS " + table(c) + " (id TEXT PRIMARY KEY, norm REAL NOT NULL, vec BLOB NOT NULL)").Execute()
+func dropIndex(app core.App, c conf) error {
+	_, err := app.DB().NewQuery("DROP TABLE IF EXISTS " + table(c)).Execute()
+	return err
 }
+
+func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
 // parse reads a JSON number array. Empty input is allowed unless required.
 func parse(raw string, dims int, required bool) ([]float32, error) {
@@ -209,6 +300,9 @@ func parse(raw string, dims int, required bool) ([]float32, error) {
 		return nil, errors.New("must be a JSON array of numbers")
 	}
 	if len(arr) == 0 {
+		if required {
+			return nil, errors.New("vector is required")
+		}
 		return nil, nil
 	}
 	if dims > 0 && len(arr) != dims {
@@ -216,7 +310,7 @@ func parse(raw string, dims int, required bool) ([]float32, error) {
 	}
 	out := make([]float32, len(arr))
 	for i, v := range arr {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
+		if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > math.MaxFloat32 {
 			return nil, errors.New("contains an invalid number")
 		}
 		out[i] = float32(v)
@@ -234,39 +328,99 @@ func encode(v []float32) ([]byte, float64) {
 	return b, math.Sqrt(s)
 }
 
-func (p *plugin) upsert(c conf, r *core.Record) {
-	p.ensureTable(c)
-	v, err := parse(r.GetString(c.field), c.dims, false)
-	if err != nil || v == nil {
-		p.app.DB().NewQuery("DELETE FROM " + table(c) + " WHERE id={:i}").Bind(dbx.Params{"i": r.Id}).Execute()
-		return
+func storeVector(app core.App, c conf, id, raw string) error {
+	v, err := parse(raw, c.dims, false)
+	if err != nil || len(v) == 0 {
+		_, err := app.DB().NewQuery("DELETE FROM " + table(c) + " WHERE id={:id}").Bind(dbx.Params{"id": id}).Execute()
+		return err
 	}
-	b, n := encode(v)
-	p.app.DB().NewQuery("INSERT INTO " + table(c) + " (id, norm, vec) VALUES ({:i},{:n},{:v}) ON CONFLICT(id) DO UPDATE SET norm=excluded.norm, vec=excluded.vec").
-		Bind(dbx.Params{"i": r.Id, "n": n, "v": b}).Execute()
+	var blob []byte
+	var norm, scale, center float64
+	cols, values, changes := "id,norm,vec", "{:i},{:n},{:v}", "norm=excluded.norm,vec=excluded.vec"
+	if c.encoding == float32Encoding {
+		blob, norm = encode(v)
+	} else {
+		blob, norm, scale, center = encodeCompact(v, c.encoding)
+		cols += ",scale"
+		values += ",{:s}"
+		changes += ",scale=excluded.scale"
+		if c.encoding == binaryEncoding {
+			cols += ",center"
+			values += ",{:c}"
+			changes += ",center=excluded.center"
+		}
+	}
+	_, err = app.DB().NewQuery("INSERT INTO " + table(c) + " (" + cols + ") VALUES (" + values + ") ON CONFLICT(id) DO UPDATE SET " + changes).
+		Bind(dbx.Params{"i": id, "n": norm, "v": blob, "s": scale, "c": center}).Execute()
+	return err
 }
 
-func (p *plugin) rebuildIfNeeded(c conf) {
-	col, err := p.app.FindCachedCollectionByNameOrId(c.collection)
+func syncOne(app core.App, c conf, id string) error {
+	var raw string
+	q := "SELECT COALESCE(CAST(" + ident(c.field) + " AS TEXT),'') FROM " + ident(c.collection) + " WHERE id={:id}"
+	err := app.DB().NewQuery(q).Bind(dbx.Params{"id": id}).Row(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return storeVector(app, c, id, raw)
+}
+
+func rebuild(app core.App, c conf, force bool) error {
+	col, err := app.FindCollectionByNameOrId(c.collection)
 	if err != nil {
-		return
+		return err
 	}
-	p.ensureTable(c)
-	var have int
-	p.app.DB().NewQuery("SELECT COUNT(*) FROM " + table(c)).Row(&have)
-	if have > 0 {
-		return
+	if col.IsView() || col.Name != c.collection || col.Fields.GetByName(c.field) == nil {
+		return errors.New("vector field must name an existing collection field")
 	}
-	offset := 0
+	if !force && app.HasTable(tableName(c)) {
+		var extra int
+		if err := app.DB().NewQuery(`SELECT count(*) FROM pragma_table_info({:t}) WHERE name IN ('scale','center')`).Bind(dbx.Params{"t": tableName(c)}).Row(&extra); err != nil {
+			return err
+		}
+		expected := 0
+		if c.encoding != float32Encoding {
+			expected = 1
+		}
+		if c.encoding == binaryEncoding {
+			expected = 2
+		}
+		if expected == extra {
+			return nil
+		}
+	}
+	if err := dropIndex(app, c); err != nil {
+		return err
+	}
+	schema := " (id TEXT PRIMARY KEY, norm REAL NOT NULL, vec BLOB NOT NULL"
+	if c.encoding != float32Encoding {
+		schema += ", scale REAL NOT NULL"
+	}
+	if c.encoding == binaryEncoding {
+		schema += ", center REAL NOT NULL"
+	}
+	if _, err := app.DB().NewQuery("CREATE TABLE " + table(c) + schema + ")").Execute(); err != nil {
+		return err
+	}
+	last := ""
 	for {
-		recs, err := p.app.FindRecordsByFilter(col, "1=1", "created", 500, offset)
-		if err != nil || len(recs) == 0 {
-			return
+		var rows []struct {
+			ID  string `db:"id"`
+			Raw string `db:"raw"`
 		}
-		for _, r := range recs {
-			p.upsert(c, r)
+		q := "SELECT id,COALESCE(CAST(" + ident(c.field) + " AS TEXT),'') AS raw FROM " + ident(col.Name) + " WHERE id>{:last} ORDER BY id LIMIT 256"
+		if err := app.DB().NewQuery(q).Bind(dbx.Params{"last": last}).All(&rows); err != nil {
+			return err
 		}
-		offset += len(recs)
+		if len(rows) == 0 {
+			return nil
+		}
+		for _, r := range rows {
+			if err := storeVector(app, c, r.ID, r.Raw); err != nil {
+				return err
+			}
+			last = r.ID
+		}
 	}
 }
 
@@ -312,6 +466,10 @@ func (p *plugin) maybeEmbed(c conf, r *core.Record) {
 	if c.embedFrom == "" || c.embedURL == "" {
 		return
 	}
+	protected, err := fieldcrypt.ProtectedFields(p.app, c.collection)
+	if err != nil || protected[c.embedFrom] {
+		return
+	}
 	text := r.GetString(c.embedFrom)
 	if strings.TrimSpace(text) == "" {
 		return
@@ -354,64 +512,177 @@ type hit struct {
 type minHeap []hit
 
 func (h minHeap) Len() int           { return len(h) }
-func (h minHeap) Less(i, j int) bool { return h[i].score < h[j].score }
+func (h minHeap) Less(i, j int) bool { return better(h[j], h[i]) }
 func (h minHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
 func (h *minHeap) Push(x any)        { *h = append(*h, x.(hit)) }
 func (h *minHeap) Pop() any          { o := *h; n := len(o); x := o[n-1]; *h = o[:n-1]; return x }
 
+func scoreHit(id, metric string, dot, norm, qn float64) (hit, bool) {
+	h := hit{id: id}
+	switch metric {
+	case "dot":
+		h.score = dot
+	case "l2":
+		h.dist = math.Sqrt(max(0, qn*qn+norm*norm-2*dot))
+		h.score = -h.dist
+	default:
+		if norm == 0 || qn == 0 {
+			return h, false
+		}
+		h.score = dot / (norm * qn)
+	}
+	return h, true
+}
+
+func better(a, b hit) bool { return a.score > b.score || (a.score == b.score && a.id < b.id) }
+
 func (p *plugin) top(c conf, q []float32, k int) ([]hit, error) {
-	qn := 0.0
+	return p.topContext(context.Background(), c, q, k)
+}
+
+func (p *plugin) topContext(ctx context.Context, c conf, q []float32, k int) ([]hit, error) {
+	if k <= 0 || k > 500 || len(q) != c.dims {
+		return nil, errors.New("invalid vector or limit")
+	}
+	var qn, qsum float64
 	for _, x := range q {
-		qn += float64(x) * float64(x)
+		v := float64(x)
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return nil, errors.New("invalid vector number")
+		}
+		qn += v * v
+		qsum += v
 	}
 	qn = math.Sqrt(qn)
-	rows, err := p.app.DB().NewQuery("SELECT id, norm, vec FROM " + table(c)).Rows()
+	columns := "id,norm,vec"
+	size := k
+	var lut [][256]float64
+	compact := c.encoding != "" && c.encoding != float32Encoding
+	if compact {
+		columns += ",scale"
+		size = max(32, k*4)
+		if c.encoding == binaryEncoding {
+			size = max(96, k*12)
+			columns += ",center"
+			lut = binaryLookup(q)
+		}
+	}
+	rows, err := p.app.DB().NewQuery("SELECT " + columns + " FROM " + table(c)).WithContext(ctx).Rows()
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	h := &minHeap{}
+	h := make(minHeap, 0, size)
 	for rows.Next() {
 		var id string
-		var norm float64
-		var blob []byte
-		if err := rows.Scan(&id, &norm, &blob); err != nil {
+		var norm, scale, center float64
+		var blob sql.RawBytes
+		if c.encoding == binaryEncoding {
+			err = rows.Scan(&id, &norm, &blob, &scale, &center)
+		} else if compact {
+			err = rows.Scan(&id, &norm, &blob, &scale)
+		} else {
+			err = rows.Scan(&id, &norm, &blob)
+		}
+		if err != nil {
 			return nil, err
 		}
-		if len(blob) != 4*len(q) {
-			continue
+		if len(blob) != compactSize(c.encoding, len(q)) {
+			return nil, errors.New("vector index encoding does not match the configured dimensions")
 		}
 		var dot float64
-		for i := range q {
-			dot += float64(q[i]) * float64(math.Float32frombits(binary.LittleEndian.Uint32(blob[i*4:])))
-		}
-		var hi hit
-		switch c.metric {
-		case "dot":
-			hi = hit{id: id, score: dot}
-		case "l2":
-			d2 := qn*qn + norm*norm - 2*dot
-			if d2 < 0 {
-				d2 = 0
+		if compact {
+			dot = compactDot(q, blob, c.encoding, lut)*scale + center*qsum
+		} else {
+			for i := range q {
+				dot += float64(q[i]) * float64(math.Float32frombits(binary.LittleEndian.Uint32(blob[i*4:])))
 			}
-			d := math.Sqrt(d2)
-			hi = hit{id: id, score: -d, dist: d}
-		default:
-			if norm == 0 || qn == 0 {
-				continue
-			}
-			hi = hit{id: id, score: dot / (norm * qn)}
 		}
-		if h.Len() < k {
-			heap.Push(h, hi)
-		} else if hi.score > (*h)[0].score {
-			(*h)[0] = hi
-			heap.Fix(h, 0)
+		item, ok := scoreHit(id, c.metric, dot, norm, qn)
+		if !ok {
+			continue
+		}
+		if h.Len() < size {
+			heap.Push(&h, item)
+		} else if better(item, h[0]) {
+			h[0] = item
+			heap.Fix(&h, 0)
 		}
 	}
-	out := []hit(*h)
-	sort.Slice(out, func(i, j int) bool { return out[i].score > out[j].score })
-	return out, nil
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	out := []hit(h)
+	if compact && len(out) > 0 {
+		out, err = p.rerank(ctx, c, q, qn, out)
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return better(out[i], out[j]) })
+	return out[:min(k, len(out))], nil
+}
+
+func (p *plugin) rerank(ctx context.Context, c conf, q []float32, qn float64, candidates []hit) ([]hit, error) {
+	ids := make([]string, len(candidates))
+	for i, h := range candidates {
+		ids[i] = h.id
+	}
+	data, _ := json.Marshal(ids)
+	return p.scanSource(ctx, c, q, qn, 0, string(data), candidates[:0])
+}
+
+// scanSource computes exact scores either on the compact shortlist or on
+// all original vectors when a caller opts out of approximate selection.
+func (p *plugin) scanSource(ctx context.Context, c conf, q []float32, qn float64, k int, ids string, out []hit) ([]hit, error) {
+	query := "SELECT id,COALESCE(CAST(" + ident(c.field) + " AS TEXT),'') FROM " + ident(c.collection)
+	values := dbx.Params{}
+	if ids != "" {
+		query += " WHERE id IN (SELECT value FROM json_each({:ids}))"
+		values["ids"] = ids
+	}
+	rows, err := p.app.DB().NewQuery(query).WithContext(ctx).Bind(values).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var top minHeap
+	if k > 0 {
+		top = make(minHeap, 0, k)
+	}
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		v, err := parse(raw, len(q), false)
+		if err != nil || len(v) != len(q) {
+			continue
+		}
+		var dot, norm float64
+		for i, x := range v {
+			dot += float64(x) * float64(q[i])
+			norm += float64(x) * float64(x)
+		}
+		if h, ok := scoreHit(id, c.metric, dot, math.Sqrt(norm), qn); ok {
+			if k == 0 {
+				out = append(out, h)
+			} else if len(top) < k {
+				heap.Push(&top, h)
+			} else if better(h, top[0]) {
+				top[0] = h
+				heap.Fix(&top, 0)
+			}
+		}
+	}
+	if k > 0 {
+		out = []hit(top)
+		sort.Slice(out, func(i, j int) bool { return better(out[i], out[j]) })
+	}
+	return out, rows.Err()
 }
 
 func (p *plugin) search(e *core.RequestEvent) error {
@@ -428,12 +699,17 @@ func (p *plugin) search(e *core.RequestEvent) error {
 		Text     string          `json:"text"`
 		Limit    int             `json:"limit"`
 		MinScore *float64        `json:"min_score"`
+		Exact    bool            `json:"exact"`
 	}
 	if err := e.BindBody(&in); err != nil {
 		return e.BadRequestError("Invalid body.", err)
 	}
 	var c *conf
-	for _, x := range p.confs(col.Name) {
+	cs, err := confs(e.App, col.Name)
+	if err != nil {
+		return e.InternalServerError("Vector settings unavailable.", err)
+	}
+	for _, x := range cs {
 		if in.Field == "" || x.field == in.Field {
 			x := x
 			c = &x
@@ -466,9 +742,20 @@ func (p *plugin) search(e *core.RequestEvent) error {
 	if limit > 100 {
 		limit = 100
 	}
-	p.ensureTable(*c)
-	// over-fetch so listRule filtering can still fill the page
-	hits, err := p.top(*c, q, limit*5)
+	candidates := limit
+	if !e.HasSuperuserAuth() && col.ListRule != nil && *col.ListRule != "" {
+		candidates *= 5
+	}
+	var hits []hit
+	if in.Exact && c.encoding != float32Encoding {
+		var qn float64
+		for _, x := range q {
+			qn += float64(x) * float64(x)
+		}
+		hits, err = p.scanSource(e.Request.Context(), *c, q, math.Sqrt(qn), candidates, "", nil)
+	} else {
+		hits, err = p.topContext(e.Request.Context(), *c, q, candidates)
+	}
 	if err != nil {
 		return e.InternalServerError("", err)
 	}
@@ -511,7 +798,7 @@ func (p *plugin) search(e *core.RequestEvent) error {
 	if items == nil {
 		items = []map[string]any{}
 	}
-	return e.JSON(http.StatusOK, map[string]any{"metric": c.metric, "field": c.field, "total": len(items), "items": items})
+	return e.JSON(http.StatusOK, map[string]any{"metric": c.metric, "field": c.field, "encoding": c.encoding, "approximate": c.encoding != float32Encoding && !in.Exact, "total": len(items), "items": items})
 }
 
 var instances sync.Map // core.App -> *plugin
@@ -527,7 +814,11 @@ func Rank(app core.App, collection, field string, vec []float32, text string, n 
 	}
 	p := v.(*plugin)
 	var c *conf
-	for _, x := range p.confs(collection) {
+	cs, err := confs(app, collection)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range cs {
 		if field == "" || x.field == field {
 			x := x
 			c = &x
@@ -550,7 +841,6 @@ func Rank(app core.App, collection, field string, vec []float32, text string, n 
 	if len(q) != c.dims {
 		return nil, fmt.Errorf("vector has %d dimensions, expected %d", len(q), c.dims)
 	}
-	p.ensureTable(*c)
 	hits, err := p.top(*c, q, n)
 	if err != nil {
 		return nil, err

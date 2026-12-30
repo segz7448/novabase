@@ -56,7 +56,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | Policy test matrix | [Test access rules against real CRUD routes with synthetic fixtures](policy-test-matrix.md) | `plugins/policytest` | Studio → Policy tests, `novabase policy-test MATRIX` |
 | Policy templates and roles | [Reviewable collection rules and managed role assignments](policy-templates.md) | `plugins/policies` | `/api/novabase/policy-templates`, `_nb_roles` |
 | Presence | Authenticated who-is-online with [room access rules](presence.md) | `plugins/presence` | `GET /api/novabase/presence/{room}`, subscribe to `novabase/presence/{room}` |
-| Full-text search | Ranked SQLite FTS5 search that respects list rules and hidden fields | `plugins/fts` | `GET /api/novabase/search/{collection}?q=term` |
+| Full-text search | [BM25, phrase and field search with transactional indexes](full-text-search.md) | `plugins/fts` | `GET /api/novabase/search/{collection}?q=term` |
 | NovaFunctions | JavaScript endpoints in the embedded VM with auth levels, timeouts and hot reload | `plugins/functions` | Put `name.js` in `pb_functions/`, call `/api/novabase/fn/{name}` |
 | Function egress allowlist | `// @egress host,*.suffix` header limits which hosts a function can reach with `$http.send`; `none` blocks all | `plugins/functions` | Blocked calls fail with a clear error |
 | Encrypted secrets | AES-256-GCM secrets store, master key from `NB_SECRETS_KEY` (never in the database), names only in the API, exposed to a function only if it lists it in `// @secrets A,B` | `plugins/functions` | `PUT/GET/DELETE /api/novabase/secrets` |
