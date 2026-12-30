@@ -1,0 +1,203 @@
+// Command turbobench is the Turbo Engine X100 load check. It starts a NovaBase
+// binary on a fresh data directory, drives the record API and prints measured
+// throughput and latency.
+//
+//	go run ./examples/local-testing/turbobench -bin ./novabase -rounds 3 [-env K=V,...]
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var (
+	bin      = flag.String("bin", "", "NovaBase binary")
+	env      = flag.String("env", "", "extra server environment, K=V separated by ;")
+	duration = flag.Duration("duration", 8*time.Second, "time per scenario")
+	label    = flag.String("label", "run", "label printed with the results")
+)
+
+var client = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 600, MaxConnsPerHost: 0}}
+
+var (
+	base, token string
+	stop        = func() {}
+)
+
+func call(method, path string, body any) (int, []byte, error) {
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, base+path, r)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", token)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	return res.StatusCode, b, err
+}
+
+func must(method, path string, body any) []byte {
+	status, b, err := call(method, path, body)
+	if err != nil || status >= 300 {
+		stop()
+		log.Fatalf("%s %s: %d %s %v", method, path, status, b, err)
+	}
+	return b
+}
+
+type result struct {
+	n, errors int
+	lat       []time.Duration
+}
+
+func load(workers int, op func(i int) bool) result {
+	var (
+		mu   sync.Mutex
+		res  result
+		next atomic.Int64
+		wg   sync.WaitGroup
+	)
+	end := time.Now().Add(*duration)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var lat []time.Duration
+			failed := 0
+			for time.Now().Before(end) {
+				start := time.Now()
+				if op(int(next.Add(1))) {
+					lat = append(lat, time.Since(start))
+				} else {
+					failed++
+				}
+			}
+			mu.Lock()
+			res.lat = append(res.lat, lat...)
+			res.errors += failed
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	res.n = len(res.lat)
+	slices.Sort(res.lat)
+	return res
+}
+
+func report(name string, r result) {
+	p := func(q float64) float64 {
+		if r.n == 0 {
+			return 0
+		}
+		return float64(r.lat[int(q*float64(r.n-1))].Microseconds()) / 1000
+	}
+	fmt.Printf("%s | %-18s ok=%-6d err=%-3d req/s=%-7.0f p50=%.2fms p95=%.2fms p99=%.2fms\n",
+		*label, name, r.n, r.errors, float64(r.n)/duration.Seconds(), p(.5), p(.95), p(.99))
+}
+
+func record(i int) map[string]any {
+	return map[string]any{"title": fmt.Sprintf("order %d quick brown fox", i), "body": strings.Repeat("lorem ipsum dolor sit amet ", 8), "qty": i % 100}
+}
+
+func main() {
+	flag.Parse()
+	root, err := os.MkdirTemp("", "turbobench")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	// everything the server writes, migrations included, stays inside root
+	dir := filepath.Join(root, "data")
+	environ := os.Environ()
+	if *env != "" {
+		environ = append(environ, strings.Split(*env, ";")...)
+	}
+	up := exec.Command(*bin, "superuser", "upsert", "bench@example.test", "bench-password-123", "--dir", dir)
+	up.Env = environ
+	if out, err := up.CombinedOutput(); err != nil {
+		log.Fatal(string(out))
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	server := exec.Command(*bin, "serve", "--dir", dir, "--http", addr, "--hooksWatch=false", "--automigrate=false")
+	server.Env = environ
+	if err := server.Start(); err != nil {
+		log.Fatal(err)
+	}
+	stop = func() { _ = server.Process.Kill(); _, _ = server.Process.Wait() }
+	defer stop()
+	base = "http://" + addr
+	for range 200 {
+		if status, _, err := call("GET", "/api/health", nil); err == nil && status == 200 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var auth struct{ Token string }
+	_ = json.Unmarshal(must("POST", "/api/collections/_superusers/auth-with-password", map[string]any{"identity": "bench@example.test", "password": "bench-password-123"}), &auth)
+	token = auth.Token
+	must("POST", "/api/collections", map[string]any{"name": "bench", "type": "base", "fields": []map[string]any{
+		{"name": "title", "type": "text"}, {"name": "body", "type": "text"}, {"name": "qty", "type": "number"}}})
+
+	var ids []string
+	for i := range 500 {
+		var r struct{ Id string }
+		_ = json.Unmarshal(must("POST", "/api/collections/bench/records", record(i)), &r)
+		ids = append(ids, r.Id)
+	}
+
+	create := func(i int) bool {
+		status, _, err := call("POST", "/api/collections/bench/records", record(i))
+		return err == nil && status == 200
+	}
+	update := func(i int) bool {
+		status, _, err := call("PATCH", "/api/collections/bench/records/"+ids[i%len(ids)], map[string]any{"qty": i})
+		return err == nil && status == 200
+	}
+	read := func(i int) bool {
+		status, _, err := call("GET", "/api/collections/bench/records/"+ids[i%len(ids)], nil)
+		return err == nil && status == 200
+	}
+	for _, c := range []int{1, 20, 100} {
+		report(fmt.Sprintf("create c=%d", c), load(c, create))
+	}
+	report("update c=20", load(20, update))
+	// reads while 20 writers are busy
+	var reads, writes result
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); reads = load(20, read) }()
+	go func() { defer wg.Done(); writes = load(20, create) }()
+	wg.Wait()
+	report("mixed reads c=20", reads)
+	report("mixed writes c=20", writes)
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
 	"github.com/segz7448/novabase/plugins/broadcast"
+	"github.com/segz7448/novabase/plugins/cdc"
 	"github.com/segz7448/novabase/plugins/contractguard"
 	"github.com/segz7448/novabase/plugins/crash"
 	"github.com/segz7448/novabase/plugins/featureflags"
@@ -200,6 +201,19 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := passwordless.Register(app, passwordlessConfig); err != nil {
+		log.Fatal(err)
+	}
+
+	// Turbo Engine X100 change data capture (SQLite triggers, off until enabled)
+	cdcRetention := 0
+	if raw := os.Getenv("NOVABASE_CDC_RETENTION_DAYS"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 365 {
+			log.Fatal("NOVABASE_CDC_RETENTION_DAYS must be 1-365")
+		}
+		cdcRetention = n
+	}
+	if err := cdc.Register(app, cdc.Config{Collections: os.Getenv("NOVABASE_CDC"), RetentionDays: cdcRetention}); err != nil {
 		log.Fatal(err)
 	}
 

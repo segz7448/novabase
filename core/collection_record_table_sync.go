@@ -43,7 +43,11 @@ func (app *BaseApp) SyncRecordTableSchema(newCollection *Collection, oldCollecti
 				return err
 			}
 
-			return createCollectionIndexes(txApp, newCollection)
+			if err := createCollectionIndexes(txApp, newCollection); err != nil {
+				return err
+			}
+
+			return runSchemaGuards(txApp, false, newCollection)
 		}
 
 		// update
@@ -60,6 +64,10 @@ func (app *BaseApp) SyncRecordTableSchema(newCollection *Collection, oldCollecti
 			oldFields.String() != newFields.String() ||
 			oldCollection.Indexes.String() != newCollection.Indexes.String() {
 			needIndexesUpdate = true
+		}
+
+		if err := runSchemaGuards(txApp, true, oldCollection); err != nil {
+			return err
 		}
 
 		if needIndexesUpdate {
@@ -133,10 +141,12 @@ func (app *BaseApp) SyncRecordTableSchema(newCollection *Collection, oldCollecti
 		}
 
 		if needIndexesUpdate {
-			return createCollectionIndexes(txApp, newCollection)
+			if err := createCollectionIndexes(txApp, newCollection); err != nil {
+				return err
+			}
 		}
 
-		return nil
+		return runSchemaGuards(txApp, false, newCollection)
 	})
 	if txErr != nil {
 		return txErr

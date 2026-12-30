@@ -249,6 +249,9 @@ func provision(app core.App) error {
 						return errors.New("conflicting legacy field rules; repair before starting")
 					}
 				}
+				if err := scrubChangeLog(tx, col.Id, r.Field); err != nil {
+					return err
+				}
 				if _, err := rewrite(tx, r, true, legacy); err != nil {
 					return fmt.Errorf("migrate protection for %s.%s: %w", r.Collection, r.Field, err)
 				}
@@ -274,6 +277,17 @@ func provision(app core.App) error {
 
 // Verify a small sample at startup even when there is no migration pending.
 // Every protected row is authenticated on read and by the database write guard.
+// Remove plaintext copies of a newly protected field from the change log. The
+// rewrite that follows logs the ciphertext again.
+func scrubChangeLog(app core.App, collectionID, field string) error {
+	if !app.HasTable("_nb_changes") {
+		return nil
+	}
+	_, err := app.DB().NewQuery("UPDATE _nb_changes SET data=json_remove(data,{:p}) WHERE collection={:c} AND data!=''").
+		Bind(dbx.Params{"c": collectionID, "p": `$."` + field + `"`}).Execute()
+	return err
+}
+
 // Remove existing copies in the built-in FTS index in the same transaction
 // as an enrollment. FTS rebuilds only the still-searchable fields.
 func dropLegacyFTS(app core.App, collectionID, field string) error {
@@ -326,6 +340,9 @@ func enroll(app core.App, col *core.Collection, field string) (int, error) {
 		}
 		added, err := result.RowsAffected()
 		if err != nil || added == 0 {
+			return err
+		}
+		if err := scrubChangeLog(tx, col.Id, r.Field); err != nil {
 			return err
 		}
 		n, err = rewrite(tx, r, true, "")

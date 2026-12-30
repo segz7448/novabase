@@ -54,7 +54,7 @@ jobs:
       - name: Race test touched packages
         run: |
           go test -race ./apis ./core ./examples/base ./tools/{cron,logger,quiet} \
-            ./plugins/{analytics,authguard,broadcast,crash,livetelemetry,logmonitors,logstreams,passwordless,pitr,presence,push,queues,realspeed,recordtriggers,s3,ttl,turbo,uploads,workflows}
+            ./plugins/{analytics,authguard,broadcast,cdc,fieldcrypt,crash,livetelemetry,logmonitors,logstreams,passwordless,pitr,presence,push,queues,realspeed,recordtriggers,s3,ttl,turbo,uploads,workflows}
       - name: Run durable workflow, recovery, and broader HTTP smoke using a race build
         env:
           NOVABASE_QUIET: "1"
