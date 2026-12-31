@@ -192,7 +192,9 @@ func validPaymentSignature(id string, c paymentConfig, h http.Header, raw []byte
 	case "stripe":
 		return timestampSignature(sha256.New, c.Webhook, h.Get("Stripe-Signature"), raw, now, false)
 	case "paystack":
-		if c.Webhook != "" {
+		// Paystack says to keep verifying x-paystack-signature until events
+		// carry Paystack-Signature (no active signing secret for that mode).
+		if c.Webhook != "" && h.Get("Paystack-Signature") != "" {
 			return timestampSignature(sha512.New, c.Webhook, h.Get("Paystack-Signature"), raw, now, true)
 		}
 		return matchesMAC(sha512.New, c.Key, raw, h.Get("X-Paystack-Signature"))
