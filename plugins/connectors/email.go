@@ -21,7 +21,7 @@ import (
 const publicPostmarkTestToken = "POSTMARK_API_TEST"
 const maxAttachmentBytes = 7 << 20 // limit raw bytes before base64 expansion
 
-var emailProviders = []string{"postmark"}
+var emailProviders = []string{"postmark", "resend"}
 
 type emailConfig struct {
 	Key string `json:"key"`
@@ -225,6 +225,8 @@ func (p *service) sendMail(ctx context.Context, id string, c emailConfig, msg *m
 	switch id {
 	case "postmark":
 		return p.postmark(ctx, c, msg)
+	case "resend":
+		return p.resend(ctx, c, msg)
 	default:
 		return errNotConfigured
 	}

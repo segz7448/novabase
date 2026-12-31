@@ -13,6 +13,14 @@ const providers = [
         sandbox: true,
         email: true,
     },
+    {
+        id: "resend",
+        title: "Resend",
+        description:
+            "Verify a sending domain to deliver to anyone. Without one, Resend only delivers from onboarding@resend.dev to your Resend account email.",
+        fields: [["key", "API key", "password"]],
+        email: true,
+    },
 ];
 
 export function connectors() {
@@ -54,11 +62,13 @@ export function connectors() {
             { type: "submit", className: "btn btn-primary", disabled: !encryptionReady },
             saved ? "Replace settings" : "Connect",
         );
-        const sample = t.button({
-            type: "button",
-            className: "btn btn-secondary",
-            disabled: !item.sandbox && (!saved || !encryptionReady),
-        }, item.test);
+        const sample = item.test
+            ? t.button({
+                type: "button",
+                className: "btn btn-secondary",
+                disabled: !item.sandbox && (!saved || !encryptionReady),
+            }, item.test)
+            : null;
         const activate = item.email
             ? t.button({
                 type: "button",
@@ -83,7 +93,13 @@ export function connectors() {
         const form = t.form(
             { autocomplete: "off" },
             t.div({ className: "nb-connector-fields" }, ...fields.map((entry) => entry[2])),
-            t.div({ className: "nb-connector-actions" }, save, sample, ...(activate ? [activate] : []), remove),
+            t.div(
+                { className: "nb-connector-actions" },
+                save,
+                ...(sample ? [sample] : []),
+                ...(activate ? [activate] : []),
+                remove,
+            ),
         );
         form.addEventListener("submit", async (event) => {
             event.preventDefault();
@@ -94,7 +110,7 @@ export function connectors() {
                 await refresh();
             });
         });
-        sample.addEventListener("click", () => {
+        sample?.addEventListener("click", () => {
             if (!pending) {
                 action(async () => {
                     await send("/" + item.id + "/test", "POST");
