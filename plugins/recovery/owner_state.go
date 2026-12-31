@@ -401,7 +401,7 @@ func (s *ownerService) writeDB(ctx context.Context) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "mode=rw&_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)&_pragma=synchronous(FULL)&_txlock=immediate&_defensive=1"}).String()
+	uri := (&url.URL{Scheme: "file", Path: sqlitereplica.URIPath(abs), RawQuery: "mode=rw&_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)&_pragma=synchronous(FULL)&_txlock=immediate&_defensive=1"}).String()
 	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, err

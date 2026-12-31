@@ -76,13 +76,9 @@ func SnapshotFile(ctx context.Context, source, path string) (string, error) {
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", copy); err != nil {
 		return "", err
 	}
-	if err := os.Chmod(copy, 0400); err != nil {
-		return "", err
-	}
-	if err := Verify(ctx, copy); err != nil {
-		return "", err
-	}
-	data, err := os.Open(copy)
+	// Flush through a writable handle before the copy becomes read-only:
+	// Windows refuses to flush a handle without write access.
+	data, err := os.OpenFile(copy, os.O_RDWR, 0)
 	if err != nil {
 		return "", err
 	}
@@ -90,6 +86,12 @@ func SnapshotFile(ctx context.Context, source, path string) (string, error) {
 	closeErr := data.Close()
 	if err != nil || closeErr != nil {
 		return "", errors.Join(err, closeErr)
+	}
+	if err := os.Chmod(copy, 0400); err != nil {
+		return "", err
+	}
+	if err := Verify(ctx, copy); err != nil {
+		return "", err
 	}
 	if err := os.Link(copy, target); err != nil {
 		return "", fmt.Errorf("publish SQLite snapshot without overwrite: %w", err)
@@ -127,6 +129,16 @@ func Verify(ctx context.Context, path string) error {
 }
 
 // OpenReadOnly opens an existing SQLite database without write access.
+// URIPath formats an absolute file path for a "file:" SQLite URI. A Windows
+// drive letter needs a leading slash, or SQLite reads it as the URI authority.
+func URIPath(abs string) string {
+	p := filepath.ToSlash(abs)
+	if len(p) >= 2 && p[1] == ':' {
+		return "/" + p
+	}
+	return p
+}
+
 func OpenReadOnly(path string) (*sql.DB, error) {
 	a, err := filepath.Abs(path)
 	if err != nil {
@@ -139,6 +151,6 @@ func OpenReadOnly(path string) (*sql.DB, error) {
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, errors.New("expected a nonempty regular SQLite file")
 	}
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(a), RawQuery: "mode=ro&_pragma=busy_timeout(10000)&_defensive=1"}).String()
+	uri := (&url.URL{Scheme: "file", Path: URIPath(a), RawQuery: "mode=ro&_pragma=busy_timeout(10000)&_defensive=1"}).String()
 	return sql.Open("sqlite", uri)
 }

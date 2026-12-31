@@ -217,7 +217,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python examples/local-testing/web_platform_smoke.py $binary
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test ./tools/networking ./tools/mailer
+          go test ./tools/networking ./tools/mailer ./plugins/sqlitereplica ./plugins/recovery
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python examples/local-testing/outbound_dns_smoke.py $binary
       - name: Store Windows proof build

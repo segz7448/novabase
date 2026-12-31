@@ -58,7 +58,7 @@ func Register(app core.App, root *cobra.Command) {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "Restored and checked %d archive entries in an isolated copy. SQLite integrity, NovaBase health, collections, superusers, and sign-in readiness passed.\n", n)
+		fmt.Fprintf(cmd.OutOrStdout(), "Restored and checked %d archive entries in an isolated copy. Both SQLite databases passed integrity checks, and NovaBase health, collections, superusers, and sign-in readiness passed.\n", n)
 		return nil
 	}})
 }
