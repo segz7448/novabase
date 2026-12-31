@@ -90,6 +90,7 @@ func (p *service) bindRoutes(e *core.ServeEvent) {
 		return e.JSON(http.StatusOK, map[string]any{"encryptionReady": p.vault.aead != nil, "configured": items, "activeMail": active})
 	})
 	p.bindEmail(g)
+	p.bindTwilio(g)
 }
 
 func remove(id string) func(*core.RequestEvent) error {

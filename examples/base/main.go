@@ -203,6 +203,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	passwordlessConfig.ResolveSMS = connectors.ResolveTwilio
 	if err := passwordless.Register(app, passwordlessConfig); err != nil {
 		log.Fatal(err)
 	}

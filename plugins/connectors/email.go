@@ -21,7 +21,7 @@ import (
 const publicPostmarkTestToken = "POSTMARK_API_TEST"
 const maxAttachmentBytes = 7 << 20 // limit raw bytes before base64 expansion
 
-var emailProviders = []string{"postmark", "resend"}
+var emailProviders = []string{"postmark", "brevo", "resend", "sender", "sendgrid"}
 
 type emailConfig struct {
 	Key string `json:"key"`
@@ -117,6 +117,29 @@ func (p *service) bindEmail(g *router.RouterGroup[*core.RequestEvent]) {
 			connectorAudit(e, "delete", id)
 			return e.NoContent(http.StatusNoContent)
 		})
+		if id == "brevo" || id == "sendgrid" {
+			g.POST("/"+id+"/test", func(e *core.RequestEvent) error {
+				if !p.initialized.Load() {
+					return connectorError(e, errNotConfigured)
+				}
+				var c emailConfig
+				if err := p.vault.read(e.App, id, &c); err != nil {
+					return connectorError(e, err)
+				}
+				msg := &mailer.Message{From: mail.Address{Name: e.App.Settings().Meta.SenderName, Address: e.App.Settings().Meta.SenderAddress}, To: []mail.Address{{Address: "recipient@example.com"}}, Subject: "NovaBase connector sandbox test", Text: "This test validates the request without delivery."}
+				var err error
+				switch id {
+				case "brevo":
+					err = p.brevo(e.Request.Context(), c, msg, true)
+				case "sendgrid":
+					err = p.sendgrid(e.Request.Context(), c, msg, true)
+				}
+				if err != nil {
+					return connectorError(e, err)
+				}
+				return e.JSON(http.StatusOK, map[string]any{"accepted": true, "delivered": false})
+			})
+		}
 	}
 	g.POST("/postmark/test", func(e *core.RequestEvent) error {
 		err := p.sendMail(e.Request.Context(), "postmark", emailConfig{Key: publicPostmarkTestToken}, &mailer.Message{
@@ -225,8 +248,14 @@ func (p *service) sendMail(ctx context.Context, id string, c emailConfig, msg *m
 	switch id {
 	case "postmark":
 		return p.postmark(ctx, c, msg)
+	case "brevo":
+		return p.brevo(ctx, c, msg, false)
 	case "resend":
 		return p.resend(ctx, c, msg)
+	case "sender":
+		return p.sender(ctx, c, msg)
+	case "sendgrid":
+		return p.sendgrid(ctx, c, msg, false)
 	default:
 		return errNotConfigured
 	}

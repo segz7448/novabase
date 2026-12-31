@@ -45,6 +45,8 @@ type Config struct {
 	MagicRedirect   string
 	SMSCollection   string
 	SMS             SMSSender
+	// ResolveSMS dynamically selects an application collection and sender only when environment SMS is not configured.
+	ResolveSMS func(core.App) (string, SMSSender)
 }
 
 func Register(app core.App, config Config) error {
@@ -90,7 +92,7 @@ func Register(app core.App, config Config) error {
 		}
 		return e.Next()
 	})
-	if config.SMS != nil {
+	if config.SMS != nil || config.ResolveSMS != nil {
 		app.OnRecordDelete().BindFunc(func(e *core.RecordEvent) error {
 			if !eligible(e.Record.Collection()) {
 				return e.Next()
@@ -112,7 +114,7 @@ func Register(app core.App, config Config) error {
 			g.POST("/magic/request", config.request("magic"))
 			g.POST("/magic/verify", config.verify("magic"))
 		}
-		if config.SMS != nil {
+		if config.SMS != nil || config.ResolveSMS != nil {
 			g.POST("/sms/request", config.request("sms"))
 			g.POST("/sms/verify", config.verify("sms"))
 		}
@@ -151,6 +153,9 @@ func redirect(raw string) (*url.URL, error) {
 func (c Config) collection(e *core.RequestEvent, method string) *core.Collection {
 	selected := c.MagicCollection
 	if method == "sms" {
+		if c.SMS == nil || c.SMSCollection == "" {
+			return nil
+		}
 		selected = c.SMSCollection
 	}
 	col, err := e.App.FindCachedCollectionByNameOrId(selected)
@@ -186,7 +191,11 @@ func hash(id, secret string) string {
 
 func (c Config) request(method string) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
-		col := c.collection(e, method)
+		runtime := c
+		if method == "sms" && runtime.SMS == nil && runtime.ResolveSMS != nil {
+			runtime.SMSCollection, runtime.SMS = runtime.ResolveSMS(e.App)
+		}
+		col := runtime.collection(e, method)
 		if col == nil {
 			return e.NotFoundError("Passwordless sign-in is not enabled for this collection.", nil)
 		}
@@ -265,7 +274,7 @@ func (c Config) request(method string) func(*core.RequestEvent) error {
 				defer cancel()
 				var sendErr error
 				if method == "sms" {
-					sendErr = c.SMS.Send(ctx, destination, secret)
+					sendErr = runtime.SMS.Send(ctx, destination, secret)
 				} else {
 					sendErr = c.sendLink(app, destination, col.Id, id, secret)
 				}
@@ -304,7 +313,11 @@ type challenge struct {
 
 func (c Config) verify(method string) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
-		col := c.collection(e, method)
+		runtime := c
+		if method == "sms" && runtime.SMS == nil && runtime.ResolveSMS != nil {
+			runtime.SMSCollection, runtime.SMS = runtime.ResolveSMS(e.App)
+		}
+		col := runtime.collection(e, method)
 		if col == nil {
 			return e.NotFoundError("Passwordless sign-in is not enabled for this collection.", nil)
 		}

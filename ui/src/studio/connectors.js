@@ -14,12 +14,50 @@ const providers = [
         email: true,
     },
     {
+        id: "brevo",
+        title: "Brevo",
+        description:
+            "Authenticate your sending domain to keep your own From address. Brevo can rewrite an unauthenticated sender. Inline attachments are not supported by this connector.",
+        fields: [["key", "API key", "password"]],
+        test: "Run no-delivery test",
+        email: true,
+    },
+    {
         id: "resend",
         title: "Resend",
         description:
             "Verify a sending domain to deliver to anyone. Without one, Resend only delivers from onboarding@resend.dev to your Resend account email.",
         fields: [["key", "API key", "password"]],
         email: true,
+    },
+    {
+        id: "sender",
+        title: "Sender (sender.net)",
+        description:
+            "Transactional email from a verified sending domain. One To recipient per request. Direct SMS sending is not available through this connector.",
+        fields: [["key", "API access token", "password"]],
+        email: true,
+    },
+    {
+        id: "sendgrid",
+        title: "SendGrid",
+        description:
+            "Use a Mail Send API key and a verified sender. This connector uses the standard SendGrid API region.",
+        fields: [["key", "Mail Send API key", "password"]],
+        test: "Run no-delivery test",
+        email: true,
+    },
+    {
+        id: "twilio",
+        title: "Twilio SMS",
+        description:
+            "Send sign-in codes through Twilio to enrolled phone numbers in one application auth collection. For sandbox only, use Twilio Test Credentials and the magic From number +15005550006. That setting never sends sign-in codes.",
+        fields: [["sid", "Account SID", "text"], ["token", "Auth token", "password"], [
+            "from",
+            "Sending number (E.164)",
+            "text",
+        ], ["collection", "Auth collection name or ID (not needed for sandbox)", "optional"]],
+        test: "Run no-delivery test",
     },
 ];
 
@@ -50,8 +88,8 @@ export function connectors() {
         const operation = t.p({ role: "status", className: "txt-hint" });
         const fields = item.fields.map(([key, label, type]) => {
             const input = t.input({
-                type,
-                required: true,
+                type: type === "optional" ? "text" : type,
+                required: type !== "optional",
                 autocomplete: "off",
                 spellcheck: false,
                 disabled: !encryptionReady,
