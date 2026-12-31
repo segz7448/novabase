@@ -1,0 +1,32 @@
+.nb-connectors {
+    padding: 1rem;
+}
+.nb-connector-cards,
+.nb-connector-field {
+    display: grid;
+    gap: .625rem;
+}
+.nb-connector-cards {
+    gap: 1rem;
+}
+.nb-connector-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: .875rem;
+    max-width: 40rem;
+    margin: .75rem 0 1rem;
+}
+.nb-connector-field input {
+    width: 100%;
+    min-height: 2.5rem;
+    padding: .5rem .75rem;
+    border-radius: .5rem;
+    border: 1px solid var(--studioBorder);
+    background: var(--studioBg);
+    color: inherit;
+}
+.nb-connector-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .625rem;
+}

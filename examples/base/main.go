@@ -25,6 +25,7 @@ import (
 	"github.com/segz7448/novabase/plugins/authguard"
 	"github.com/segz7448/novabase/plugins/broadcast"
 	"github.com/segz7448/novabase/plugins/cdc"
+	"github.com/segz7448/novabase/plugins/connectors"
 	"github.com/segz7448/novabase/plugins/contractguard"
 	"github.com/segz7448/novabase/plugins/crash"
 	"github.com/segz7448/novabase/plugins/featureflags"
@@ -267,6 +268,9 @@ func main() {
 	prompts.MustRegister(app)
 	inbox.Register(app)
 	push.Register(app)
+	if err := connectors.Register(app); err != nil {
+		log.Fatal(err)
+	}
 	crash.Register(app)
 	analytics.Register(app)
 	foreground.Register(app)

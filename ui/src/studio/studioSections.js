@@ -153,6 +153,12 @@ export const SECTIONS = [
     { id: "observability", label: "Observability", icon: "ri-pulse-line", hint: "Requests, errors and latency" },
     { id: "backups", label: "Backups", icon: "ri-archive-line", hint: "Create, restore and schedule backups" },
     {
+        id: "connectors",
+        label: "Connectors",
+        icon: "ri-plug-line",
+        hint: "Connect external services and manage credentials",
+    },
+    {
         id: "platform",
         label: "Platform",
         icon: "ri-apps-2-line",
@@ -231,6 +237,7 @@ export const GROUPS = [
         name: "Extend",
         ids: [
             "platform",
+            "connectors",
             "functions",
             "nova-workers",
             "transports",

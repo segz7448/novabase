@@ -1,4 +1,5 @@
 import { anonymousAuth } from "@/studio/anonymousAuth";
+import { connectors } from "@/studio/connectors";
 import { frontendDeploys } from "@/studio/frontendDeploys";
 import { ipFirewall } from "@/studio/ipFirewall";
 // NovaBase Studio workbench shell.
@@ -68,6 +69,8 @@ export function pageStudio(route) {
     // editor's own store mutations don't rebuild the whole page
     const content = section.id == "native-guards"
         ? nativeGuards()
+        : section.id == "connectors"
+        ? connectors()
         : section.id == "nova-workers"
         ? novaWorkers()
         : section.id == "foreground-campaigns"
