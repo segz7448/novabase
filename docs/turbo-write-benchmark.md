@@ -41,3 +41,24 @@ mixed (reads list-20 c=40 + writes c=10, 8s):
   writes: conns=10 ok=7204 errors=0 req/s=894 p50=9.23ms p95=16.22ms p99=65.31ms max=164.06ms
 rows: 39100  RSS MB: 178
 ```
+
+## Kept prepared statements
+
+Each database connection keeps up to 64 of the SELECT, INSERT, UPDATE and DELETE
+statements it has prepared and runs them again with new values, so SQLite does
+not parse and plan them on every request. Results, locking and durability are
+unchanged, and SQLite replans a kept statement itself after a schema change.
+Set `NOVABASE_STMT_CACHE=0` to turn it off.
+
+On one 2 CPU Linux machine, `examples/local-testing/turbobench` (3 s per
+scenario, three alternating runs, same binary with the setting off and on):
+
+| Workload | Off, req/s | On, req/s |
+| --- | --- | --- |
+| create, 1 client | 576-588 | 798-845 |
+| create, 20 clients | 829-909 | 1168-1189 |
+| update, 20 clients | 981-1065 | 1360-1465 |
+| reads in mixed load, 20 clients | 2624-2758 | 3672-3806 |
+
+Writes inside the mixed load stayed level (121-149 off, 135-149 on). Peak memory
+under 20 concurrent writers rose from about 119 MB to 134 MB.

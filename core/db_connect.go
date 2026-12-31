@@ -3,6 +3,7 @@
 package core
 
 import (
+	"database/sql"
 	"strconv"
 
 	"github.com/pocketbase/dbx"
@@ -26,10 +27,16 @@ func DefaultDBConnect(dbPath string) (*dbx.DB, error) {
 		pragmas += "&_pragma=wal_autocheckpoint(" + strconv.Itoa(WALAutoCheckpoint) + ")"
 	}
 
-	db, err := dbx.Open("sqlite", dbPath+pragmas)
+	driverName, err := registerStmtCache()
 	if err != nil {
 		return nil, err
 	}
 
-	return db, nil
+	sqlDB, err := sql.Open(driverName, dbPath+pragmas)
+	if err != nil {
+		return nil, err
+	}
+
+	// the query builder picks its SQL dialect from the "sqlite" name
+	return dbx.NewFromDB(sqlDB, "sqlite"), nil
 }
