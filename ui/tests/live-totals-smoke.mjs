@@ -20,7 +20,10 @@ const dir = await mkdtemp(tmpdir() + "/live-totals-");
 const email = "owner@example.test", password = "smoke-password-123";
 const env = { ...process.env, NOVABASE_AGGREGATES: "orders.amount" };
 execFileSync(binary, ["superuser", "upsert", email, password, "--dir", dir], { env, stdio: "ignore" });
-const server = spawn(binary, ["serve", "--dir", dir, "--http", `127.0.0.1:${port}`, "--automigrate=false"], { env, stdio: "ignore" });
+const server = spawn(binary, ["serve", "--dir", dir, "--http", `127.0.0.1:${port}`, "--automigrate=false"], {
+    env,
+    stdio: "ignore",
+});
 let browser;
 try {
     for (let i = 0; i < 100; i++) {
@@ -68,7 +71,8 @@ try {
     await page.goto(url + "/_/#/collections?collection=orders");
     await page.waitForTimeout(800);
     await page.getByRole("button", { name: /edit collection|collection settings/i })
-        .or(page.locator(".app-page button:has(i.ri-settings-3-line), header button:has(i.ri-settings-3-line)")).first().click();
+        .or(page.locator(".app-page button:has(i.ri-settings-3-line), header button:has(i.ri-settings-3-line)")).first()
+        .click();
     await page.waitForTimeout(900);
     const toggles = page.locator(".modal button:has(i.ri-settings-3-line)");
     for (let i = 0; i < await toggles.count(); i++) await toggles.nth(i).click().catch(() => {});
