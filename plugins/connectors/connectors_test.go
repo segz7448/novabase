@@ -192,3 +192,69 @@ func TestConnectorMissingKey(t *testing.T) {
 	}
 	httpTest(t, h, "GET", "", admin, "", 200)
 }
+
+func TestTelegramContractAndEncryptedStore(t *testing.T) {
+	const token = "12345:abcdefghijklmnopqrstuvwxyz"
+	sent := 0
+	app, h, admin := bootTest(t, strings.Repeat("1a", 32), func(r *http.Request) (*http.Response, error) {
+		if r.URL.Scheme != "https" || r.URL.Host != "api.telegram.org" || r.Method != "POST" {
+			t.Fatal("wrong Telegram route")
+		}
+		var m struct {
+			Chat int64  `json:"chat_id"`
+			Text string `json:"text"`
+		}
+		if json.NewDecoder(r.Body).Decode(&m) != nil || m.Chat != -100987654321 {
+			t.Fatal("Telegram payload shape")
+		}
+		switch r.URL.Path {
+		case "/bot" + token + "/getChat":
+			return response(200, `{"ok":true,"result":{"id":-100987654321}}`), nil
+		case "/bot" + token + "/sendMessage":
+			if m.Text != "NovaBase connector test." {
+				t.Fatal("incorrect test message")
+			}
+			sent++
+			return response(200, `{"ok":true,"result":{"message_id":37,"chat":{"id":-100987654321}}}`), nil
+		default:
+			t.Fatal("wrong Telegram method")
+			return nil, nil
+		}
+	})
+	blob := `{"token":"` + token + `","chatId":"-100987654321"}`
+	httpTest(t, h, "GET", "", "", "", 401)
+	httpTest(t, h, "PUT", "/telegram", "", blob, 401)
+	httpTest(t, h, "POST", "/telegram/test", "", "", 401)
+	httpTest(t, h, "PUT", "/telegram", admin, `{"token":"bogus","chatId":"-10"}`, 400)
+	httpTest(t, h, "PUT", "/telegram", admin, blob, 204)
+	var first, second []byte
+	query := `SELECT payload FROM _nb_connector_config WHERE id='telegram'`
+	if err := app.DB().NewQuery(query).Row(&first); err != nil {
+		t.Fatal(err)
+	}
+	httpTest(t, h, "PUT", "/telegram", admin, blob, 204)
+	if err := app.DB().NewQuery(query).Row(&second); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(first, second) || bytes.Contains(second, []byte(token)) || bytes.Contains(second, []byte("-100987654321")) {
+		t.Fatal("config was not encrypted with a fresh nonce")
+	}
+	status := httpTest(t, h, "GET", "", admin, "", 200)
+	if !strings.Contains(status, `"id":"telegram"`) || strings.Contains(status, token) || strings.Contains(status, "-100987654321") {
+		t.Fatal("incorrect status redaction")
+	}
+	p := app.Store().Get(storeKey).(*service)
+	if _, err := p.vault.aead.Open(nil, nil, second, associatedData("postmark")); err == nil {
+		t.Fatal("ciphertext not bound to connector")
+	}
+	httpTest(t, h, "POST", "/telegram/test", admin, "", 200)
+	if sent != 1 {
+		t.Fatal("wrong send count")
+	}
+	if _, err := app.DB().NewQuery(`UPDATE _nb_connector_config SET payload=zeroblob(50) WHERE id='telegram'`).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	httpTest(t, h, "POST", "/telegram/test", admin, "", 503)
+	httpTest(t, h, "DELETE", "/telegram", admin, "", 204)
+	httpTest(t, h, "POST", "/telegram/test", admin, "", 404)
+}

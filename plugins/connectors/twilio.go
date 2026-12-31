@@ -40,7 +40,7 @@ func (t twilioMailer) Send(ctx context.Context, phone, code string) error {
 // collections. It never selects the superuser collection or test credentials.
 func ResolveTwilio(app core.App) (string, passwordless.SMSSender) {
 	p, ok := app.Store().Get(storeKey).(*service)
-	if !ok {
+	if !ok || !p.initialized.Load() {
 		return "", nil
 	}
 	var cfg twilioConfig

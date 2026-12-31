@@ -98,9 +98,20 @@ func (p *service) bindRoutes(e *core.ServeEvent) {
 		return e.JSON(http.StatusOK, map[string]any{"encryptionReady": p.vault.aead != nil, "configured": items, "activeMail": active})
 	})
 	p.bindEmail(g)
-	p.bindTwilio(g)
-	p.bindDrive(g)
-	p.bindPayments(g, e)
+	// The newer connectors all need the connector tables, which only exist once
+	// a server key has been configured.
+	ready := e.Router.Group(route).Bind(apis.RequireSuperuserAuth(), apis.SkipSuccessActivityLog(), apis.BodyLimit(12<<10))
+	ready.BindFunc(func(e *core.RequestEvent) error {
+		if !p.initialized.Load() {
+			return connectorError(e, errKey)
+		}
+		return e.Next()
+	})
+	p.bindTelegram(ready)
+	p.bindTwilio(ready)
+	p.bindDrive(ready)
+	p.bindPayments(ready, e)
+	p.bindSenderWorkflow(ready)
 }
 
 func remove(id string) func(*core.RequestEvent) error {

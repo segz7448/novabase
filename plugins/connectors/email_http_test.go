@@ -145,3 +145,24 @@ func TestResendWireContract(t *testing.T) {
 		t.Fatalf("requests: %v", seen)
 	}
 }
+
+func TestSenderWorkflowNeedsConfirmation(t *testing.T) {
+	sent := 0
+	_, h, admin := bootTest(t, strings.Repeat("ab", 32), func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != "https://api.sender.net/v2/workflows/approved-workflow/start" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer fixture-key" {
+			t.Fatal("wrong workflow endpoint or auth")
+		}
+		var body map[string]string
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body["email"] != "contact@example.test" {
+			t.Fatal("wrong workflow contact")
+		}
+		sent++
+		return response(http.StatusOK, `{"success":true}`), nil
+	})
+	httpTest(t, h, "PUT", "/sender", admin, `{"key":"fixture-key","workflowId":"approved-workflow"}`, 204)
+	httpTest(t, h, "POST", "/sender/workflow", admin, `{"email":"contact@example.test"}`, 400)
+	httpTest(t, h, "POST", "/sender/workflow", admin, `{"email":"contact@example.test","confirm":true}`, 200)
+	if sent != 1 {
+		t.Fatal("workflow send count")
+	}
+}

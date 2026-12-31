@@ -122,6 +122,9 @@ func FindPayment(app core.App, ref string) (Payment, error) {
 	if !paymentRef.MatchString(ref) {
 		return payment, errPaymentInput
 	}
+	if p, ok := app.Store().Get(storeKey).(*service); !ok || !p.initialized.Load() {
+		return payment, errNotConfigured
+	}
 	err := app.ConcurrentDB().NewQuery(paymentSelect + ` WHERE ref={:ref}`).Bind(dbx.Params{"ref": ref}).One(&payment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return payment, errNotConfigured
@@ -153,7 +156,7 @@ func CreatePayment(ctx context.Context, app core.App, id string, in PaymentInput
 		return out, errPaymentInput
 	}
 	p, ok := app.Store().Get(storeKey).(*service)
-	if !ok {
+	if !ok || !p.initialized.Load() {
 		return out, errNotConfigured
 	}
 	var cfg paymentConfig
@@ -348,6 +351,9 @@ func (p *service) verifyPayment(ctx context.Context, app core.App, ref, provider
 
 func (p *service) webhook(e *core.RequestEvent, id string) error {
 	var cfg paymentConfig
+	if !p.initialized.Load() {
+		return e.NotFoundError("Webhook is not configured.", nil)
+	}
 	if err := p.vault.read(e.App, id, &cfg); err != nil || !cfg.valid(id) {
 		return e.NotFoundError("Webhook is not configured.", nil)
 	}

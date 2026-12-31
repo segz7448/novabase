@@ -30,14 +30,17 @@ const providers = [
             "Verify a sending domain to deliver to anyone. Without one, Resend only delivers from onboarding@resend.dev to your Resend account email.",
         fields: [["key", "API key", "password"]],
         email: true,
+        test: "Run simulator (uses quota)",
+        simulated: true,
     },
     {
         id: "sender",
         title: "Sender (sender.net)",
         description:
             "Transactional email from a verified sending domain. One To recipient per request. Direct SMS sending is not available through this connector.",
-        fields: [["key", "API access token", "password"]],
+        fields: [["key", "API access token", "password"], ["workflowId", "Sender workflow ID (optional)", "optional"]],
         email: true,
+        workflow: true,
     },
     {
         id: "sendgrid",
@@ -95,6 +98,15 @@ const providers = [
             id === "paystack" ? "optionalPassword" : "password",
         ], ["returnUrl", "HTTPS return URL", "url"]],
     })),
+    {
+        id: "telegram",
+        title: "Telegram alerts",
+        description:
+            "Start your bot in the intended Telegram chat, then enter the numeric chat ID. Saving checks chat access without sending a message.",
+        fields: [["token", "Bot token", "password"], ["chatId", "Chat ID", "text"]],
+        test: "Send test message",
+        realTest: true,
+    },
 ];
 
 export function connectors() {
@@ -122,6 +134,7 @@ export function connectors() {
             active ? "Active for NovaBase mail" : saved ? "Configured" : "Not configured",
         );
         const operation = t.p({ role: "status", className: "txt-hint" });
+        const workflow = t.div({ className: "nb-connector-fields" });
         const signIn = t.div({ className: "txt-hint" });
         const driveStatus = t.p({ className: "txt-hint" });
         if (item.drive && saved) {
@@ -227,10 +240,18 @@ export function connectors() {
             });
         });
         sample?.addEventListener("click", () => {
-            if (!pending) {
+            if (
+                pending || item.realTest && !window.confirm("Send one real test message to the configured chat?")
+                || item.simulated && !window.confirm("Run one Resend simulation against your sending quota?")
+            ) return;
+            {
                 action(async () => {
-                    await send("/" + item.id + "/test", "POST");
-                    operation.textContent = "Provider accepted the sandbox test. No email was sent.";
+                    await send("/" + item.id + "/test", "POST", item.simulated ? { confirm: true } : undefined);
+                    operation.textContent = item.realTest
+                        ? "Telegram accepted the test message."
+                        : item.simulated
+                        ? "Resend accepted the simulation. It used sending quota."
+                        : "Provider accepted the sandbox test. No message was delivered.";
                 });
             }
         });
@@ -256,6 +277,36 @@ export function connectors() {
                 });
             }
         });
+        if (item.workflow && saved) {
+            send("/sender/workflow").then(({ workflowConfigured }) => {
+                if (!workflowConfigured) return;
+                const email = t.input({ type: "email", required: true });
+                const button = t.button({ type: "submit", className: "btn btn-secondary" }, "Start Sender workflow");
+                const run = t.form(
+                    {},
+                    t.label({ className: "nb-connector-field" }, "Opted-in contact email", email),
+                    button,
+                );
+                run.addEventListener("submit", event => {
+                    event.preventDefault();
+                    if (
+                        pending
+                        || !window.confirm(
+                            "Start the configured workflow for " + email.value
+                                + "? It can send real email or SMS and use Sender credits.",
+                        )
+                    ) return;
+                    action(async () => {
+                        await send("/sender/workflow", "POST", { email: email.value, confirm: true });
+                        run.reset();
+                        operation.textContent = "Sender accepted the workflow start.";
+                    });
+                });
+                workflow.replaceChildren(run);
+            }).catch(() => {
+                workflow.textContent = "Sender workflow status is unavailable.";
+            });
+        }
         return t.section(
             { className: "studio-settings-card" },
             t.h3({}, item.title),
@@ -265,6 +316,7 @@ export function connectors() {
             form,
             signIn,
             operation,
+            workflow,
             ...(item.payment ? [connectorPayments(item, send, saved)] : []),
         );
     }

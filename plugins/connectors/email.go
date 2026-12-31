@@ -24,7 +24,8 @@ const maxAttachmentBytes = 7 << 20 // limit raw bytes before base64 expansion
 var emailProviders = []string{"postmark", "brevo", "resend", "sender", "sendgrid"}
 
 type emailConfig struct {
-	Key string `json:"key"`
+	Key        string `json:"key"`
+	WorkflowID string `json:"workflowId,omitempty"`
 }
 
 func (c *emailConfig) valid() bool {
@@ -66,6 +67,10 @@ func (p *service) bindEmail(g *router.RouterGroup[*core.RequestEvent]) {
 			var c emailConfig
 			if err := e.BindBody(&c); err != nil || !c.valid() || id == "postmark" && c.Key == publicPostmarkTestToken {
 				return e.BadRequestError("Enter a production provider key. Use the sandbox test button to test without sending.", nil)
+			}
+			c.WorkflowID = strings.TrimSpace(c.WorkflowID)
+			if c.WorkflowID != "" && (id != "sender" || !providerID.MatchString(c.WorkflowID)) {
+				return e.BadRequestError("Enter a valid Sender workflow ID.", nil)
 			}
 			if p.vault.aead == nil {
 				return connectorError(e, errKey)

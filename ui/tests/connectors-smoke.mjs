@@ -56,8 +56,10 @@ try {
     await page.getByText("Credentials are encrypted", { exact: false }).waitFor();
     await page.getByRole("heading", { name: "Connectors", exact: true, level: 1 }).waitFor();
     if (testProvider) {
-        await page.getByRole("button", { name: "Run no-delivery test" }).click();
-        await page.getByText("Provider accepted the sandbox test. No email was sent.", { exact: true }).waitFor();
+        const postmark = page.getByRole("heading", { name: "Postmark", exact: true }).locator("..");
+        await postmark.getByRole("button", { name: "Run no-delivery test" }).click();
+        await page.getByText("Provider accepted the sandbox test. No message was delivered.", { exact: true })
+            .waitFor();
     }
     if (screenshot) await page.screenshot({ path: screenshot, animations: "disabled" });
     assert.deepEqual(errors, []);

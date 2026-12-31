@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/segz7448/novabase"
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/cmd"
@@ -381,6 +382,12 @@ func main() {
 
 	// load jsvm (pb_hooks and pb_migrations)
 	jsvm.MustRegister(app, jsvm.Config{
+		OnInit: func(vm *goja.Runtime) {
+			_ = vm.Set("$connectors", map[string]any{
+				"sendTelegram":        func(text string) error { return connectors.SendTelegram(context.Background(), app, text) },
+				"startSenderWorkflow": func(email string) error { return connectors.StartSenderWorkflow(context.Background(), app, email) },
+			})
+		},
 		MigrationsDir: migrationsDir,
 		HooksDir:      hooksDir,
 		HooksWatch:    hooksWatch,
