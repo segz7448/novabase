@@ -6,9 +6,9 @@
 
 # NovaBase
 
-NovaBase is a self-hosted backend in one executable. It includes SQLite, authentication, file storage, realtime updates and a web control plane. Turn on features like messaging, private WebRTC calls, JavaScript workers and static web hosting as your app needs them.
+NovaBase is a self-hosted backend in one executable. It includes SQLite, authentication, file storage, realtime updates and a web control plane. Turn on features like payments and email connectors, data sync, live totals, messaging, private WebRTC calls, JavaScript workers and static web hosting as your app needs them.
 
-[Quick start](#quick-start) · [Hosting](#what-you-need-to-host-it) · [Control plane tour](#control-plane-tour) · [Feature reference](docs/feature-reference.md)
+[Quick start](#quick-start) · [Hosting](#what-you-need-to-host-it) · [Data engine](#data-engine) · [Connectors](#connectors) · [Recovery](#when-something-breaks) · [Control plane tour](#control-plane-tour) · [Feature reference](docs/feature-reference.md)
 
 ## Quick start
 
@@ -45,13 +45,105 @@ Run one NovaBase process on an always-on host with writable persistent storage. 
 | --- | --- |
 | SQLite, auth, policy rules and APIs | A persistent disk, HTTPS, collection rules and backups. No separate database service. Add provider credentials and callback URLs only for sign-in methods that need them. |
 | Static sites and DNS | Build and ZIP your static files. Set a dedicated public site origin, publish the requested ownership and routing records, and set up HTTPS. [Frontend hosting](docs/frontend-deploys.md) · [DNS screenshot](docs/screenshots/dns.webp) |
+| Connectors | Set `NB_CONNECTORS_KEY` (32 random bytes in hex) and restart, then add your own provider account in Studio. Payment webhooks need public HTTPS. [Connectors](docs/connectors.md) |
 | SMTP and inbound email | For verification and reset mail, set the sender, SMTP server, TLS and any credentials. To receive mail, Mail Hooks separately needs a reachable SMTP listener, MX, exact recipient routes and appropriate TLS. [Outbound mail and DNS](docs/android-dns-and-mail.md) · [Mail Hooks](docs/mail-hooks.md) |
 | S3, R2 and backups | For external uploads or backup storage, configure the bucket endpoint and restricted credentials. NovaBase's own S3-compatible endpoint is a separate choice. Schedule off-host backups and prove a restore. [S3](docs/s3-endpoint.md) · [Backup verification](docs/sqlite-recovery.md) |
 | Realtime and offline sync | Use normal app auth and SSE-friendly HTTPS ingress. Enable offline sync per collection and handle reconnects and write conflicts. [Realtime kit](docs/realtime-upgrades.md) · [Offline sync](docs/offline-sync.md) |
-| WebRTC calls | Enable Calls, serve signaling over HTTPS, and make media and TURN reachable from clients. Defaults: SFU UDP `50000`, TURN UDP/TCP `3478`, optional TURN TLS/TCP `5349`. An HTTP proxy alone cannot carry the media. [Call SDK, signaling and ports](docs/calls.md) |
+| WebRTC calls | Enable Calls, serve signaling over HTTPS, and make media and TURN reachable from clients. Defaults: SFU UDP `50000`, TURN UDP/TCP `3478`, optional TURN TLS/TCP `5349`. An HTTP proxy alone cannot carry the media. Two-member rooms can require end-to-end media when your app supplies the keys. [Call SDK, signaling and ports](docs/calls.md) |
 | Messaging | Register apps in Projects. Web Push needs HTTPS, a service worker and opt-in; mobile push needs the selected FCM, APNs or UnifiedPush setup. App inbox is separate. [Projects and Messaging](docs/messaging-console.md) · [Native transports](docs/native-notification-transports.md) |
 | Workers, functions and workflows | Enable worker execution with `NOVABASE_WORKERS=1`, configure routes and scoped bindings, and run only trusted code. NovaFunctions and workflows handle server jobs and retries separately. [NovaWorkers](docs/novaworkers.md) · [Workflows](docs/durable-workflows.md) |
 | NovaTunnel | Run the HTTPS relay on a reachable host with your DNS/TLS, and run a connector beside your loopback app. It forwards HTTP and WebSockets, not UDP or arbitrary TCP. [NovaTunnel setup](docs/novatunnel.md) |
+
+### Quiet hosting on phones
+
+Set `NOVABASE_QUIET=1` on an unattended Android or Linux host to cut log and background work. Requests, realtime, call signaling and active media keep running. It is off by default.
+
+```sh
+GOMAXPROCS=1 NOVABASE_ANDROID=1 NOVABASE_QUIET=1 ./novabase serve --hooksPool=2 --hooksWatch=false
+```
+
+The [quiet profile guide](docs/quiet-profile.md) lists every setting, maintenance timing and rollback.
+
+## Data engine
+
+Turbo Engine X100 features work on the same SQLite file. The opt-in ones stay off until you set them.
+
+```mermaid
+flowchart LR
+    W[A write] --> T[(SQLite transaction)]
+    T --> S[Search index updated]
+    T --> C[Change captured]
+    T -->|after commit| L[Live totals pushed]
+    C --> F[Change feed]
+    C --> I{Second instance connected?}
+    I -->|yes| P[Exchange acknowledged windows]
+    I -->|no| Q[Keep changes until it is]
+    Q --> I
+```
+
+| Feature | What it does | Turn it on or use it | Example |
+| --- | --- | --- | --- |
+| [Change data capture](docs/change-data-capture.md) | Records inserts, changed fields and deletes in the same transaction as the write. | `NOVABASE_CDC='orders,users'` | A worker reads `/api/novabase/changes` and processes each new order. |
+| [Instance sync](docs/instance-sync.md) | Syncs chosen collections between two instances. Both accept writes while apart. | `NOVABASE_INSTANCE_SYNC_CONFIG` and a matching baseline on both | A shop and its backup site catch up after the link returns. |
+| [Offline sync](docs/offline-sync.md) | Queues edits on devices. Edits to different fields merge; the same field is a conflict you decide. | `NOVABASE_OFFLINE_SYNC=notes:content,title` | One phone edits the title, another the content, and both are kept. |
+| [Slice downloads](docs/offline-sync.md#download-a-slice) | Caches only records where one field equals one value, within access rules. | `slice: {field: 'region', equals: 'west'}` | A field worker downloads only the west region. |
+| [Full-text search](docs/full-text-search.md) | Ranked results with snippets, in prefix, exact or phrase mode. | `GET /api/novabase/search/{collection}?q=term` | Search product names and descriptions as the user types. |
+| [Compact vectors](docs/vector-compression.md) | Smaller vector indexes (`int8`, `int4`, `binary`) with reranking. Check recall on your own queries. | `encoding` on the vector field config | Start with `int8` to shrink an AI search index. |
+| [Live totals](docs/live-totals.md) | Pushes counts and sums over realtime when they change. | `NOVABASE_AGGREGATES=orders.amount` | A dashboard shows open order value without reloading. |
+| [Auto-numbers](docs/auto-numbers.md) | The server gives each new record the next number. Deleted numbers are not reused. | Tick **Auto-number** on a number field | Invoices 1000, 1001, 1002. |
+| [Conditional batches](docs/conditional-batches.md) | Runs a batch step only if an earlier one succeeded or failed. | `when` and `onError` in `POST /api/batch` | Write an alert only if the payment record failed. |
+
+Instance sync covers ordinary base collections between two peers only. It is not a full server backup, and collections with auto-numbers cannot be enrolled.
+
+## Connectors
+
+Open **Studio → Extend → Connectors**, paste a key from your own provider account (Google Drive asks you to approve a code), and test. Keys are encrypted on your server and never shown again. [Setup and limits](docs/connectors.md).
+
+```mermaid
+flowchart LR
+    K[Set NB_CONNECTORS_KEY] --> A[Add provider key in Studio]
+    A --> T{Which kind?}
+    T -->|Email| M[Choose Use for NovaBase mail]
+    T -->|Payments| H[Create hosted checkout]
+    H --> V[NovaBase verifies with the provider]
+    V --> R[Record marked paid]
+    T -->|Alerts and backups| N[Telegram message or Drive copy]
+```
+
+| Connector | What it does | Example | What you supply |
+| --- | --- | --- | --- |
+| Postmark, Brevo, Resend, SendGrid | Send NovaBase mail. One mail provider is active at a time. | Password resets go through your provider. | API key and a verified sender or domain |
+| Sender.net | Sends mail and can start a Sender workflow. | Start a welcome flow for an opted-in contact. | API token, verified domain, optional workflow ID |
+| Twilio SMS | Sends phone sign-in codes. | A user signs in with a text code. | Account SID, token, sending number, auth collection |
+| Stripe, Paystack, Flutterwave | One-time hosted checkout, verified with the provider before it counts. | Send a fee payment link and see it marked paid. | Secret key, webhook secret (optional for Paystack), HTTPS return URL |
+| Telegram alerts | Sends text to one chat. | `$connectors.sendTelegram("New order")` in a hook | Bot token and chat ID |
+| Google Drive backup | Copies each new backup to your Drive. | Keep an off-server copy of nightly backups. | Your Google OAuth device client |
+
+Provider fees, limits and country rules are yours. Connectors are checked by automated tests against the documented request shapes; test your own account before relying on one.
+
+## When something breaks
+
+If an existing deployment cannot pass startup checks, NovaBase serves a recovery screen at `/_/recovery` instead of the app. It shows the fault, and after owner proof, the exact repair plan. [Owner recovery](docs/owner-recovery.md).
+
+```mermaid
+flowchart TD
+    A[Startup checks] -->|pass| B[Normal service]
+    A -->|fail| C[Recovery screen only]
+    C --> D{Owner proof valid?}
+    D -->|no| C
+    D -->|yes| E[Review the repair plan]
+    E -->|confirm| F[Take rescue snapshot]
+    F -->|verified| G[Repair and restart]
+    F -->|cannot verify| C
+```
+
+| Task | Command or place | Note |
+| --- | --- | --- |
+| Make an owner kit | `novabase recovery setup <dir> --dir ./pb_data` | Do it while healthy. Keep the kit off the server. |
+| Check health | `novabase health --dir ./pb_data` | Also check `/api/health`. |
+| Test a full disk | [`disk_full_smoke.py`](examples/local-testing/README.md#full-disk-test-linux) | Linux test on a small disposable mount. It is not a power loss test. |
+
+A damaged database or a lost field encryption key still needs a verified backup and its keys.
 
 ## Control plane tour
 
@@ -122,13 +214,14 @@ The menu is **Dashboard → Collections → Studio → Logs → Settings**. Dash
 | [Geo search](docs/geo.md) | Find permitted records near a point using a geoPoint field. | Show pickup locations within a few kilometers of a customer. | [Still](docs/screenshots/studio-geo-search.webp) |
 | Logs | Inspect request and audit activity without leaving Studio. | Check which request followed a failed sign-in attempt. | [Still](docs/screenshots/studio-logs.webp) |
 | [Realtime](docs/realtime-upgrades.md) | Inspect live record events as they arrive. | Open the viewer, edit a task in another session and observe the update. | [Still](docs/screenshots/studio-realtime.webp) |
-| [Calls](docs/calls.md) | Manages private WebRTC rooms, members and built-in SFU/TURN status. Media is not end-to-end encrypted. | Give two users access to a support room and join through your app’s browser SDK. | [Still](docs/screenshots/studio-call-rooms.webp) |
+| [Calls](docs/calls.md) | Manages private WebRTC rooms, members and built-in SFU/TURN status. Media is encrypted to the server by default; a two-member room can [require end-to-end media](docs/calls.md#require-end-to-end-media-in-a-two-member-room). | Give two users access to a support room and join through your app’s browser SDK. | [Still](docs/screenshots/studio-call-rooms.webp) |
 | [Backups](docs/point-in-time-recovery.md) | Create and restore snapshots, schedule backups and inspect recovery options. | Take a backup before an upgrade, then verify it and test restoring to a separate instance. | [Still](docs/screenshots/studio-backups.webp) |
 
 ### Studio 04 · Extend
 
 | Screen | What it does | Example | Screenshot |
 | --- | --- | --- | --- |
+| [Connectors](docs/connectors.md) | Connect your own email, SMS, payment, alert and backup providers. | Send a Telegram test message before wiring up order alerts. | [Guide](docs/connectors.md) |
 | Platform | Find feature status and controls for API keys, hooks, AI guardrails and other platform integrations. | Check whether an integration is configured before wiring it into your app. | [Still](docs/screenshots/studio-platform.webp) |
 | Edge functions | Work with NovaFunctions, trusted server-side JavaScript hooks and their egress rules. | Add a `format_receipt` function that formats a receipt for an authorized app user. | [Still](docs/screenshots/studio-functions.webp) |
 | [NovaWorkers](docs/novaworkers.md) | Set up scoped JavaScript, persistent room state and staged releases without a worker provider. | Try a new checkout worker release on 5% of traffic and roll back if it misbehaves. | [Still](docs/screenshots/studio-nova-workers.webp) |
@@ -173,7 +266,3 @@ The menu is **Dashboard → Collections → Studio → Logs → Settings**. Dash
 [![Nova Inc. logo](assets/nova-inc-logo.svg)](https://license.novamail.store)
 
 NovaBase's original code uses [NASL 1.0](LICENSE). See the [inherited license](LICENSE.md), [NOTICE](NOTICE) and [third-party notices](THIRD-PARTY-NOTICES.txt) for their respective terms.
-
-### Quiet hosting on Android phones
-
-Use the opt-in [quiet hosting profile](docs/quiet-profile.md) for unattended phone hosts. The guide lists the exact flags, maintenance timing, staging and rollback.
