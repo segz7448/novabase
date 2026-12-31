@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -270,7 +269,7 @@ func (s *Settings) DBExport(app App) (map[string]any, error) {
 		return nil, err
 	}
 
-	encryptionKey := os.Getenv(settingsEncryptionEnv(app))
+	encryptionKey := SettingsKey(app)
 	if encryptionKey == "" && s.hasStoredCredentials() {
 		return nil, fmt.Errorf("%w: set %s", ErrSettingsEncryptionKeyRequired, settingsEncryptionEnv(app))
 	}

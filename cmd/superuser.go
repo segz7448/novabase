@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -67,6 +68,7 @@ func superuserUpsertCommand(app core.App) *cobra.Command {
 			}
 
 			color.Green("Successfully saved superuser %q!", superuser.Email())
+			provisionInitialOwnerKit(command, app)
 			return nil
 		},
 	}
@@ -106,6 +108,7 @@ func superuserCreateCommand(app core.App) *cobra.Command {
 			}
 
 			color.Green("Successfully created new superuser %q!", superuser.Email())
+			provisionInitialOwnerKit(command, app)
 			return nil
 		},
 	}
@@ -301,4 +304,15 @@ func superuserIPsCommand(app core.App) *cobra.Command {
 	}
 
 	return command
+}
+
+func provisionInitialOwnerKit(command *cobra.Command, app core.App) {
+	setup, ok := core.GetStartupRecovery(app).(interface {
+		InitialOwnerSetup(context.Context, io.Writer) error
+	})
+	if ok {
+		if err := setup.InitialOwnerSetup(command.Context(), command.OutOrStdout()); err != nil {
+			fmt.Fprintln(command.OutOrStdout(), "Superuser was saved. The initial recovery kit could not be provisioned. Use the local recovery setup command.")
+		}
+	}
 }

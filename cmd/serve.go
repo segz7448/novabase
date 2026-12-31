@@ -36,6 +36,24 @@ func NewServeCommand(app core.App, showStartBanner bool) *cobra.Command {
 				}
 			}
 
+			for handler := RecoveryHandler(app); handler != nil; handler = RecoveryHandler(app) {
+				err := serveRecovery(app, handler, httpAddr, httpsAddr, certFile, keyFile, args, command.OutOrStdout())
+				if !errors.Is(err, errRecoveryRestart) {
+					return err
+				}
+				controller := core.GetStartupRecovery(app)
+				next, err := controller.Prepare(command.Context())
+				if err != nil {
+					return err
+				}
+				if next == nil {
+					if err := app.Bootstrap(); err != nil {
+						return err
+					}
+				}
+				SetRecoveryHandler(app, next)
+			}
+
 			err := apis.Serve(app, apis.ServeConfig{
 				HttpAddr:           httpAddr,
 				HttpsAddr:          httpsAddr,

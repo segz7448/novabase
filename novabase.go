@@ -1,6 +1,7 @@
 package novabase
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -179,8 +180,26 @@ func (pb *NovaBase) Start() error {
 // system commands!
 func (pb *NovaBase) Execute() error {
 	if !pb.skipBootstrap() {
-		if err := pb.Bootstrap(); err != nil {
-			return err
+		if service := core.GetStartupRecovery(pb); service != nil {
+			if release, ok := service.(interface{ Release() }); ok {
+				defer release.Release()
+			}
+			handler, err := service.Prepare(context.Background())
+			if err != nil {
+				return err
+			}
+			if handler != nil {
+				target, _, _ := pb.RootCmd.Find(os.Args[1:])
+				if target == nil || target.Name() != "serve" {
+					return errors.New("Recovery needed. Run the recovery or health command for the next step.")
+				}
+				cmd.SetRecoveryHandler(pb, handler)
+			}
+		}
+		if cmd.RecoveryHandler(pb) == nil {
+			if err := pb.Bootstrap(); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -203,6 +222,12 @@ func (pb *NovaBase) Execute() error {
 	}
 
 	signal.Stop(sigCh)
+
+	if cmd.RecoveryHandler(pb) != nil {
+		// The isolated listener has no normal hooks or database workers to clean up.
+		cmd.CloseRecoveryServer(pb)
+		return execErr
+	}
 
 	// trigger cleanups
 	//

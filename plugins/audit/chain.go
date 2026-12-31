@@ -28,10 +28,23 @@ import (
 // chain existed (seq 0) are not covered.
 var chainMu sync.Mutex
 
-func entryHash(prev string, seq int, event, collection, record, actor, actorCol, ip, diff, created string) string {
+const managedAuditKey = "@novaManagedAuditChainKey"
+
+// SetManagedRecoveryKey configures a new recovery chain's signing key before
+// bootstrap. It is independent of the settings and field encryption keys.
+func SetManagedRecoveryKey(app core.App, key string) { app.Store().Set(managedAuditKey, key) }
+
+func signingKey(app core.App) string {
+	if key, ok := app.Store().Get(managedAuditKey).(string); ok && key != "" {
+		return key
+	}
+	return os.Getenv("NB_AUDIT_KEY")
+}
+
+func entryHash(key, prev string, seq int, event, collection, record, actor, actorCol, ip, diff, created string) string {
 	msg := strings.Join([]string{prev, fmt.Sprint(seq), event, collection, record, actor, actorCol, ip, diff, created}, "\x1f")
-	if k := os.Getenv("NB_AUDIT_KEY"); k != "" {
-		m := hmac.New(sha256.New, []byte(k))
+	if key != "" {
+		m := hmac.New(sha256.New, []byte(key))
 		m.Write([]byte(msg))
 		return hex.EncodeToString(m.Sum(nil))
 	}
@@ -44,7 +57,10 @@ func saveChained(app core.App, rec *core.Record) error {
 	defer chainMu.Unlock()
 	prev, seq := "", 0
 	last, err := app.FindRecordsByFilter(CollectionName, "seq > 0", "-seq", 1, 0)
-	if err == nil && len(last) == 1 {
+	if err != nil {
+		return err
+	}
+	if len(last) == 1 {
 		prev, seq = last[0].GetString("hash"), last[0].GetInt("seq")
 	}
 	seq++
@@ -52,7 +68,7 @@ func saveChained(app core.App, rec *core.Record) error {
 	rec.Set("ts", now.String())
 	rec.Set("seq", seq)
 	rec.Set("prev_hash", prev)
-	rec.Set("hash", entryHash(prev, seq, rec.GetString("event"), rec.GetString("collection"), rec.GetString("record"),
+	rec.Set("hash", entryHash(signingKey(app), prev, seq, rec.GetString("event"), rec.GetString("collection"), rec.GetString("record"),
 		rec.GetString("actor"), rec.GetString("actor_collection"), rec.GetString("ip"), rec.GetString("diff"), now.String()))
 	return app.Save(rec)
 }
@@ -75,7 +91,7 @@ func Verify(app core.App) (checked int, head string, problem string, err error) 
 		if r.GetString("prev_hash") != prev {
 			return checked, prev, fmt.Sprintf("entry %s (seq %d): previous hash does not match", r.Id, seq), nil
 		}
-		h := entryHash(prev, seq, r.GetString("event"), r.GetString("collection"), r.GetString("record"),
+		h := entryHash(signingKey(app), prev, seq, r.GetString("event"), r.GetString("collection"), r.GetString("record"),
 			r.GetString("actor"), r.GetString("actor_collection"), r.GetString("ip"), r.GetString("diff"), r.GetString("ts"))
 		if h != r.GetString("hash") {
 			return checked, prev, fmt.Sprintf("entry %s (seq %d): contents were changed after it was written", r.Id, seq), nil
@@ -93,6 +109,6 @@ func bindVerify(e *core.ServeEvent) {
 		if err != nil {
 			return re.InternalServerError("", err)
 		}
-		return re.JSON(200, map[string]any{"ok": problem == "", "checked": n, "head": head, "problem": problem, "keyed": os.Getenv("NB_AUDIT_KEY") != ""})
+		return re.JSON(200, map[string]any{"ok": problem == "", "checked": n, "head": head, "problem": problem, "keyed": signingKey(re.App) != ""})
 	}).Bind(apis.RequireSuperuserAuth())
 }

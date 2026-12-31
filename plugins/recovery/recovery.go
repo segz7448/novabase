@@ -51,14 +51,14 @@ func Register(app core.App, root *cobra.Command) {
 	}}
 	cmd.Flags().StringVar(&dir, "migration-source", "", "Folder containing trusted application migration scripts")
 	root.AddCommand(cmd)
-	root.AddCommand(&cobra.Command{Use: "verify-backup ZIP", Short: "Extract a local backup into a temporary copy and verify both SQLite databases", SilenceUsage: true, Args: cobra.ExactArgs(1), Annotations: offline, RunE: func(cmd *cobra.Command, args []string) error {
+	root.AddCommand(&cobra.Command{Use: "verify-backup ZIP", Short: "Check SQLite integrity, isolated startup, and sign-in readiness", SilenceUsage: true, Args: cobra.ExactArgs(1), Annotations: offline, RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 		defer cancel()
-		n, err := verifyBackup(ctx, args[0])
+		n, err := verifyBackup(ctx, args[0], app)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "Restored and checked %d archive entries in an isolated copy. Both SQLite databases passed integrity checks.\n", n)
+		fmt.Fprintf(cmd.OutOrStdout(), "Restored and checked %d archive entries in an isolated copy. SQLite integrity, NovaBase health, collections, superusers, and sign-in readiness passed.\n", n)
 		return nil
 	}})
 }
@@ -199,7 +199,7 @@ func schema(ctx context.Context, path string) (map[string]string, error) {
 	return out, rows.Err()
 }
 
-func verifyBackup(ctx context.Context, src string) (int, error) {
+func verifyBackup(ctx context.Context, src string, sources ...core.App) (int, error) {
 	zr, err := zip.OpenReader(src)
 	if err != nil {
 		return 0, err
@@ -225,6 +225,9 @@ func verifyBackup(ctx context.Context, src string) (int, error) {
 			return n, errors.New("unsafe or duplicate archive entry")
 		}
 		seen[name] = true
+		if name == recoveryKeyDir || strings.HasPrefix(name, recoveryKeyDir+"/") {
+			return n, errors.New("backup unexpectedly includes local settings keys")
+		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
 				return n, err
@@ -256,6 +259,9 @@ func verifyBackup(ctx context.Context, src string) (int, error) {
 		if _, ok := tables["table "+entry.table]; !ok {
 			return n, fmt.Errorf("%s: required application table %s missing", entry.file, entry.table)
 		}
+	}
+	if err := bootBackupProof(ctx, root, sources...); err != nil {
+		return n, err
 	}
 	return n, nil
 }

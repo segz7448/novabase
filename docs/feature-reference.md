@@ -14,6 +14,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | Passwordless sign-in | Opt-in [email magic links and SMS login](passwordless-sign-in.md), plus built-in Slack OAuth | `plugins/passwordless`, `tools/auth` | `/api/novabase/passwordless/{collection}` |
 | SQLite replica and extensions | [Read-only snapshot CLI](sqlite-replica.md) and [embedded SQLite functions](sqlite-extensions.md) | `plugins/sqlitereplica`, `core` | `novabase replica`, `nb_sha256`, `nb_lower` |
 | Point-in-time recovery | [Embedded local SQLite WAL archive and verified offline copy](point-in-time-recovery.md) | `plugins/pitr` | Studio → Backups → Point-in-time recovery |
+| Owner recovery | [Isolated recovery screen, owner proof and rescue snapshots](owner-recovery.md) | `core`, `plugins/recovery` | `novabase health`, `novabase recovery`, `/_/recovery` |
 | SQLite recovery checks | [Migration rehearsal and backup verification](sqlite-recovery.md) | `plugins/recovery` | `novabase rehearse-migrations`, `novabase verify-backup` |
 | Durable record webhooks | [SQLite transactional deliveries](sqlite-record-webhooks.md) | `plugins/agenthooks`, `plugins/queues` | Stable signed delivery IDs |
 | Change data capture | [SQLite-level change feed, Turbo Engine X100](change-data-capture.md) | `plugins/cdc` | Off until `NOVABASE_CDC` is set |

@@ -327,6 +327,7 @@ func main() {
 	vectorbuckets.Register(app)
 	sqlitereplica.Register(app, app.RootCmd)
 	recovery.Register(app, app.RootCmd)
+	recovery.RegisterOwner(app, app.RootCmd, novabase.Version)
 	pitr.Register(app, app.RootCmd, os.Getenv("NOVABASE_PITR_DIR"))
 	openapispec.Register(app.RootCmd)
 	contractguard.Register(app)

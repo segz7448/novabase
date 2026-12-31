@@ -126,6 +126,18 @@ func (r *MigrationsRunner) Up() ([]string, error) {
 
 	applied := []string{}
 
+	backedUp := false
+	checkpoint := func() error {
+		if backedUp {
+			return nil
+		}
+		if err := migrationRescue(r.app); err != nil {
+			return err
+		}
+		backedUp = true
+		return nil
+	}
+
 	err := r.app.AuxRunInTransaction(func(txApp App) error {
 		return txApp.RunInTransaction(func(txApp App) error {
 			for _, m := range r.migrationsList.Items() {
@@ -145,9 +157,15 @@ func (r *MigrationsRunner) Up() ([]string, error) {
 
 					// clear previous history stored entry
 					// (it will be recreated after successful execution)
+					if err := checkpoint(); err != nil {
+						return err
+					}
 					r.saveRevertedMigration(txApp, m.File)
 				}
 
+				if err := checkpoint(); err != nil {
+					return err
+				}
 				// ignore empty Up action
 				if m.Up != nil {
 					if err := m.Up(txApp); err != nil {
@@ -186,6 +204,11 @@ func (r *MigrationsRunner) Down(toRevertCount int) ([]string, error) {
 	names, appliedErr := r.lastAppliedMigrations(toRevertCount)
 	if appliedErr != nil {
 		return nil, appliedErr
+	}
+	if len(names) > 0 {
+		if err := migrationRescue(r.app); err != nil {
+			return nil, err
+		}
 	}
 
 	err := r.app.AuxRunInTransaction(func(txApp App) error {
