@@ -25,6 +25,7 @@ type service struct {
 	vault       vault
 	client      *http.Client
 	initialized atomic.Bool
+	drive       driveState
 }
 
 // Register binds the connector store and admin routes. Missing key is supported
@@ -39,6 +40,7 @@ func Register(app core.App) error {
 	p := &service{vault: v, client: client}
 	app.Store().Set(storeKey, p)
 	p.bindMailer(app)
+	app.OnBackupCreate().BindFunc(p.backupHook)
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
@@ -91,6 +93,7 @@ func (p *service) bindRoutes(e *core.ServeEvent) {
 	})
 	p.bindEmail(g)
 	p.bindTwilio(g)
+	p.bindDrive(g)
 }
 
 func remove(id string) func(*core.RequestEvent) error {

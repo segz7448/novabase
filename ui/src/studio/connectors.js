@@ -59,6 +59,18 @@ const providers = [
         ], ["collection", "Auth collection name or ID (not needed for sandbox)", "optional"]],
         test: "Run no-delivery test",
     },
+    {
+        id: "google-drive",
+        title: "Google Drive backup",
+        description:
+            "Connect a Google OAuth client of type TVs and Limited Input devices. After you approve access, new NovaBase backups are copied to your Drive as private files alongside your existing backup storage.",
+        fields: [["clientId", "Google OAuth client ID", "text"], [
+            "clientSecret",
+            "Google OAuth client secret",
+            "password",
+        ]],
+        drive: true,
+    },
 ];
 
 export function connectors() {
@@ -86,6 +98,19 @@ export function connectors() {
             active ? "Active for NovaBase mail" : saved ? "Configured" : "Not configured",
         );
         const operation = t.p({ role: "status", className: "txt-hint" });
+        const signIn = t.div({ className: "txt-hint" });
+        const driveStatus = t.p({ className: "txt-hint" });
+        if (item.drive && saved) {
+            send("/google-drive/status").then(({ lastCopy }) => {
+                const values = Object.fromEntries(lastCopy.map(({ name, value }) => [name, value]));
+                driveStatus.textContent = values.drive_copy_status
+                    ? "Last Drive copy: " + values.drive_copy_status + " (" + values.drive_copy_name + ", "
+                        + values.drive_copy_at + " UTC)."
+                    : "No Drive copy recorded yet. Create a backup or wait for your next scheduled backup.";
+            }).catch(() => {
+                driveStatus.textContent = "Drive copy status is unavailable.";
+            });
+        }
         const fields = item.fields.map(([key, label, type]) => {
             const input = t.input({
                 type: type === "optional" ? "text" : type,
@@ -144,6 +169,35 @@ export function connectors() {
             const values = Object.fromEntries(fields.map(([key, input]) => [key, input.value]));
             for (const [, input] of fields) input.value = "";
             await action(async () => {
+                if (item.drive) {
+                    const start = await send("/google-drive/start", "POST", values);
+                    signIn.replaceChildren(
+                        t.a(
+                            { href: "https://www.google.com/device", target: "_blank", rel: "noopener noreferrer" },
+                            "Open Google sign-in",
+                        ),
+                        t.span({}, " and enter this code: " + start.userCode),
+                    );
+                    const until = Date.now() + start.expiresIn * 1000;
+                    let interval = start.interval;
+                    operation.textContent = "Waiting for Google approval…";
+                    try {
+                        while (Date.now() < until && form.isConnected) {
+                            await new Promise((r) => setTimeout(r, interval * 1000));
+                            if (!form.isConnected) return;
+                            const next = await send("/google-drive/poll", "POST");
+                            if (next.state === "connected") {
+                                await refresh();
+                                return;
+                            }
+                            interval = next.interval;
+                        }
+                        if (form.isConnected) operation.textContent = "The code expired. Start again.";
+                    } finally {
+                        signIn.replaceChildren();
+                    }
+                    return;
+                }
                 await send("/" + item.id, "PUT", values);
                 await refresh();
             });
@@ -183,7 +237,9 @@ export function connectors() {
             t.h3({}, item.title),
             t.p({}, item.description),
             status,
+            driveStatus,
             form,
+            signIn,
             operation,
         );
     }
