@@ -49,6 +49,9 @@ func Register(app core.App) error {
 			if err := initStore(e.App); err != nil {
 				return err
 			}
+			if err := initPayments(e.App); err != nil {
+				return err
+			}
 			p.initialized.Store(true)
 			return nil
 		}
@@ -58,8 +61,11 @@ func Register(app core.App) error {
 		// silently fall back if an operator accidentally loses the key.
 		var tables int
 		err := e.App.ConcurrentDB().NewQuery(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='_nb_connector_config'`).Row(&tables)
-		if err == nil {
-			p.initialized.Store(tables != 0)
+		if err == nil && tables != 0 {
+			if err := initPayments(e.App); err != nil {
+				return err
+			}
+			p.initialized.Store(true)
 		}
 		return err
 	})
@@ -94,6 +100,7 @@ func (p *service) bindRoutes(e *core.ServeEvent) {
 	p.bindEmail(g)
 	p.bindTwilio(g)
 	p.bindDrive(g)
+	p.bindPayments(g, e)
 }
 
 func remove(id string) func(*core.RequestEvent) error {

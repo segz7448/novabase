@@ -1,4 +1,5 @@
 import "./connectors.css";
+import { connectorPayments } from "./connectorPayments";
 
 const base = "/api/novabase/connectors";
 
@@ -71,6 +72,29 @@ const providers = [
         ]],
         drive: true,
     },
+    ...[
+        ["stripe", "Stripe", "Use a Checkout-enabled secret or restricted key and the endpoint's signing secret."],
+        [
+            "paystack",
+            "Paystack",
+            "Use a secret API key. If Paystack issues a webhook signing secret, enter it; otherwise the existing API key validates the legacy webhook format.",
+        ],
+        [
+            "flutterwave",
+            "Flutterwave",
+            "Use a v3 secret key and your webhook secret hash. Set the same hash in Flutterwave.",
+        ],
+    ].map(([id, title, description]) => ({
+        id,
+        title,
+        description,
+        payment: true,
+        fields: [["key", "Secret API key", "password"], [
+            "webhookSecret",
+            "Webhook secret",
+            id === "paystack" ? "optionalPassword" : "password",
+        ], ["returnUrl", "HTTPS return URL", "url"]],
+    })),
 ];
 
 export function connectors() {
@@ -113,8 +137,8 @@ export function connectors() {
         }
         const fields = item.fields.map(([key, label, type]) => {
             const input = t.input({
-                type: type === "optional" ? "text" : type,
-                required: type !== "optional",
+                type: type === "optional" ? "text" : type === "optionalPassword" ? "password" : type,
+                required: !type.startsWith("optional"),
                 autocomplete: "off",
                 spellcheck: false,
                 disabled: !encryptionReady,
@@ -241,6 +265,7 @@ export function connectors() {
             form,
             signIn,
             operation,
+            ...(item.payment ? [connectorPayments(item, send, saved)] : []),
         );
     }
     refresh();
