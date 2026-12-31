@@ -138,13 +138,7 @@ func changed(app core.App, to recipient) {
 			auth, _ := client.Get(apis.RealtimeClientAuthKey).(*core.Record)
 			who, ok := principal(auth)
 			if ok && who == to && !client.IsDiscarded() && len(client.Subscriptions(Topic+"?")) > 0 {
-				func() {
-					defer func() { _ = recover() }()
-					select {
-					case client.Channel() <- msg:
-					default:
-					}
-				}()
+				subscriptions.TrySend(client, msg)
 			}
 		}
 	}

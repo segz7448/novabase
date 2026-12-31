@@ -86,6 +86,11 @@ type DefaultClient struct {
 	id            string
 	mu            sync.RWMutex
 	isDiscarded   bool
+
+	// sendMu keeps channel closing apart from in-flight sends
+	// (senders hold the read lock), and done releases blocked senders.
+	sendMu sync.RWMutex
+	done   chan struct{}
 }
 
 // NewDefaultClient creates and returns a new DefaultClient instance.
@@ -94,6 +99,7 @@ func NewDefaultClient() *DefaultClient {
 		id:            security.RandomString(40),
 		store:         map[string]any{},
 		channel:       make(chan Message),
+		done:          make(chan struct{}),
 		subscriptions: map[string]SubscriptionOptions{},
 	}
 }
@@ -251,15 +257,19 @@ func (c *DefaultClient) Unset(key string) {
 // Discard implements the [Client.Discard] interface method.
 func (c *DefaultClient) Discard() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	if c.isDiscarded {
+		c.mu.Unlock()
 		return
 	}
+	c.isDiscarded = true
+	close(c.done)
+	c.mu.Unlock()
+
+	// wait for the released senders before closing the channel
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
 
 	close(c.channel)
-
-	c.isDiscarded = true
 }
 
 // IsDiscarded implements the [Client.IsDiscarded] interface method.
@@ -271,15 +281,18 @@ func (c *DefaultClient) IsDiscarded() bool {
 }
 
 // Send sends the specified message to the client's channel (if not discarded).
+//
+// It blocks until the client reads the message or is discarded.
 func (c *DefaultClient) Send(m Message) {
+	c.sendMu.RLock()
+	defer c.sendMu.RUnlock()
+
 	if c.IsDiscarded() {
 		return
 	}
 
-	// "gracefully" handle panics since channel close is not blocking and could cause races
-	defer func() {
-		recover()
-	}()
-
-	c.channel <- m
+	select {
+	case c.channel <- m:
+	case <-c.done:
+	}
 }

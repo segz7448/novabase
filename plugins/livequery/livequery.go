@@ -252,14 +252,8 @@ func send(client subscriptions.Client, topic, action string, dataRecord map[stri
 		return
 	}
 	msg := subscriptions.Message{Name: topic, Data: data, Guard: client.Id()}
-	defer func() { _ = recover() }()
 	// live queries must not silently drop: a missed delete leaves phantom
 	// rows on the client. Block briefly for the client's reader; a live SSE
 	// connection always has one, so this only bounds a wedged client.
-	timer := time.NewTimer(250 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case client.Channel() <- msg:
-	case <-timer.C:
-	}
+	subscriptions.SendTimeout(client, msg, 250*time.Millisecond)
 }
