@@ -62,3 +62,27 @@ scenario, three alternating runs, same binary with the setting off and on):
 
 Writes inside the mixed load stayed level (121-149 off, 135-149 on). Peak memory
 under 20 concurrent writers rose from about 119 MB to 134 MB.
+
+## WAL checkpoint stress run
+
+Run `go run ./examples/local-testing/turbobench -bin /path/to/novabase -workloads stress`.
+For the same run with SQLite's default writer-side checkpoints, add
+`-env NB_WAL_BG=0`. The benchmark uses a fresh database, creates with 64 and
+256 concurrent clients, then runs 64 uncached readers alongside 64 writers. It
+checks the stored row count against acknowledged creates after each workload.
+
+Three alternating 4-second runs per mode on a 2-CPU Linux machine, load generator
+and server on the same machine, `synchronous=NORMAL` in both modes:
+
+| Workload | Writer-side, req/s | Background, req/s | Writer-side p95, ms | Background p95, ms |
+| --- | ---: | ---: | ---: | ---: |
+| 64 writers | 1161-1204 | 1196-1260 | 64-70 | 79-83 |
+| 256 writers | 1171-1198 | 1261-1288 | 245-258 | 223-250 |
+| Mixed, reads | 3990-4283 | 4079-4258 | 50-57 | 46-52 |
+| Mixed, writes | 62-78 | 54-64 | 1485-1777 | 1344-1852 |
+
+No request failed and the row counts matched in all six runs. Background
+checkpointing helped throughput with 256 simultaneous creates, but did not
+improve every workload. In particular, mixed writes still queue behind the
+single writer. These results measure concurrent clients and checkpoint scheduling,
+not parallel commits or an asynchronous page I/O implementation.

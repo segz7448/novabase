@@ -24,9 +24,9 @@ const maxReport = 20
 const ident = "([A-Za-z][A-Za-z0-9_]{0,99})"
 const ticks = "`"
 
-var shape = regexp.MustCompile(`(?i)^SELECT (?:` + ticks + ident + ticks + `\.)?\* FROM ` + ticks + ident + ticks + ` WHERE \(*` + ticks + ident + ticks + `\.` + ticks + ident + ticks + ` = \?\)*(?: LIMIT [0-9]+(?: OFFSET [0-9]+)?)?$`)
+var shape = regexp.MustCompile(`(?i)^SELECT (?:` + ticks + ident + ticks + `\.)?\* FROM ` + ticks + ident + ticks + ` WHERE \(*` + ticks + ident + ticks + `\.` + ticks + ident + ticks + ` = \?\)*(?: ORDER BY ` + ticks + ident + ticks + `\.` + ticks + ident + ticks + ` (ASC|DESC))?(?: LIMIT [0-9]+(?: OFFSET [0-9]+)?)?$`)
 
-type key struct{ table, field string }
+type key struct{ table, field, order, direction string }
 type samples struct {
 	n      uint64
 	window [sampleSize]time.Duration
@@ -40,6 +40,8 @@ type Advisor struct {
 type finding struct {
 	Collection string  `json:"collection"`
 	Field      string  `json:"field"`
+	SortField  string  `json:"sortField,omitempty"`
+	Direction  string  `json:"direction,omitempty"`
 	Count      uint64  `json:"count"`
 	Sample     int     `json:"sample"`
 	P95Micros  float64 `json:"p95Micros"`
@@ -63,14 +65,14 @@ func (a *Advisor) Connect(path string) (*dbx.DB, error) {
 	return db, err
 }
 func (a *Advisor) observe(elapsed time.Duration, template string, failure error) {
-	if failure != nil || len(template) > 550 {
+	if failure != nil || len(template) > 800 {
 		return
 	}
 	m := shape.FindStringSubmatch(template)
-	if m == nil || m[2] != m[3] || (m[1] != "" && m[1] != m[2]) {
+	if m == nil || m[2] != m[3] || (m[1] != "" && m[1] != m[2]) || (m[5] != "" && (m[5] != m[2] || m[6] == m[4])) {
 		return
 	}
-	k := key{strings.Clone(m[2]), strings.Clone(m[4])}
+	k := key{strings.Clone(m[2]), strings.Clone(m[4]), strings.Clone(m[6]), strings.ToUpper(strings.Clone(m[7]))}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.groups[k]
@@ -98,7 +100,7 @@ func (a *Advisor) read(ctx context.Context, app core.App) report {
 		n := int(min(s.n, sampleSize))
 		window := append([]time.Duration(nil), s.window[:n]...)
 		slices.Sort(window)
-		result.Findings = append(result.Findings, finding{Collection: k.table, Field: k.field, Count: s.n, Sample: n, P95Micros: float64(window[(n*95+99)/100-1]) / float64(time.Microsecond)})
+		result.Findings = append(result.Findings, finding{Collection: k.table, Field: k.field, SortField: k.order, Direction: k.direction, Count: s.n, Sample: n, P95Micros: float64(window[(n*95+99)/100-1]) / float64(time.Microsecond)})
 	}
 	a.mu.Unlock()
 	slices.SortFunc(result.Findings, func(x, y finding) int {
@@ -114,7 +116,7 @@ func (a *Advisor) read(ctx context.Context, app core.App) report {
 		if x.Count < y.Count {
 			return 1
 		}
-		return strings.Compare(x.Collection+"."+x.Field, y.Collection+"."+y.Field)
+		return strings.Compare(x.Collection+"."+x.Field+"."+x.SortField+"."+x.Direction, y.Collection+"."+y.Field+"."+y.SortField+"."+y.Direction)
 	})
 	candidates := result.Findings
 	result.Findings = []finding{}
@@ -127,21 +129,27 @@ func (a *Advisor) read(ctx context.Context, app core.App) report {
 			continue
 		}
 		field := col.Fields.GetByName(f.Field)
-		if field == nil || field.GetHidden() || field.GetSystem() {
+		if !eligible(field) || (f.SortField != "" && !eligible(col.Fields.GetByName(f.SortField))) {
 			continue
 		}
-		switch field.Type() {
-		case "text", "number", "date", "autodate", "email", "url":
-		default:
-			continue
-		}
-		f.Status, f.Suggestion = explain(ctx, app.ConcurrentDB(), f.Collection, f.Field, field.Type())
+		f.Status, f.Suggestion = explain(ctx, app.ConcurrentDB(), key{f.Collection, f.Field, f.SortField, f.Direction}, field.Type())
 		result.Findings = append(result.Findings, f)
 	}
 	return result
 }
 
-func explain(ctx context.Context, db dbx.Builder, table, field, kind string) (string, string) {
+func eligible(field core.Field) bool {
+	if field == nil || field.GetHidden() || field.GetSystem() {
+		return false
+	}
+	switch field.Type() {
+	case "text", "number", "date", "autodate", "email", "url":
+		return true
+	}
+	return false
+}
+
+func explain(ctx context.Context, db dbx.Builder, k key, kind string) (string, string) {
 	var rows []struct {
 		Detail string `db:"detail"`
 	}
@@ -149,21 +157,44 @@ func explain(ctx context.Context, db dbx.Builder, table, field, kind string) (st
 	if kind == "number" {
 		probe = 1
 	}
-	sql := "EXPLAIN QUERY PLAN SELECT * FROM " + quote(table) + " WHERE " + quote(field) + " = {:value}"
+	sql := "EXPLAIN QUERY PLAN SELECT * FROM " + quote(k.table) + " WHERE " + quote(k.field) + " = {:value}"
+	if k.order != "" {
+		if k.direction != "ASC" && k.direction != "DESC" {
+			return "unavailable", ""
+		}
+		sql += " ORDER BY " + quote(k.order) + " " + k.direction + " LIMIT 30"
+	}
 	err := db.NewQuery(sql).WithContext(ctx).Bind(dbx.Params{"value": probe}).All(&rows)
-	if err != nil || len(rows) != 1 {
+	if err != nil || len(rows) == 0 || len(rows) > 2 {
 		return "unavailable", ""
 	}
 	detail := strings.ToUpper(rows[0].Detail)
-	if strings.HasPrefix(detail, "SEARCH ") {
-		return "indexed", ""
-	}
-	if !strings.HasPrefix(detail, "SCAN ") {
+	search, scan := strings.HasPrefix(detail, "SEARCH "), strings.HasPrefix(detail, "SCAN ")
+	if !search && !scan {
 		return "unavailable", ""
 	}
-	fingerprint := sha256.Sum256([]byte(table + "\x00" + field))
-	name := fmt.Sprintf("idx_nb_advice_%x", fingerprint[:10])
-	return "scan", "CREATE INDEX " + quote(name) + " ON " + quote(table) + " (" + quote(field) + ");"
+	needsSort := len(rows) == 2
+	if needsSort && (k.order == "" || strings.ToUpper(rows[1].Detail) != "USE TEMP B-TREE FOR ORDER BY") {
+		return "unavailable", ""
+	}
+	if search && !needsSort {
+		return "indexed", ""
+	}
+	status := "scan"
+	if needsSort {
+		status = "sort"
+	}
+	fingerprint := k.table + "\x00" + k.field
+	columns := quote(k.field)
+	if k.order != "" {
+		// The leading equality fixes its index key; SQLite can read the second
+		// key in either direction, so both sort directions share a candidate.
+		fingerprint += "\x00" + k.order
+		columns += ", " + quote(k.order)
+	}
+	hash := sha256.Sum256([]byte(fingerprint))
+	name := fmt.Sprintf("idx_nb_advice_%x", hash[:10])
+	return status, "CREATE INDEX " + quote(name) + " ON " + quote(k.table) + " (" + columns + ");"
 }
 
 func (a *Advisor) Register(app core.App) {

@@ -2,7 +2,12 @@ export function sqliteAdvisor() {
     const status = t.p({ role: "status", className: "studio-settings-status" });
     const results = t.div({ className: "studio-monitor-list", ariaLive: "polite" });
     const refresh = t.button({ type: "button", className: "btn outline", onclick: load }, "Refresh report");
-    const labels = { scan: "Full scan on probe", indexed: "Index used on probe", unavailable: "Plan unavailable" };
+    const labels = {
+        scan: "Full scan on probe",
+        sort: "Temporary sort on probe",
+        indexed: "Index used on probe",
+        unavailable: "Plan unavailable",
+    };
     async function load() {
         refresh.disabled = true;
         status.textContent = "Reading recent samples...";
@@ -16,7 +21,12 @@ export function sqliteAdvisor() {
                 ...report.findings.map(f =>
                     t.article(
                         { className: "studio-obs-card studio-monitor-card" },
-                        t.strong({}, `${f.collection}.${f.field}`),
+                        t.strong(
+                            {},
+                            `${f.collection}.${f.field}${
+                                f.sortField ? ` sorted by ${f.sortField} ${f.direction}` : ""
+                            }`,
+                        ),
                         t.p(
                             {},
                             `${labels[f.status] || "Plan unavailable"} · ${f.count} reads · p95 ${
@@ -49,7 +59,7 @@ export function sqliteAdvisor() {
         t.h3({}, "SQLite performance advisor"),
         t.p(
             { className: "txt-hint" },
-            "Samples completed SQLite reads. Plans are checked on a representative equality probe, not the full original query. Nothing is applied automatically.",
+            "Samples completed SQLite reads. Plans are checked on a representative filter and sort probe, not the full original query. Nothing is applied automatically.",
         ),
         refresh,
         status,

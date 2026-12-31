@@ -30,7 +30,7 @@ var (
 	duration      = flag.Duration("duration", 8*time.Second, "time per scenario")
 	label         = flag.String("label", "run", "label printed with the results")
 	readP95Budget = flag.Duration("read-p95-budget", 0, "optional maximum HTTP mixed-read p95, including pool and server time")
-	workloads     = flag.String("workloads", "all", "all, c100, mixed, or c100,mixed")
+	workloads     = flag.String("workloads", "all", "comma-separated workloads: all, c100, mixed, stress")
 )
 
 var client = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 600, MaxConnsPerHost: 0}}
@@ -51,6 +51,9 @@ func call(method, path string, body any) (int, []byte, error) {
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if method == "GET" && strings.Contains(path, "_nb_bench_uncached=1") {
+		req.Header.Set("Cache-Control", "no-cache")
+	}
 	if token != "" {
 		req.Header.Set("Authorization", token)
 	}
@@ -133,7 +136,7 @@ func main() {
 	flag.Parse()
 	selected := map[string]bool{}
 	for _, w := range strings.Split(*workloads, ",") {
-		if w != "all" && w != "c100" && w != "mixed" {
+		if w != "all" && w != "c100" && w != "mixed" && w != "stress" {
 			log.Fatalf("unknown workload %q", w)
 		}
 		selected[w] = true
@@ -198,6 +201,48 @@ func main() {
 	read := func(i int) bool {
 		status, _, err := call("GET", "/api/collections/bench/records/"+ids[i%len(ids)], nil)
 		return err == nil && status == 200
+	}
+	if selected["stress"] {
+		uncachedRead := func(i int) bool {
+			status, _, err := call("GET", "/api/collections/bench/records/"+ids[i%len(ids)]+"?_nb_bench_uncached=1", nil)
+			return err == nil && status == 200
+		}
+		// This check is about acknowledged writes, not physical parallel commits.
+		// Count committed rows in a fresh database after each closed-loop run.
+		checkCount := func(want int) {
+			var page struct{ TotalItems int }
+			body := must("GET", "/api/collections/bench/records?perPage=1&_nb_bench_uncached=1", nil)
+			if err := json.Unmarshal(body, &page); err != nil || page.TotalItems != want {
+				stop()
+				_ = os.RemoveAll(root)
+				log.Fatalf("acknowledged row count: got %d, want %d: %v", page.TotalItems, want, err)
+			}
+		}
+		count := len(ids)
+		failed := false
+		for _, c := range []int{64, 256} {
+			writes := load(c, create)
+			report(fmt.Sprintf("stress create c=%d", c), writes)
+			count += writes.n
+			checkCount(count)
+			failed = failed || writes.errors != 0 || writes.n == 0
+		}
+		var reads, writes result
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); reads = load(64, uncachedRead) }()
+		go func() { defer wg.Done(); writes = load(64, create) }()
+		wg.Wait()
+		report("stress mixed reads c=64", reads)
+		report("stress mixed writes c=64", writes)
+		count += writes.n
+		checkCount(count)
+		fmt.Printf("%s | stress exact row count: %d (including %d seed rows)\n", *label, count, len(ids))
+		if failed || reads.errors != 0 || reads.n == 0 || writes.errors != 0 || writes.n == 0 {
+			stop()
+			_ = os.RemoveAll(root)
+			log.Fatal("stress workload had failed or missing requests")
+		}
 	}
 	for _, c := range []int{1, 20, 100} {
 		if !selected["all"] && (c != 100 || !selected["c100"]) {
