@@ -67,6 +67,7 @@ func DispatchScopedRecordAPI(parent *core.RequestEvent, method, collection, id s
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Del("Content-Encoding")
 	req.Header.Del("Content-Length")
+	req.Header.Del(headerIfMatch)
 	req.SetPathValue("collection", collection)
 	req.SetPathValue("id", id)
 	req.RemoteAddr, req.TLS, req.Host = parent.Request.RemoteAddr, parent.Request.TLS, parent.Request.Host

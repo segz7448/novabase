@@ -166,6 +166,13 @@ func TestBatchIfMatchIsAtomic(t *testing.T) {
 		}})
 		return do("POST", "/api/batch", string(raw), "")
 	}
+	// a header on the batch itself is not inherited by its requests
+	plain, _ := json.Marshal(map[string]any{"requests": []any{
+		map[string]any{"method": "PATCH", "url": "/api/collections/counters/records/" + other.Id, "body": map[string]any{"n": 1}},
+	}})
+	if w := do("POST", "/api/batch", string(plain), `"unrelated"`); w.Code != 200 {
+		t.Fatalf("inherited If-Match %d %s", w.Code, w.Body)
+	}
 	a, b := version(id), version(other.Id)
 	if w := batch(a, `"stale"`); w.Code != 400 || !strings.Contains(w.Body.String(), "412") {
 		t.Fatalf("conflicting batch %d %s", w.Code, w.Body)

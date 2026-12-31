@@ -365,6 +365,9 @@ func processInternalRequest(
 	if baseEvent.Request.Header != nil {
 		r.Header = baseEvent.Request.Header.Clone()
 	}
+	// a record version guards one record, never every request derived from
+	// this one (offline sync sends its own revision in If-Match)
+	r.Header.Del(headerIfMatch)
 
 	// apply batch request specific headers
 	// ---
