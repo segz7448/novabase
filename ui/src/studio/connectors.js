@@ -55,7 +55,7 @@ const providers = [
         id: "twilio",
         title: "Twilio SMS",
         description:
-            "Send sign-in codes through Twilio to enrolled phone numbers in one application auth collection. For sandbox only, use Twilio Test Credentials and the magic From number +15005550006. That setting never sends sign-in codes.",
+            "Send sign-in codes through Twilio to enrolled phone numbers in one application auth collection. For sandbox only, use Twilio Test Credentials and the magic From number +15005550006. That setting never sends sign-in codes. Twilio's new console can no longer create test credentials; ones made in the legacy console still work.",
         fields: [["sid", "Account SID", "text"], ["token", "Auth token", "password"], [
             "from",
             "Sending number (E.164)",

@@ -28,7 +28,7 @@ Sources: [Brevo Mail API](https://developers.brevo.com/reference/send-transac-em
 
 For real delivery, enter a Twilio Account SID, Auth Token, sending phone number in E.164 format, and the name or ID of one application auth collection. Only pre-enrolled numbers can receive codes. The superuser collection is not eligible. If the instance already configures its SMS provider through `NB_SMS_COLLECTION` and the Twilio environment variables, that existing route keeps priority. Remove those settings and restart before using the Studio configuration in its place. Real SMS can incur Twilio charges; required sender registrations and allowed destinations vary by account and country.
 
-To test without delivery, use the separate **Twilio Test Credentials** and the magic From number `+15005550006`. The sandbox configuration never serves sign-in codes. [Twilio test credentials](https://www.twilio.com/docs/iam/test-credentials).
+To test without delivery, use the separate **Twilio Test Credentials** and the magic From number `+15005550006`. The sandbox configuration never serves sign-in codes. Twilio's new console can no longer create test credentials; ones created in the legacy console still work, otherwise use a Twilio trial account. [Twilio test credentials](https://www.twilio.com/docs/iam/test-credentials).
 
 ## Google Drive backup
 
