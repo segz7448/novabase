@@ -107,6 +107,8 @@ func Serve(app core.App, config ServeConfig) error {
 	pbRouter.Bind(CORS(CORSConfig{
 		AllowOrigins: config.AllowedOrigins,
 		AllowMethods: []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodPost, http.MethodDelete},
+		// browser apps need the record version to send it back in If-Match
+		ExposeHeaders: []string{"ETag"},
 	}))
 
 	// @todo consider moving in base

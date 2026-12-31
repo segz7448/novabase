@@ -196,12 +196,24 @@ func recordView(e *core.RequestEvent) error {
 	event.Collection = collection
 	event.Record = record
 
+	// only computed when asked for, so plain reads cost nothing extra.
+	// It is taken before any hook or enrich step can change the loaded values.
+	var version string
+	if e.Request.URL.Query().Get(queryETag) == "1" {
+		if version, err = recordVersion(e.App, record); err != nil {
+			return e.InternalServerError("Failed to version the record.", err)
+		}
+	}
+
 	return e.App.OnRecordViewRequest().Trigger(event, func(e *core.RecordRequestEvent) error {
 		if err := EnrichRecord(e.RequestEvent, e.Record); err != nil {
 			return firstApiError(err, e.InternalServerError("Failed to enrich record", err))
 		}
 
 		return execAfterSuccessTx(true, e.App, func() error {
+			if version != "" {
+				e.Response.Header().Set("ETag", version)
+			}
 			return e.JSON(http.StatusOK, e.Record)
 		})
 	})
@@ -489,9 +501,30 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			form.SetContext(context.WithoutCancel(e.Request.Context()))
 			form.SetRecord(e.Record)
 
-			err := form.Submit()
+			ifMatch := e.Request.Header.Get(headerIfMatch)
+			var err error
+			if ifMatch == "" {
+				err = form.Submit()
+			} else {
+				err = e.App.RunInTransaction(func(tx core.App) error {
+					if err := checkRecordVersion(tx, collection, recordId, ifMatch); err != nil {
+						return err
+					}
+					form.SetApp(tx)
+					return form.Submit()
+				})
+			}
 			if err != nil {
 				return firstApiError(err, e.BadRequestError("Failed to update record.", err))
+			}
+
+			if ifMatch != "" {
+				// hand back the new version so the next guarded write needs no read
+				if saved, err := e.App.FindRecordById(collection, recordId); err == nil {
+					if version, err := recordVersion(e.App, saved); err == nil {
+						e.Response.Header().Set("ETag", version)
+					}
+				}
 			}
 
 			err = EnrichRecord(e.RequestEvent, e.Record)
@@ -593,7 +626,19 @@ func recordDelete(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 		event.Record = record
 
 		hookErr := e.App.OnRecordDeleteRequest().Trigger(event, func(e *core.RecordRequestEvent) error {
-			if err := e.App.DeleteWithContext(context.WithoutCancel(e.Request.Context()), e.Record); err != nil {
+			ctx := context.WithoutCancel(e.Request.Context())
+			var err error
+			if ifMatch := e.Request.Header.Get(headerIfMatch); ifMatch == "" {
+				err = e.App.DeleteWithContext(ctx, e.Record)
+			} else {
+				err = e.App.RunInTransaction(func(tx core.App) error {
+					if err := checkRecordVersion(tx, collection, recordId, ifMatch); err != nil {
+						return err
+					}
+					return tx.DeleteWithContext(ctx, e.Record)
+				})
+			}
+			if err != nil {
 				return firstApiError(err, e.BadRequestError("Failed to delete record. Make sure that the record is not part of a required relation reference.", err))
 			}
 

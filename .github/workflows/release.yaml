@@ -59,6 +59,7 @@ jobs:
           python3 examples/local-testing/install_update_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/webhook_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/cdc_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/record_version_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/openapi/check_fixture.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/file_versions_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/offline_server_only.py "$RUNNER_TEMP/novabase-integration"

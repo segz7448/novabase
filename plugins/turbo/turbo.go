@@ -290,7 +290,7 @@ func (c *cache) middleware(e *core.RequestEvent) error {
 		hdr := http.Header{}
 		for k, v := range rec.ResponseWriter.Header() {
 			switch k {
-			case "Content-Type", "Content-Encoding", "Vary", "Content-Length", "Cache-Control":
+			case "Content-Type", "Content-Encoding", "Vary", "Content-Length", "Cache-Control", "Etag":
 				hdr[k] = append([]string(nil), v...)
 			}
 		}
