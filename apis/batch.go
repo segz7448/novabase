@@ -171,6 +171,10 @@ func batchTransaction(e *core.RequestEvent) error {
 	})
 }
 
+// batchStopGrace is how long a timed out or interrupted batch waits for its
+// in-flight request before rolling back.
+const batchStopGrace = 5 * time.Second
+
 type batchProcessor struct {
 	app         core.App
 	baseEvent   *core.RequestEvent
@@ -196,13 +200,24 @@ func (p *batchProcessor) Process(batch []*core.InternalRequest, timeout time.Dur
 
 	return p.app.RunInTransaction(func(txApp core.App) error {
 		// used to interupts the recursive processing calls in case of a timeout or connection close
+		done := make(chan struct{})
 		defer func() {
 			p.stopCh <- struct{}{}
+
+			// Let the running request finish before the transaction is rolled
+			// back, so nothing else touches its records meanwhile. The wait is
+			// bounded so a stuck hook cannot hold the write lock forever.
+			select {
+			case <-done:
+			case <-time.After(batchStopGrace):
+			}
 		}()
 
 		conditional := isConditionalBatch(batch)
 
 		routine.FireAndForget(func() {
+			defer close(done)
+
 			var err error
 			if conditional {
 				err = p.processConditional(txApp, batch)

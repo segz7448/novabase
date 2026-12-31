@@ -41,8 +41,9 @@ func (p *oauth2MockProvider) FetchAuthUser(token *oauth2.Token) (*auth.AuthUser,
 	return p.AuthUser, nil
 }
 
+// Not parallel: it swaps entries in the global auth.Providers map, which other
+// apis tests read.
 func TestRecordAuthWithOAuth2(t *testing.T) {
-	t.Parallel()
 
 	// start a test server
 	localServer := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {

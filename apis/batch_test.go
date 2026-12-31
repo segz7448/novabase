@@ -572,19 +572,21 @@ func TestBatchRequest(t *testing.T) {
 			ExpectedContent: []string{
 				`"data":{}`,
 			},
+			// the request in flight at the deadline finishes before the
+			// rollback, so it fires the same events as the first one
 			ExpectedEvents: map[string]int{
 				"*":                        0,
 				"OnBatchRequest":           1,
 				"OnRecordCreateRequest":    2,
-				"OnModelCreate":            1,
-				"OnModelCreateExecute":     1,
-				"OnModelAfterCreateError":  1,
-				"OnModelValidate":          1,
-				"OnRecordCreate":           1,
-				"OnRecordCreateExecute":    1,
-				"OnRecordAfterCreateError": 1,
-				"OnRecordEnrich":           1,
-				"OnRecordValidate":         1,
+				"OnModelCreate":            2,
+				"OnModelCreateExecute":     2,
+				"OnModelAfterCreateError":  2,
+				"OnModelValidate":          2,
+				"OnRecordCreate":           2,
+				"OnRecordCreateExecute":    2,
+				"OnRecordAfterCreateError": 2,
+				"OnRecordEnrich":           2,
+				"OnRecordValidate":         2,
 			},
 			AfterTestFunc: func(t testing.TB, app *tests.TestApp, res *http.Response) {
 				records, err := app.FindRecordsByFilter("demo2", `title~"batch"`, "", 0, 0)
