@@ -255,6 +255,9 @@ func provision(app core.App) error {
 				if _, err := rewrite(tx, r, true, legacy); err != nil {
 					return fmt.Errorf("migrate protection for %s.%s: %w", r.Collection, r.Field, err)
 				}
+				if err := scrubOldValues(tx, col.Id, r.Field); err != nil {
+					return err
+				}
 				if _, err := db.NewQuery("UPDATE " + table + " SET storage_version=2 WHERE collection={:c} AND field={:f}").Bind(dbx.Params{"c": r.Collection, "f": r.Field}).Execute(); err != nil {
 					return err
 				}
@@ -283,7 +286,24 @@ func scrubChangeLog(app core.App, collectionID, field string) error {
 	if !app.HasTable("_nb_changes") {
 		return nil
 	}
-	_, err := app.DB().NewQuery("UPDATE _nb_changes SET data=json_remove(data,{:p}) WHERE collection={:c} AND data!=''").
+	if _, err := app.DB().NewQuery("UPDATE _nb_changes SET data=json_remove(data,{:p}) WHERE collection={:c} AND data!=''").
+		Bind(dbx.Params{"c": collectionID, "p": `$."` + field + `"`}).Execute(); err != nil {
+		return err
+	}
+	return scrubOldValues(app, collectionID, field)
+}
+
+// scrubOldValues removes a protected field from the change log before-images.
+// It must also run after a rewrite, which logs the replaced plaintext there.
+func scrubOldValues(app core.App, collectionID, field string) error {
+	if !app.HasTable("_nb_changes") {
+		return nil
+	}
+	var n int
+	if err := app.DB().NewQuery("SELECT count(*) FROM pragma_table_info('_nb_changes') WHERE name='old_data'").Row(&n); err != nil || n == 0 {
+		return err
+	}
+	_, err := app.DB().NewQuery("UPDATE _nb_changes SET old_data=json_remove(old_data,{:p}) WHERE collection={:c} AND old_data!=''").
 		Bind(dbx.Params{"c": collectionID, "p": `$."` + field + `"`}).Execute()
 	return err
 }
@@ -362,6 +382,9 @@ func enroll(app core.App, col *core.Collection, field string) (int, error) {
 		}
 		n, err = rewrite(tx, r, true, "")
 		if err != nil {
+			return err
+		}
+		if err := scrubOldValues(tx, col.Id, r.Field); err != nil {
 			return err
 		}
 		if err := dropLegacyFTS(tx, col.Id, r.Field); err != nil {

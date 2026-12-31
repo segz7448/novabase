@@ -10,6 +10,9 @@
 // capture. The choice is saved in the database, so a later start or CLI command
 // without the variable keeps capturing and leaves no gap.
 //
+// NOVABASE_CDC_BEFORE=1 also records the values that an update replaced and
+// the row that a delete removed (saved in the database like the selection).
+//
 //	GET /api/novabase/changes?after={cursor}&limit=100&collection=notes&wait=25&until={head}
 //
 // The endpoint is superuser only. It returns changes in commit order.
@@ -60,6 +63,9 @@ type Change struct {
 	// Schema identifies the set of columns the table had when the change was
 	// written, so a consumer can tell that it replicates between two schemas.
 	Schema string `db:"schema"`
+	// Before holds the previous stored values: the changed columns of an update
+	// or the whole row of a delete. Empty unless before-images are on.
+	Before string `db:"old_data"`
 }
 
 // Values decodes the column values of the change.
@@ -73,16 +79,24 @@ func (c Change) Values() (map[string]any, error) {
 	return out, dec.Decode(&out)
 }
 
+// BeforeValues decodes the previous column values of the change.
+func (c Change) BeforeValues() (map[string]any, error) {
+	return Change{Data: c.Before}.Values()
+}
+
 // Config configures the plugin.
 type Config struct {
 	// Collections is "", "off", "*" or a comma separated list of names.
 	Collections string
 	// RetentionDays is how long changes are kept (default 7).
 	RetentionDays int
+	// Before is "" (keep the saved choice), "1"/"on" or "0"/"off".
+	Before string
 }
 
 type plugin struct {
 	active    atomic.Bool
+	hasBefore atomic.Bool // the log has the old_data column
 	app       core.App
 	retention time.Duration
 
@@ -100,6 +114,16 @@ func instance(app core.App) *plugin {
 // Register registers change data capture.
 func Register(app core.App, cfg Config) error {
 	spec := strings.TrimSpace(cfg.Collections)
+	before := ""
+	switch strings.ToLower(strings.TrimSpace(cfg.Before)) {
+	case "":
+	case "1", "on", "true":
+		before = "1"
+	case "0", "off", "false":
+		before = "0"
+	default:
+		return fmt.Errorf("NOVABASE_CDC_BEFORE: use 1 or 0, not %q", cfg.Before)
+	}
 	if cfg.RetentionDays <= 0 {
 		cfg.RetentionDays = 7
 	}
@@ -123,9 +147,14 @@ func Register(app core.App, cfg Config) error {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		if err := setup(e.App, spec); err != nil {
+		if err := setup(e.App, spec, before); err != nil {
 			return err
 		}
+		ok, err := hasBeforeColumn(e.App)
+		if err != nil {
+			return err
+		}
+		p.hasBefore.Store(ok)
 		p.active.Store(Enabled(e.App))
 		return nil
 	})
@@ -188,7 +217,38 @@ func ensureTables(app core.App) error {
 	return nil
 }
 
-func setup(app core.App, spec string) error {
+func hasBeforeColumn(app core.App) (bool, error) {
+	var n int
+	err := app.DB().NewQuery("SELECT count(*) FROM pragma_table_info('_nb_changes') WHERE name='old_data'").Row(&n)
+	return n > 0, err
+}
+
+func beforeEnabled(app core.App) (bool, error) {
+	var v string
+	err := app.DB().NewQuery("SELECT value FROM _nb_cdc_state WHERE key='before'").Row(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return v == "1", err
+}
+
+func saveBefore(app core.App, before string) error {
+	if before == "1" {
+		ok, err := hasBeforeColumn(app)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			if _, err := app.DB().NewQuery("ALTER TABLE _nb_changes ADD COLUMN old_data TEXT NOT NULL DEFAULT ''").Execute(); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := app.DB().NewQuery("INSERT INTO _nb_cdc_state(key,value) VALUES('before',{:v}) ON CONFLICT(key) DO UPDATE SET value=excluded.value").Bind(dbx.Params{"v": before}).Execute()
+	return err
+}
+
+func setup(app core.App, spec, before string) error {
 	if spec == "" {
 		// keep whatever was saved; don't create anything for users who never opted in
 		if !app.HasTable("_nb_cdc_state") {
@@ -201,6 +261,11 @@ func setup(app core.App, spec string) error {
 		}
 		if spec != "" {
 			if err := saveSelection(tx, spec); err != nil {
+				return err
+			}
+		}
+		if before != "" {
+			if err := saveBefore(tx, before); err != nil {
 				return err
 			}
 		}
@@ -379,7 +444,12 @@ func installTriggers(app core.App, c *core.Collection) error {
 		return fmt.Errorf("cdc: %s has more than 500 columns", c.Name)
 	}
 
-	var all, fast, diff, any []string
+	withBefore, err := beforeEnabled(app)
+	if err != nil {
+		return err
+	}
+
+	var all, fast, diff, any, oldAll, oldFast []string
 	for _, col := range cols {
 		if c.IsAuth() && (strings.EqualFold(col, core.FieldNamePassword) || strings.EqualFold(col, core.FieldNameTokenKey)) {
 			continue
@@ -389,7 +459,13 @@ func installTriggers(app core.App, c *core.Collection) error {
 		fast = append(fast, literal(col), "NEW."+q)
 		// compare the stored bytes so a case-only edit of a NOCASE column counts
 		changed := "(NEW." + q + " IS NOT OLD." + q + " COLLATE BINARY)"
-		diff = append(diff, "SELECT "+literal(col)+" AS k, NEW."+q+" AS v, "+changed+" AS changed")
+		o := ""
+		if withBefore {
+			o = ", OLD." + q + " AS o"
+			oldAll = append(oldAll, "SELECT "+literal(col)+" AS k, OLD."+q+" AS v")
+			oldFast = append(oldFast, literal(col), "OLD."+q)
+		}
+		diff = append(diff, "SELECT "+literal(col)+" AS k, NEW."+q+" AS v, "+changed+" AS changed"+o)
 		any = append(any, changed)
 	}
 
@@ -407,19 +483,33 @@ func installTriggers(app core.App, c *core.Collection) error {
 		from = ""
 	}
 
+	// without before-images the trigger SQL is exactly the plain form
+	oldColumn, updateOld := "", ""
+	deleteRow := "VALUES(" + cid + ",OLD.id,'delete',''," + now + "," + origin + "," + schema + ")"
+	insertOld := insert
+	if withBefore {
+		oldColumn, updateOld = ",old_data", ",json_group_object(k,o)"
+		insertOld = strings.Replace(insert, ",schema) ", ",schema"+oldColumn+") ", 1)
+		oldObject, oldFrom := "json_group_object(k,v)", " FROM ("+strings.Join(oldAll, " UNION ALL ")+")"
+		if len(oldFast) <= 126 {
+			oldObject, oldFrom = "json_object("+strings.Join(oldFast, ",")+")", ""
+		}
+		deleteRow = "SELECT " + cid + ",OLD.id,'delete',''," + now + "," + origin + "," + schema + "," + oldObject + oldFrom
+	}
+
 	stmts := []string{
 		// a changed primary key is a delete of the old id followed by an insert
 		"CREATE TRIGGER " + ident(triggerName(c.Id, "k")) + " AFTER UPDATE OF id ON " + table +
 			" WHEN NEW.id IS NOT OLD.id BEGIN " +
-			insert + "VALUES(" + cid + ",OLD.id,'delete',''," + now + "," + origin + "," + schema + "); " +
+			insertOld + deleteRow + "; " +
 			insert + "SELECT " + cid + ",NEW.id,'insert'," + object + "," + now + "," + origin + "," + schema + from + "; END",
 		"CREATE TRIGGER " + ident(triggerName(c.Id, "i")) + " AFTER INSERT ON " + table + " BEGIN " +
 			insert + "SELECT " + cid + ",NEW.id,'insert'," + object + "," + now + "," + origin + "," + schema + from + "; END",
 		"CREATE TRIGGER " + ident(triggerName(c.Id, "u")) + " AFTER UPDATE ON " + table +
 			" WHEN NEW.id IS OLD.id AND (" + strings.Join(any, " OR ") + ") BEGIN " +
-			insert + "SELECT " + cid + ",NEW.id,'update',json_group_object(k,v)," + now + "," + origin + "," + schema + " FROM (" + strings.Join(diff, " UNION ALL ") + ") WHERE changed; END",
+			insertOld + "SELECT " + cid + ",NEW.id,'update',json_group_object(k,v)," + now + "," + origin + "," + schema + updateOld + " FROM (" + strings.Join(diff, " UNION ALL ") + ") WHERE changed; END",
 		"CREATE TRIGGER " + ident(triggerName(c.Id, "d")) + " AFTER DELETE ON " + table + " BEGIN " +
-			insert + "VALUES(" + cid + ",OLD.id,'delete',''," + now + "," + origin + "," + schema + "); END",
+			insertOld + deleteRow + "; END",
 	}
 	for _, s := range stmts {
 		// executed on the raw builder: identifiers contain no dbx placeholders
@@ -450,6 +540,11 @@ func Read(app core.App, after int64, limit int, collectionID string) ([]Change, 
 	return ReadRange(app, after, math.MaxInt64, limit, collectionID)
 }
 
+func hasBefore(app core.App) bool {
+	p := instance(app)
+	return p != nil && p.hasBefore.Load()
+}
+
 // ReadRange is Read bounded by the sequence number until (inclusive). A limit
 // can split a transaction; applying everything up to one [Head] value at once
 // never does.
@@ -457,7 +552,11 @@ func ReadRange(app core.App, after, until int64, limit int, collectionID string)
 	if limit <= 0 || limit > maxLimit {
 		limit = maxLimit
 	}
-	q := "SELECT seq,collection,record_id,op,data,at,origin,schema FROM _nb_changes WHERE seq>{:a} AND seq<={:u}"
+	columns := "seq,collection,record_id,op,data,at,origin,schema"
+	if hasBefore(app) {
+		columns += ",old_data"
+	}
+	q := "SELECT " + columns + " FROM _nb_changes WHERE seq>{:a} AND seq<={:u}"
 	if collectionID != "" {
 		q += " AND collection={:c}"
 	}
@@ -492,7 +591,12 @@ func ReadPage(app core.App, after, until int64, limit int, collectionID string) 
 	}
 	q += ` ORDER BY seq LIMIT {:limit}
  ) SELECT live_head, floor, COALESCE(window.seq,0), COALESCE(window.collection,''), COALESCE(window.record_id,''),
- COALESCE(window.op,''), COALESCE(window.data,''), COALESCE(window.at,0), COALESCE(window.origin,''), COALESCE(window.schema,'')
+ COALESCE(window.op,''), COALESCE(window.data,''), COALESCE(window.at,0), COALESCE(window.origin,''), COALESCE(window.schema,'')`
+	withBefore := hasBefore(app)
+	if withBefore {
+		q += `, COALESCE(window.old_data,'')`
+	}
+	q += `
  FROM bounds LEFT JOIN window ON true ORDER BY window.seq`
 	rows, err := app.ConcurrentDB().NewQuery(q).Bind(args).Rows()
 	if err != nil {
@@ -504,7 +608,11 @@ func ReadPage(app core.App, after, until int64, limit int, collectionID string) 
 	for rows.Next() {
 		var floor int64
 		var ch Change
-		if err := rows.Scan(&head, &floor, &ch.Seq, &ch.CollectionID, &ch.RecordID, &ch.Op, &ch.Data, &ch.At, &ch.Origin, &ch.Schema); err != nil {
+		dest := []any{&head, &floor, &ch.Seq, &ch.CollectionID, &ch.RecordID, &ch.Op, &ch.Data, &ch.At, &ch.Origin, &ch.Schema}
+		if withBefore {
+			dest = append(dest, &ch.Before)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, 0, err
 		}
 		if after < floor {
@@ -630,6 +738,7 @@ type item struct {
 	At           int64          `json:"at"`
 	Origin       string         `json:"origin,omitempty"`
 	Schema       string         `json:"schema"`
+	Before       map[string]any `json:"before,omitempty"`
 }
 
 func (p *plugin) list(e *core.RequestEvent) error {
@@ -699,6 +808,13 @@ func (p *plugin) list(e *core.RequestEvent) error {
 			// credentials never leave through the feed
 			delete(it.Data, core.FieldNamePassword)
 			delete(it.Data, core.FieldNameTokenKey)
+		}
+		if ch.Before != "" {
+			if it.Before, err = ch.BeforeValues(); err != nil {
+				return err
+			}
+			delete(it.Before, core.FieldNamePassword)
+			delete(it.Before, core.FieldNameTokenKey)
 		}
 		items = append(items, it)
 		cursor = ch.Seq

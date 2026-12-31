@@ -2,6 +2,7 @@ package cdc_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -434,5 +435,131 @@ func TestConsumeWindowCannotSplitOneLargeSourceTransaction(t *testing.T) {
 	}
 	if err := cdc.ConsumeWindow(app, "range", 2000, 1<<20, func(core.App, int64, int64, []cdc.Change) error { t.Error("window replayed"); return nil }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBeforeImagesAreOptIn(t *testing.T) {
+	app := newApp(t, "*")
+	c := notes(t, app)
+	trigger := func() (sql string) {
+		if err := app.DB().NewQuery("SELECT group_concat(sql, char(10)) FROM sqlite_master WHERE type='trigger' AND name LIKE '_nb_cdc_%'").Row(&sql); err != nil {
+			t.Fatal(err)
+		}
+		return sql
+	}
+	if strings.Contains(trigger(), "old_data") {
+		t.Fatal("before-images must not be on by default")
+	}
+	r := core.NewRecord(c)
+	r.Set("title", "one")
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Set("title", "two")
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range read(t, app, 0) {
+		if ch.Before != "" {
+			t.Fatalf("unexpected before-image: %+v", ch)
+		}
+	}
+}
+
+func TestBeforeImages(t *testing.T) {
+	app, err := tests.NewTestApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Cleanup)
+	if err := cdc.Register(app, cdc.Config{Collections: "*", Before: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	c := notes(t, app)
+	r := core.NewRecord(c)
+	r.Set("title", "one")
+	r.Set("score", 1)
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Set("title", "two")
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	// raw SQL is captured too, and so is a changed primary key
+	exec(t, app, "UPDATE notes SET score=7")
+	exec(t, app, "UPDATE notes SET id='movedid00000001'")
+	exec(t, app, "DELETE FROM notes")
+
+	got := read(t, app, 0)
+	var ops []string
+	for _, ch := range got {
+		ops = append(ops, ch.Op)
+	}
+	if strings.Join(ops, ",") != "insert,update,update,delete,insert,delete" {
+		t.Fatalf("ops %v", ops)
+	}
+	before := func(i int) map[string]any {
+		v, err := got[i].BeforeValues()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if got[0].Before != "" || got[4].Before != "" {
+		t.Fatal("inserts have no previous values")
+	}
+	if v := before(1); v["title"] != "one" || len(v) != 1 {
+		t.Fatalf("update before-image holds the changed columns only: %v", v)
+	}
+	if v := before(2); fmt.Sprint(v["score"]) != "1" || len(v) != 1 {
+		t.Fatalf("raw update: %v", v)
+	}
+	if v := before(3); v["title"] != "two" || v["id"] != r.Id {
+		t.Fatalf("moved id: %v", v)
+	}
+	if v := before(5); v["title"] != "two" || fmt.Sprint(v["score"]) != "7" {
+		t.Fatalf("delete before-image holds the row: %v", v)
+	}
+	page, _, err := cdc.ReadPage(app, 0, 0, 100, "")
+	if err != nil || len(page) != 6 || page[5].Before != got[5].Before {
+		t.Fatalf("page: %v %v", err, page)
+	}
+}
+
+func TestBeforeImagesNeverKeepNewlyProtectedPlaintext(t *testing.T) {
+	t.Setenv("NB_CRYPT_KEY", "0123456789012345678901234567890123456789012345678901234567890123")
+	app, err := tests.NewTestApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Cleanup)
+	fieldcrypt.Register(app)
+	if err := cdc.Register(app, cdc.Config{Collections: "*", Before: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	c := notes(t, app)
+	r := core.NewRecord(c)
+	r.Set("title", "very-secret-value")
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Set("title", "very-secret-two")
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := fieldcrypt.EnrollRequired(app, "notes", "title"); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range read(t, app, 0) {
+		if strings.Contains(ch.Data+ch.Before, "very-secret") {
+			t.Fatalf("plaintext left in the change log: %s %s", ch.Data, ch.Before)
+		}
 	}
 }

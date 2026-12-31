@@ -218,7 +218,7 @@ func main() {
 		}
 		cdcRetention = n
 	}
-	if err := cdc.Register(app, cdc.Config{Collections: os.Getenv("NOVABASE_CDC"), RetentionDays: cdcRetention}); err != nil {
+	if err := cdc.Register(app, cdc.Config{Collections: os.Getenv("NOVABASE_CDC"), RetentionDays: cdcRetention, Before: os.Getenv("NOVABASE_CDC_BEFORE")}); err != nil {
 		log.Fatal(err)
 	}
 

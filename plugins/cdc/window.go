@@ -50,7 +50,11 @@ func ConsumeWindow(app core.App, name string, maxRows, maxBytes int, fn func(tx 
 		}
 		args["a"], args["h"] = after, head
 		var size, count int
-		if err := tx.DB().NewQuery(`SELECT count(*),COALESCE(SUM(length(CAST(data AS BLOB)) + 128),0) FROM _nb_changes WHERE seq>{:a} AND seq<={:h}`).Bind(args).Row(&count, &size); err != nil {
+		bytes := "length(CAST(data AS BLOB)) + 128"
+		if hasBefore(tx) {
+			bytes += " + length(CAST(old_data AS BLOB))"
+		}
+		if err := tx.DB().NewQuery(`SELECT count(*),COALESCE(SUM(`+bytes+`),0) FROM _nb_changes WHERE seq>{:a} AND seq<={:h}`).Bind(args).Row(&count, &size); err != nil {
 			return err
 		}
 		if count > maxRows || size > maxBytes {

@@ -18,6 +18,27 @@ variable keeps capturing. A listed collection that does not exist yet (for
 example one created by a pending migration) is matched by name once created.
 System collections and `_` collections are never tracked.
 
+## Before-images
+
+Off by default. Turn them on to also keep what a write replaced:
+
+```sh
+NOVABASE_CDC='orders' NOVABASE_CDC_BEFORE=1 ./novabase serve
+```
+
+Each update then carries `before` with the old values of the changed columns,
+and each delete carries the whole removed row (never password hashes or token
+keys). Inserts have none. The choice is saved like the collection list, and
+`NOVABASE_CDC_BEFORE=0` turns it off again. Old values already logged stay
+until retention removes them.
+
+```json
+{"seq":2,"collection":"orders","op":"update","data":{"item":"paid"},"before":{"item":"invoice"}}
+```
+
+This makes the log hold more data: every update stores its old values and every
+delete stores a full row. Leave it off unless a consumer needs them.
+
 ## Read the feed
 
 Superuser only:
