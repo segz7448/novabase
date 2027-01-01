@@ -5,8 +5,10 @@ import (
 	cryptoRand "crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -446,6 +448,10 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			return firstApiError(err, e.BadRequestError("Failed to read the submitted data.", err))
 		}
 
+		// "field+" and "field-" are resolved again inside the write transaction
+		rawBody := maps.Clone(requestInfo.Body)
+		modified := modifierFields(collection, rawBody, data)
+
 		// replace modifiers fields so that the resolved value is always
 		// available when accessing requestInfo.Body
 		requestInfo.Body = data
@@ -481,6 +487,11 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 		}
 		form.Load(data)
 
+		loaded := make(map[string]any, len(modified))
+		for _, name := range modified {
+			loaded[name] = record.GetRaw(name)
+		}
+
 		manageRuleQuery := e.App.ConcurrentDB().Select("(1)").From(collection.Name).AndWhere(dbx.HashExp{
 			collection.Name + ".id": record.Id,
 		})
@@ -507,12 +518,19 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 
 			ifMatch := e.Request.Header.Get(headerIfMatch)
 			var err error
-			if ifMatch == "" {
+			if ifMatch == "" && len(modified) == 0 {
 				err = form.Submit()
 			} else {
 				err = e.App.RunInTransaction(func(tx core.App) error {
-					if err := checkRecordVersion(tx, collection, recordId, ifMatch); err != nil {
-						return err
+					if ifMatch != "" {
+						if err := checkRecordVersion(tx, collection, recordId, ifMatch); err != nil {
+							return err
+						}
+					}
+					if len(modified) > 0 {
+						if err := rebaseModifiers(tx, e, modified, rawBody, loaded, ruleFunc); err != nil {
+							return err
+						}
 					}
 					form.SetApp(tx)
 					return form.Submit()
@@ -679,6 +697,62 @@ func recordDelete(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 }
 
 // -------------------------------------------------------------------
+
+// modifierFields lists the fields the request changes relative to their stored
+// value, like "total+" or "tags-".
+func modifierFields(collection *core.Collection, body, data map[string]any) []string {
+	var result []string
+	seen := map[string]bool{}
+	for _, values := range []map[string]any{body, data} {
+		for key := range values {
+			name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(key, "+"), "+"), "-")
+			if name != key && !seen[name] && collection.Fields.GetByName(name) != nil {
+				seen[name] = true
+				result = append(result, name)
+			}
+		}
+	}
+	return result
+}
+
+// rebaseModifiers applies the request's modifiers to the row as it is under the
+// write lock, so concurrent increments and appends all count. A value that a
+// hook replaced after the request was loaded is left as the hook set it.
+func rebaseModifiers(tx core.App, e *core.RecordRequestEvent, modified []string, rawBody, loaded map[string]any, updateRule func(*dbx.SelectQuery) error) error {
+	current, err := tx.FindRecordById(e.Record.Collection(), e.Record.LastSavedPK().(string))
+	if err != nil {
+		return err
+	}
+
+	info, err := e.RequestInfo()
+	if err != nil {
+		return err
+	}
+	resolved := info.Body
+	info.Body = maps.Clone(rawBody)
+	data, err := recordDataFromRequest(e.RequestEvent, current)
+	info.Body = resolved
+	if err != nil {
+		return err
+	}
+
+	for _, name := range modified {
+		value, ok := data[name]
+		if !ok || !reflect.DeepEqual(e.Record.GetRaw(name), loaded[name]) {
+			continue
+		}
+		e.Record.RebaseOriginal(name, current.GetRaw(name))
+		e.Record.Set(name, value)
+		info.Body[name] = value
+	}
+
+	// the update rule was checked against the older values
+	if _, err := tx.FindRecordById(e.Record.Collection(), current.Id, updateRule); err != nil {
+		return router.NewNotFoundError("", err)
+	}
+
+	return nil
+}
 
 func recordDataFromRequest(e *core.RequestEvent, record *core.Record) (map[string]any, error) {
 	info, err := e.RequestInfo()

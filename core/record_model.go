@@ -842,6 +842,17 @@ func (m *Record) WriteChangedFieldsOnce() *Record {
 	return m
 }
 
+// RebaseOriginal replaces the loaded state of one field with a newer stored
+// value, so that a change computed from that value is compared against it.
+func (m *Record) RebaseOriginal(field string, value any) *Record {
+	m.originalData = maps.Clone(m.originalData)
+	if m.originalData == nil {
+		m.originalData = map[string]any{}
+	}
+	m.originalData[field] = value
+	return m
+}
+
 // IgnoreUnchangedFields toggles the flag to ignore the unchanged fields
 // from the DB export for the UPDATE SQL query.
 //
