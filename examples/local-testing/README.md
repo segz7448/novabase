@@ -26,6 +26,19 @@ unshare -Ur -m bash -c 'mount --make-rprivate / && mkdir -p /tmp/nb-full &&
 
 This is not a power loss test.
 
+## Crash recovery qualification (Linux)
+
+`reliability_qualify.py` runs concurrent readers and `If-Match` writers against a
+disposable server, hard-kills it on a fixed schedule, and after every restart
+checks that each acknowledged write is present, that the change feed has no gap
+or repeat, and that neither write-ahead log grew past its bound:
+
+```sh
+python3 examples/local-testing/reliability_qualify.py ./novabase --seconds 900 --kills 12
+```
+
+It kills the process only. This is not a power loss or device test.
+
 ## Sustained load test
 
 Open **Actions → NovaBase soak test → Run workflow** on the public `novabase`
