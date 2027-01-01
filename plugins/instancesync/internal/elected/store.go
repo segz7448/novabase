@@ -29,7 +29,6 @@ type diskStore struct {
 	app      core.App
 	pool     *dbx.DB
 	db       *sql.Conn
-	members  []uint64
 	initial  []pair.Member
 	snapshot *pb.Snapshot
 }
@@ -60,6 +59,7 @@ func open(ctx context.Context, app core.App, binding string, members []uint64, i
 		return fail(errors.New("elected hub requires FULL-sync consensus storage"))
 	}
 	_, err = conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS _nb_instance_raft_log(i INTEGER PRIMARY KEY,t INTEGER NOT NULL,raw BLOB NOT NULL) STRICT;
+ CREATE TABLE IF NOT EXISTS _nb_instance_raft_conf(i INTEGER PRIMARY KEY,raw BLOB NOT NULL) STRICT;
  CREATE TABLE IF NOT EXISTS _nb_instance_raft_meta(key TEXT PRIMARY KEY,raw BLOB NOT NULL) STRICT;
  CREATE TABLE IF NOT EXISTS _nb_instance_raft_applied(singleton INTEGER PRIMARY KEY CHECK(singleton=1),i INTEGER NOT NULL) STRICT;
  INSERT OR IGNORE INTO _nb_instance_raft_applied(singleton,i) VALUES(1,1);
@@ -84,7 +84,7 @@ func open(ctx context.Context, app core.App, binding string, members []uint64, i
 	if string(bound) != binding {
 		return fail(errors.New(FileName + " belongs to a different pairing; move it aside before starting the new one"))
 	}
-	s := &diskStore{ctx: ctx, app: app, pool: pool, db: conn, members: members, initial: initial}
+	s := &diskStore{ctx: ctx, app: app, pool: pool, db: conn, initial: initial}
 	if err = s.seedMembers(); err != nil {
 		s.close()
 		return nil, err
@@ -111,7 +111,10 @@ func (s *diskStore) close() {
 func (s *diskStore) InitialState() (*pb.HardState, *pb.ConfState, error) {
 	var raw []byte
 	err := s.db.QueryRowContext(s.ctx, `SELECT raw FROM _nb_instance_raft_meta WHERE key='hard'`).Scan(&raw)
-	conf := &pb.ConfState{Voters: s.members}
+	conf, confErr := s.confAt(s.ctx, s.db, 1<<63-1)
+	if confErr != nil {
+		return nil, nil, confErr
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return &pb.HardState{Term: proto.Uint64(1), Commit: proto.Uint64(1)}, conf, nil
 	}
@@ -245,7 +248,7 @@ func (s *diskStore) appliedIndex() (uint64, error) {
 	err := s.db.QueryRowContext(s.ctx, `SELECT i FROM _nb_instance_raft_applied WHERE singleton=1`).Scan(&i)
 	return i, err
 }
-func (s *diskStore) apply(entries []*pb.Entry) error {
+func (s *diskStore) apply(entries []*pb.Entry, changes map[uint64]*pb.ConfState) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -268,10 +271,17 @@ func (s *diskStore) apply(entries []*pb.Entry) error {
 		if e.GetIndex() != cursor+1 {
 			return fmt.Errorf("apply cursor gap: %d to %d", cursor, e.GetIndex())
 		}
-		if e.GetType() != pb.EntryNormal {
-			return errors.New("unexpected configuration change in fixed cluster")
-		}
-		if raw := e.GetData(); len(raw) > 0 {
+		if conf := changes[e.GetIndex()]; conf != nil {
+			raw, err := proto.Marshal(conf)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec(`INSERT INTO _nb_instance_raft_conf(i,raw) VALUES (?,?)`, e.GetIndex(), raw); err != nil {
+				return err
+			}
+		} else if e.GetType() != pb.EntryNormal {
+			return errors.New("unhandled consensus configuration change")
+		} else if raw := e.GetData(); len(raw) > 0 {
 			var c relayCommand
 			if err = json.Unmarshal(raw, &c); err != nil {
 				return err

@@ -90,8 +90,7 @@ func (f *failoverRuntime) status(e *core.RequestEvent) error {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	var slot *uint8
 	if n := f.node.Load(); n != nil {
-		if id := n.Leader(); id > 0 && id <= voterCount {
-			s := uint8(id - 1)
+		if s, ok := elected.VoterSlot(n.Leader()); ok {
 			slot = &s
 		}
 	}
@@ -109,6 +108,9 @@ func (f *failoverRuntime) status(e *core.RequestEvent) error {
 			return e.Error(http.StatusServiceUnavailable, "Replication state unavailable.", nil)
 		}
 		out["relay"] = relay
+		out["voterID"] = n.ID()
+		out["voting"] = n.Active()
+		out["voters"] = n.VoterIDs()
 	}
 	return e.JSON(http.StatusOK, out)
 }
@@ -122,7 +124,7 @@ func (f *failoverRuntime) members(e *core.RequestEvent) error {
 		return e.BadRequestError("Expected slot, node, epoch or slot, remove.", nil)
 	}
 	n := f.node.Load()
-	if n == nil || n.Leader() != uint64(f.p.config.Slot)+1 {
+	if n == nil || n.Leader() != n.ID() {
 		return e.Error(http.StatusConflict, "Send this to the elected hub.", nil)
 	}
 	if _, linked := f.links[in.Slot]; !in.Remove && !linked && in.Slot != f.p.config.Slot {
@@ -193,7 +195,7 @@ func (f *failoverRuntime) raft(e *core.RequestEvent) error {
 		}
 		size := int(binary.BigEndian.Uint32(body))
 		m := &pb.Message{}
-		if err := proto.Unmarshal(body[4:4+size], m); err != nil || m.GetFrom() != uint64(slot)+1 || m.GetTo() != uint64(f.p.config.Slot)+1 {
+		if err := proto.Unmarshal(body[4:4+size], m); err != nil || !validRaftRoute(n, slot, m) {
 			return e.BadRequestError("Invalid election message.", nil)
 		}
 		switch m.GetType() {
@@ -210,6 +212,11 @@ func (f *failoverRuntime) raft(e *core.RequestEvent) error {
 		}
 	}
 	return e.NoContent(http.StatusNoContent)
+}
+
+func validRaftRoute(n *elected.Node, slot uint8, m *pb.Message) bool {
+	source, ok := elected.VoterSlot(m.GetFrom())
+	return ok && source == slot && n.Knows(m.GetFrom()) && m.GetTo() == n.ID()
 }
 
 func decodeElected(r io.Reader, dst any) error {
@@ -230,8 +237,11 @@ func (f *failoverRuntime) submit(e *core.RequestEvent) error {
 		return err
 	}
 	n := f.node.Load()
-	if n == nil || n.Leader() != uint64(f.p.config.Slot)+1 {
+	if n == nil || n.Leader() != n.ID() {
 		return e.Error(http.StatusServiceUnavailable, "Elected hub not here.", nil)
+	}
+	if !activeVoterRequest(e, slot, n) {
+		return e.ForbiddenError("That voter identity has been retired.", nil)
 	}
 	var w pair.Window
 	if err := decodeElected(http.MaxBytesReader(e.Response, e.Request.Body, wire.Limit), &w); err != nil || slot != w.Slot {
@@ -248,13 +258,33 @@ func (f *failoverRuntime) submit(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, wire.Ack{Sender: w.Sender, Epoch: w.Epoch, Head: w.Head})
 }
 
+func activeVoterRequest(e *core.RequestEvent, slot uint8, n *elected.Node) bool {
+	if slot >= voterCount {
+		return true
+	}
+	id := uint64(slot) + 1
+	if header := e.Request.Header.Get("NovaBase-Voter-ID"); header != "" {
+		var err error
+		id, err = strconv.ParseUint(header, 10, 64)
+		if err != nil {
+			return false
+		}
+	}
+	s, ok := elected.VoterSlot(id)
+	return ok && s == slot && n.HasVoter(id)
+}
+
 func (f *failoverRuntime) feed(e *core.RequestEvent) error {
-	if _, err := f.auth(e); err != nil {
+	slot, err := f.auth(e)
+	if err != nil {
 		return err
 	}
 	n := f.node.Load()
 	if n == nil {
 		return e.Error(http.StatusServiceUnavailable, "Voter not ready.", nil)
+	}
+	if !activeVoterRequest(e, slot, n) {
+		return e.ForbiddenError("That voter identity has been retired.", nil)
 	}
 	after, err := strconv.ParseInt(e.Request.URL.Query().Get("after"), 10, 64)
 	if err != nil || after < 0 {
@@ -283,8 +313,11 @@ func (f *failoverRuntime) ack(e *core.RequestEvent) error {
 		return err
 	}
 	n := f.node.Load()
-	if n == nil || n.Leader() != uint64(f.p.config.Slot)+1 {
+	if n == nil || n.Leader() != n.ID() {
 		return e.Error(http.StatusServiceUnavailable, "Elected hub not here.", nil)
+	}
+	if !activeVoterRequest(e, slot, n) {
+		return e.ForbiddenError("That voter identity has been retired.", nil)
 	}
 	var in feedAck
 	if err := decodeElected(http.MaxBytesReader(e.Response, e.Request.Body, 1024), &in); err != nil || in.Position < 1 {
@@ -301,6 +334,9 @@ func (f *failoverRuntime) ack(e *core.RequestEvent) error {
 // report tells the elected hub how far this copy is durably applied. Resending
 // after a restart is harmless because a receipt never moves backwards.
 func (f *failoverRuntime) report(ctx context.Context) error {
+	if n := f.node.Load(); n != nil && !n.Active() {
+		return elected.ErrNotLeader
+	}
 	position, err := pair.MarkDurable(ctx, f.p.app)
 	if err != nil || position <= f.acked {
 		return err
@@ -351,14 +387,18 @@ func (f *failoverRuntime) request(ctx context.Context, slot uint8, method, path 
 	}
 	req.Header.Set("Authorization", "Bearer "+os.Getenv(link.out))
 	req.Header.Set("Content-Type", "application/json")
+	if n := f.node.Load(); n != nil {
+		req.Header.Set("NovaBase-Voter-ID", strconv.FormatUint(n.ID(), 10))
+	}
 	return f.client.Do(req)
 }
 
 func (f *failoverRuntime) send(to uint64, raw []byte) bool {
-	if to < 1 || to > voterCount || len(raw)+4 > raftBodyLimit {
+	slot, eligible := elected.VoterSlot(to)
+	if !eligible || len(raw)+4 > raftBodyLimit {
 		return false
 	}
-	l, ok := f.links[uint8(to-1)]
+	l, ok := f.links[slot]
 	if !ok {
 		return false
 	}
@@ -430,7 +470,15 @@ func (f *failoverRuntime) start() error {
 	var n *elected.Node
 	if f.p.config.Slot < voterCount {
 		var err error
-		n, err = elected.Start(ctx, f.p.app, uint64(f.p.config.Slot)+1, f.p.pair.ContractID(), initialVoters, f.p.config.Members, f.send)
+		var id uint64
+		id, err = bindVoter(f.p.app, f.p.config.Slot)
+		if err != nil {
+			cancel()
+			return err
+		}
+		n, err = elected.Start(ctx, f.p.app, id, f.p.pair.ContractID(), initialVoters, f.p.config.Members, f.send, func() error {
+			return recordVoterID(ctx, f.p.app, id)
+		})
 		if err != nil {
 			cancel()
 			return err
@@ -482,8 +530,8 @@ func (f *failoverRuntime) stop() {
 func (f *failoverRuntime) orderedVoters() []uint8 {
 	order := make([]uint8, 0, voterCount)
 	if n := f.node.Load(); n != nil {
-		if id := n.Leader(); id > 0 && id <= voterCount {
-			order = append(order, uint8(id-1))
+		if slot, ok := elected.VoterSlot(n.Leader()); ok {
+			order = append(order, slot)
 		}
 	} else {
 		order = append(order, uint8(f.good.Load()))
@@ -497,6 +545,9 @@ func (f *failoverRuntime) orderedVoters() []uint8 {
 }
 
 func (f *failoverRuntime) push(ctx context.Context) error {
+	if n := f.node.Load(); n != nil && !n.Active() {
+		return elected.ErrNotLeader
+	}
 	if err := f.p.pair.StagePending(f.p.app); err != nil {
 		return err
 	}
@@ -636,6 +687,9 @@ func (f *failoverRuntime) snapshot(e *core.RequestEvent) error {
 	if n == nil {
 		return e.Error(http.StatusServiceUnavailable, "Voter not ready.", nil)
 	}
+	if !activeVoterRequest(e, slot, n) {
+		return e.ForbiddenError("That voter identity has been retired.", nil)
+	}
 	members, err := n.Members()
 	if err != nil || int(slot) >= len(members) {
 		return e.Error(http.StatusServiceUnavailable, "Replication state unavailable.", nil)
@@ -661,4 +715,38 @@ func (f *failoverRuntime) snapshot(e *core.RequestEvent) error {
 		return e.InternalServerError("Snapshot unavailable.", nil)
 	}
 	return e.Stream(http.StatusOK, "application/x-ndjson", file)
+}
+
+func (f *failoverRuntime) replaceVoter(e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
+	var in struct {
+		Old  uint64 `json:"oldID"`
+		New  uint64 `json:"newID"`
+		Head *int64 `json:"restoredWriterHead"`
+	}
+	if err := decodeElected(e.Request.Body, &in); err != nil || in.Head == nil || *in.Head < 0 {
+		return e.BadRequestError("Expected oldID, newID and restoredWriterHead from the prepared replacement.", nil)
+	}
+	n := f.node.Load()
+	if n == nil || n.Leader() != n.ID() {
+		return e.Error(http.StatusConflict, "Send this to the elected hub.", nil)
+	}
+	oldSlot, oldOK := elected.VoterSlot(in.Old)
+	newSlot, newOK := elected.VoterSlot(in.New)
+	if !oldOK || !newOK || newSlot != oldSlot || in.New <= in.Old {
+		return e.BadRequestError("Old and new IDs must use the same slot, and the new ID must be newer.", nil)
+	}
+	// A retry after the change landed reports the committed result.
+	if n.HasVoter(in.New) && !n.Knows(in.Old) {
+		return e.JSON(http.StatusOK, map[string]any{"voterID": in.New})
+	}
+	if in.Old == n.ID() || !n.HasVoter(in.Old) {
+		return e.BadRequestError("Replace another current voter with its new ID.", nil)
+	}
+	ctx, cancel := context.WithTimeout(e.Request.Context(), 8*time.Second)
+	defer cancel()
+	if err := n.Replace(ctx, in.Old, in.New, *in.Head); err != nil {
+		return e.Error(http.StatusServiceUnavailable, "Replacement not confirmed; check the election status before retrying.", nil)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"voterID": in.New})
 }

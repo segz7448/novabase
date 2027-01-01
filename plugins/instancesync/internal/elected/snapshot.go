@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	"github.com/segz7448/novabase/plugins/instancesync/internal/causal"
 	"github.com/segz7448/novabase/plugins/instancesync/internal/pair"
@@ -109,7 +108,11 @@ func (s *diskStore) compact(tx *sql.Tx) (*pb.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	snap := &pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: proto.Uint64(index), Term: proto.Uint64(term), ConfState: &pb.ConfState{Voters: s.members}}, Data: data}
+	conf, err := s.confAt(s.ctx, tx, index)
+	if err != nil {
+		return nil, err
+	}
+	snap := &pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: proto.Uint64(index), Term: proto.Uint64(term), ConfState: conf}, Data: data}
 	if err = writeSnapshot(tx, snap); err != nil {
 		return nil, err
 	}
@@ -117,6 +120,9 @@ func (s *diskStore) compact(tx *sql.Tx) (*pb.Snapshot, error) {
 		return nil, err
 	}
 	if _, err = tx.Exec(`DELETE FROM _nb_instance_raft_log WHERE i<=?`, index); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(`DELETE FROM _nb_instance_raft_conf WHERE i<=?`, index); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(`UPDATE _nb_instance_raft_progress SET floor=? WHERE id=1`, minAck); err != nil {
@@ -139,7 +145,7 @@ func writeSnapshot(tx *sql.Tx, snap *pb.Snapshot) error {
 // a verified baseline, never silently fast-forwarded.
 func (s *diskStore) installSnapshot(tx *sql.Tx, snap *pb.Snapshot) error {
 	m := snap.GetMetadata()
-	if !slices.Equal(m.GetConfState().GetVoters(), s.members) || m.GetIndex() < s.snapshot.GetMetadata().GetIndex() {
+	if !validConf(m.GetConfState()) || m.GetIndex() < s.snapshot.GetMetadata().GetIndex() {
 		return errors.New("unexpected quorum or index in checkpoint")
 	}
 	c, err := s.checkpoint(snap)
@@ -156,7 +162,7 @@ func (s *diskStore) installSnapshot(tx *sql.Tx, snap *pb.Snapshot) error {
 	if err = writeSnapshot(tx, snap); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`DELETE FROM _nb_instance_raft_log; DELETE FROM _nb_instance_raft_sources; DELETE FROM _nb_instance_raft_feed;`); err != nil {
+	if _, err = tx.Exec(`DELETE FROM _nb_instance_raft_log; DELETE FROM _nb_instance_raft_sources; DELETE FROM _nb_instance_raft_feed; DELETE FROM _nb_instance_raft_conf;`); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(`UPDATE _nb_instance_raft_progress SET head=?,floor=? WHERE id=1`, c.Floor, c.Floor); err != nil {

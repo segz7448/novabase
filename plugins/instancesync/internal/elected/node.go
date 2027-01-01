@@ -33,16 +33,18 @@ type Node struct {
 	proposal chan proposal
 	outgoing func(to uint64, raw []byte) bool
 	leader   atomic.Uint64
+	conf     atomic.Pointer[pb.ConfState]
 	done     chan struct{}
 	cancel   context.CancelFunc
 }
 
 type proposal struct {
 	data  []byte
+	swap  *voterSwap
 	reply chan error
 }
 
-func Start(ctx context.Context, app core.App, id uint64, binding string, voters []uint64, members []pair.Member, send func(uint64, []byte) bool) (*Node, error) {
+func Start(ctx context.Context, app core.App, id uint64, binding string, voters []uint64, members []pair.Member, send func(uint64, []byte) bool, beforeStart ...func() error) (*Node, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	store, err := open(ctx, app, binding, voters, members)
 	if err != nil {
@@ -50,6 +52,9 @@ func Start(ctx context.Context, app core.App, id uint64, binding string, voters 
 		return nil, err
 	}
 	fail := func(err error) (*Node, error) { store.close(); cancel(); return nil, err }
+	if err := store.bindID(id); err != nil {
+		return fail(err)
+	}
 	index, err := store.appliedIndex()
 	if err != nil {
 		return fail(err)
@@ -64,6 +69,16 @@ func Start(ctx context.Context, app core.App, id uint64, binding string, voters 
 		return fail(err)
 	}
 	n := &Node{id: id, app: app, store: store, raw: raw, input: make(chan *pb.Message, 32), proposal: make(chan proposal), outgoing: send, done: make(chan struct{}), cancel: cancel}
+	_, conf, err := store.InitialState()
+	if err != nil {
+		return fail(err)
+	}
+	n.conf.Store(conf)
+	for _, fence := range beforeStart {
+		if err := fence(); err != nil {
+			return fail(err)
+		}
+	}
 	go n.loop(ctx)
 	return n, nil
 }
@@ -96,8 +111,16 @@ func (n *Node) loop(ctx context.Context) {
 					n.raw.ReportSnapshot(m.GetTo(), status)
 				}
 			}
-			if !n.persist(ctx, "a committed entry could not be applied", func() error { return n.store.apply(ready.CommittedEntries) }) {
+			changes, latest, err := n.applyConfiguration(ready)
+			if err != nil {
+				n.app.Logger().Error("Instance voter stopped", "error", err.Error())
 				return
+			}
+			if !n.persist(ctx, "a committed entry could not be applied", func() error { return n.store.apply(ready.CommittedEntries, changes) }) {
+				return
+			}
+			if latest != nil {
+				n.conf.Store(latest)
 			}
 			n.raw.Advance(ready)
 		}
@@ -114,7 +137,11 @@ func (n *Node) loop(ctx context.Context) {
 				req.reply <- ErrNotLeader
 				continue
 			}
-			req.reply <- n.raw.Propose(req.data)
+			if req.swap != nil {
+				req.reply <- n.proposeSwap(*req.swap)
+			} else {
+				req.reply <- n.raw.Propose(req.data)
+			}
 		}
 	}
 }
@@ -242,7 +269,11 @@ func (n *Node) Ack(ctx context.Context, slot uint8, position int64) error {
 }
 
 func (n *Node) propose(ctx context.Context, data []byte) error {
-	req := proposal{data: data, reply: make(chan error, 1)}
+	return n.request(ctx, proposal{data: data})
+}
+
+func (n *Node) request(ctx context.Context, req proposal) error {
+	req.reply = make(chan error, 1)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()

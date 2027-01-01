@@ -146,7 +146,7 @@ def main():
                 for i in range(3):
                     if i in excluded:continue
                     observed.append(call(i,'GET',admin,token=token[i])['observedLeaderSlot'])
-                return observed[0] if observed and observed[0] is not None and len(set(observed))==1 else None
+                return observed[0] if observed and observed[0] is not None and observed[0] not in excluded and len(set(observed))==1 else None
             wait(lambda:leader() is not None,'initial hub not elected')
             old=leader()
             call(3,'PATCH',path,{'field3':'before outage'},token[3])
@@ -331,6 +331,60 @@ def main():
             call(1,'PATCH',path,{'field1':'to the rebuilt member'},token[1])
             wait(lambda:value(count,'field1')=='to the rebuilt member', 'rebuilt member is not following the feed')
             stop(count)
+            # Permanently lose one voter after its own writes and compaction.
+            # Keep a data.db without its consensus state to check fail-closed
+            # restart; the actual replacement is copied from a survivor.
+            lost=1
+            call(lost,'PATCH',path,{'field1':'last committed in the lost region'},token[lost])
+            wait(lambda:all(value(i,'field1')=='last committed in the lost region' for i in range(count)), 'last writer edit was not committed')
+            stop(lost,hard=True)
+            assert relay(lost)[0]>0
+            fenced=root/'lost-without-consensus'
+            os.rename(data[lost],fenced)
+            for file in fenced.glob('instance_raft.db*'):
+                file.unlink()
+            failed_env=dict(env,NOVABASE_INSTANCE_SYNC_CONFIG=str(config[lost]))
+            failed=subprocess.run([binary,'serve','--dir',fenced,'--hooksWatch=false','--https',f'127.0.0.1:{ports[lost]}',
+                '--tls-cert-file',crt,'--tls-key-file',key],cwd=root,env=failed_env,capture_output=True,timeout=20)
+            assert b'consensus database is missing' in failed.stdout+failed.stderr, failed.stderr[-500:]
+            assert not list(fenced.glob('instance_raft.db*'))
+            wait(lambda:leader((lost,)) is not None,'no hub to prepare a replacement')
+            hub=leader((lost,))
+            call(3,'PATCH',path,{'field3':'while the voter directory is gone'},token[3])
+            wait(lambda:value(hub,'field3')=='while the voter directory is gone','two voters did not continue after disk loss')
+            seed=None
+            def prepared():
+                nonlocal seed
+                try: seed=json.loads(run(hub,'instance-sync','voter-copy',config[hub],str(lost),data[lost]).stdout); return True
+                except subprocess.CalledProcessError as e:
+                    print((e.stdout+e.stderr).decode()[-600:], file=sys.stderr); return False
+            wait(prepared,'surviving voter could not prepare a new directory')
+            assert seed['oldID']==lost+1 and seed['newID']!=seed['oldID'] and seed['restoredWriterHead']>0, seed
+            assert value(hub,'field1')=='last committed in the lost region'
+            token[lost]=start(lost,True)
+            g=call(lost,'GET',admin,token=token[lost])
+            assert g['voterID']==seed['newID'] and not g['voting'],g
+            replace='/api/novabase/instance-sync/v1/admin/voters/replace'
+            swap={key:seed[key] for key in ('oldID','newID','restoredWriterHead')}
+            try: call(hub,'POST',replace,{**swap,'restoredWriterHead':0},token[hub])
+            except urllib.error.HTTPError as e: assert e.code==503,e.code
+            else: raise AssertionError('admitted a stale restored writer head')
+            call(hub,'POST',replace,swap,token[hub])
+            wait(lambda:all(seed['newID'] in call(i,'GET',admin,token=token[i])['voters'] for i in range(3)), 'new quorum was not persisted on all members')
+            old_link='Bearer '+env[f'NB_TEST_{lost}_{hub}']
+            refused(403,hub,'POST',f'{lost}/ack',b'{"position":1}',old_link)
+            assert value(lost,'field1')=='last committed in the lost region'
+            assert request(lost,'GET',get_file,token=token[lost])==b'attachment through elected hub'
+            assert row(lost)['hits']==1108
+            stop(lost,hard=True)
+            token[lost]=start(lost,True)
+            stop(hub,hard=True)  # no quorum without the replacement
+            wait(lambda:leader((hub,)) is not None,'replacement did not participate in election after restart')
+            call(lost,'PATCH',path,{'field1':'replacement quorum writes'},token[lost])
+            wait(lambda:all(value(i,'field1')=='replacement quorum writes' for i in range(count) if i!=hub), 'replacement could not form a quorum or resume its writer sequence')
+            token[hub]=start(hub,True)
+            wait(lambda:all(value(i,'field1')=='replacement quorum writes' for i in range(count)), 'returning voter did not catch up to replacement')
+            print('PASS: lost consensus state was fenced, private voter copy admitted under a new ID, replacement restarted and formed quorum')
             detached=root/'recovery.db'
             run(old,'instance-sync','recovery-snapshot',detached)
             with sqlite3.connect(detached) as db:

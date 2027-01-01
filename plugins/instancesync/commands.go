@@ -2,6 +2,7 @@ package instancesync
 
 import (
 	"encoding/json"
+	"strconv"
 
 	"github.com/segz7448/novabase/core"
 	"github.com/spf13/cobra"
@@ -34,6 +35,17 @@ func RegisterCommands(app core.App, root *cobra.Command) {
 	}})
 	parent.AddCommand(&cobra.Command{Use: "catch-up CONFIG", Short: "Bring a later member up to date from a voter before first serving it", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		return CatchUp(cmd.Context(), app, args[0], nil)
+	}})
+	parent.AddCommand(&cobra.Command{Use: "voter-copy DONOR_CONFIG LOST_SLOT NEW_DIR", Short: "Prepare a private replacement copy of a fenced voter", Args: cobra.ExactArgs(3), RunE: func(cmd *cobra.Command, args []string) error {
+		slot, err := strconv.ParseUint(args[1], 10, 8)
+		if err != nil {
+			return err
+		}
+		seed, err := VoterCopy(cmd.Context(), app, args[0], uint8(slot), args[2])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(seed)
 	}})
 	root.AddCommand(parent)
 }

@@ -254,6 +254,7 @@ func register(app core.App, path string, transport http.RoundTripper) error {
 		if p.elected != nil {
 			admin.GET("/election", p.elected.status)
 			admin.POST("/members", p.elected.members).Bind(apis.BodyLimit(1 << 10))
+			admin.POST("/voters/replace", p.elected.replaceVoter).Bind(apis.BodyLimit(1 << 10))
 		}
 		admin.POST("/conflicts/{collection}/{record}", p.resolve).Bind(apis.BodyLimit(16 << 10))
 		if err := e.Next(); err != nil {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/elected"
 	"github.com/segz7448/novabase/plugins/instancesync/internal/pair"
 	"github.com/segz7448/novabase/plugins/instancesync/internal/wire"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
@@ -67,6 +68,14 @@ func JoinCopy(ctx context.Context, app core.App, node, dest string) error {
 
 // adopt turns a private snapshot of one member into the named new member.
 func adopt(ctx context.Context, path, node string) error {
+	return adoptCopy(ctx, path, node, nil)
+}
+
+func adoptVoter(ctx context.Context, path, node string, seed elected.Seed) error {
+	return adoptCopy(ctx, path, node, &seed)
+}
+
+func adoptCopy(ctx context.Context, path, node string, seed *elected.Seed) error {
 	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=rw&_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)"}).String()
 	db, err := sql.Open("sqlite", uri)
 	if err != nil {
@@ -108,6 +117,22 @@ func adopt(ctx context.Context, path, node string) error {
 	if pending != 0 || unread != 0 {
 		return errors.New("this instance still has edits to deliver; let it sync, then try again")
 	}
+	var restored int64
+	if seed != nil {
+		var feed int64
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT head FROM _nb_instance_inbox WHERE sender=? AND epoch=?),0),
+			(SELECT CAST(value AS INTEGER) FROM _nb_cdc_state WHERE key='instance-failover-feed')`, node, member.Epoch).Scan(&restored, &feed); err != nil {
+			return err
+		}
+		if restored != seed.Head || feed < seed.Floor {
+			return errors.New("source database does not yet match the restored voter prefix; use a caught-up surviving voter")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO _nb_cdc_state(key,value) VALUES('instance-voter-id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, strconv.FormatUint(seed.NewID, 10)); err != nil {
+			return err
+		}
+	} else if _, err := tx.ExecContext(ctx, `DELETE FROM _nb_cdc_state WHERE key='instance-voter-id'`); err != nil {
+		return err
+	}
 	member.LocalID = node
 	manifest, err := json.Marshal(member)
 	if err != nil {
@@ -122,8 +147,8 @@ func adopt(ctx context.Context, path, node string) error {
 			ON CONFLICT(sender) DO UPDATE SET epoch=excluded.epoch,head=excluded.head`, []any{donor, donorEpoch}},
 		{`DELETE FROM _nb_instance_inbox WHERE sender=?`, []any{node}},
 		{`UPDATE _nb_cdc_state SET value=? WHERE key='instance-manifest'`, []any{string(manifest)}},
-		{`DELETE FROM _nb_cdc_state WHERE key='instance-outbox-head'`, nil},
-		{`UPDATE _nb_cdc_state SET value=0 WHERE key='instance-failover-sent'`, nil},
+		{`INSERT INTO _nb_cdc_state(key,value) VALUES('instance-outbox-head',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, []any{restored}},
+		{`UPDATE _nb_cdc_state SET value=? WHERE key='instance-failover-sent'`, []any{restored}},
 		{`UPDATE _nb_cdc_state SET value=(SELECT value FROM _nb_cdc_state WHERE key='instance-failover-feed') WHERE key='instance-failover-durable'`, nil},
 	} {
 		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {

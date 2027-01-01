@@ -77,7 +77,8 @@ voters have stored it, so a hub failure does not lose acknowledged changes.
   as described below.
 - **Which three.** The voters are always the first three slots. Put them on
   separate machines that can reach each other. Each voter must be able to reach
-  the others over HTTPS. Moving the voter role is not supported.
+  the others over HTTPS. A lost voter can be rebuilt in the same slot; moving
+  the role to another slot is not supported.
 - **Storage.** Voters keep election state and the shared feed in
   `instance_raft.db` in the data directory. Do not delete, copy or restore it
   separately. A node refuses to start with a file left from another pairing.
@@ -198,8 +199,45 @@ The snapshot carries only synced fields, their files and replication cursors.
 Accounts, settings and other collections stay as your baseline copy has them.
 It is imported in one transaction, so a large group needs time and disk space
 on both sides; large snapshots and real cross-region links have not been
-tested. Anything the lost machine had not delivered is gone. A voter cannot be
-rebuilt this way yet.
+tested. Anything the lost machine had not delivered is gone. Use the voter
+procedure below for slots 0 through 2.
+
+### Replace a voter after permanent disk or region loss
+
+The two surviving voters must still be healthy. This changes the lost voter's
+Raft ID in the same slot, without a cluster-wide restart. Upgrade all voters to
+this version before doing this. Do not run this for a temporary outage or use
+an old backup of `instance_raft.db` to recover a voter.
+
+1. Fence the lost instance: stop its service or block its network so it cannot
+   reach the voters or receive application writes, even if its region returns.
+   Keep any old disk for manual reconciliation, never to restart that ID.
+2. On the current elected hub, run `novabase instance-sync voter-copy
+   DONOR_CONFIG LOST_SLOT NEW_DIR --dir DONOR_DATA_DIR`. It prepares a private
+   data directory, including the donor's app data and files and the applied
+   consensus history, but excludes the donor's vote and any unapplied log
+   suffix. It refuses a donor with pending edits or that has not applied the
+   lost writer's prefix. Let the donor catch up and retry with a new directory
+   if it refuses. Treat this entire copy like a database backup. It includes
+   the donor's accounts and settings, not the lost host's unsynced data.
+3. Bring the directory to the new host. Use the lost slot's config and link
+   setup, arranging for the other instances' HTTPS links for that slot to
+   reach the new host. Keep client traffic off it while joining. Start the
+   replacement only once, from that directory. It will not vote or submit
+   writes until it is admitted. Never start a second copy of that directory.
+4. On the elected hub, POST `oldID`, `newID` and `restoredWriterHead` from the
+   copy command to `/api/novabase/instance-sync/v1/admin/voters/replace` with
+   superuser authorization. The two surviving voters commit the change
+   together. If it times out, inspect `/admin/election` before retrying, and
+   do not use two different prepared copies. If the hub reports a stale writer
+   head, keep the lost host fenced and prepare a fresh copy from the hub.
+5. Wait for `/admin/election` on the replacement to show its new `voterID`,
+   `voting: true`, and an applied position caught up to the hub. Then route
+   client traffic to it and verify it is taking and replicating writes.
+
+A replacement cannot recover edits that existed only on the lost disk. Losing
+both surviving quorum copies is not covered by this procedure. Restore the
+unsynced scope separately from private backups as needed.
 
 ## Conflict-free fields
 
