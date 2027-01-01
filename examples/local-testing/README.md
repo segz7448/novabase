@@ -102,3 +102,13 @@ Regenerate the embedded SFrame dependency from its exact lockfile with
 `npm --prefix apis/callclient/dependencies run build`. No CDN or npm is required
 at runtime. The generated modules use the pinned upstream implementation;
 the NovaBase adapter sets up the transforms and reports verified media state.
+
+## Paired instance failure test (Linux)
+
+`instance_sync_chaos.py` writes to both sides of a paired setup while killing
+either or both processes at random, then requires identical records, every
+acknowledged write and no conflicts:
+
+```sh
+python3 examples/local-testing/instance_sync_chaos.py ./novabase 20 1
+```

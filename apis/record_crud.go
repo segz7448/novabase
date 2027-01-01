@@ -501,6 +501,10 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			form.SetContext(context.WithoutCancel(e.Request.Context()))
 			form.SetRecord(e.Record)
 
+			// a PATCH changes what it names: writing back every loaded column
+			// would undo whatever another request or sync committed meanwhile
+			e.Record.WriteChangedFieldsOnce()
+
 			ifMatch := e.Request.Header.Get(headerIfMatch)
 			var err error
 			if ifMatch == "" {

@@ -404,7 +404,7 @@ func (app *BaseApp) update(ctx context.Context, model Model, withValidations boo
 				db = e.App.NonconcurrentDB()
 			}
 
-			return baseLockRetry(func(attempt int) error {
+			writeErr := baseLockRetry(func(attempt int) error {
 				if m, ok := e.Model.(DBExporter); ok {
 					data, err := m.DBExport(e.App)
 					if err != nil {
@@ -428,6 +428,15 @@ func (app *BaseApp) update(ctx context.Context, model Model, withValidations boo
 
 				return db.Model(e.Model).WithContext(e.Context).Update()
 			}, defaultMaxLockRetries)
+			if writeErr == nil {
+				switch m := e.Model.(type) {
+				case *Record:
+					m.changedOnlyOnce = false
+				case RecordProxy:
+					m.ProxyRecord().changedOnlyOnce = false
+				}
+			}
+			return writeErr
 		})
 	})
 	if saveErr != nil {

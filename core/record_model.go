@@ -50,6 +50,7 @@ type Record struct {
 	exportCustomData      bool
 	ignoreEmailVisibility bool
 	ignoreUnchangedFields bool
+	changedOnlyOnce       bool
 }
 
 const systemHookIdRecord = "__pbRecordSystemHook__"
@@ -832,6 +833,15 @@ func (m *Record) IgnoreEmailVisibility(state bool) *Record {
 	return m
 }
 
+// WriteChangedFieldsOnce makes the next UPDATE of this record write only the
+// fields that differ from the loaded state, so columns another writer committed
+// since the load are left alone. Later saves of the same instance behave as
+// usual, because Original() is not refreshed by a save.
+func (m *Record) WriteChangedFieldsOnce() *Record {
+	m.changedOnlyOnce = true
+	return m
+}
+
 // IgnoreUnchangedFields toggles the flag to ignore the unchanged fields
 // from the DB export for the UPDATE SQL query.
 //
@@ -1110,7 +1120,7 @@ func (m *Record) DBExport(app App) (map[string]any, error) {
 
 	// remove exported fields that haven't changed
 	// (with exception of the id column)
-	if !m.IsNew() && m.ignoreUnchangedFields {
+	if !m.IsNew() && (m.ignoreUnchangedFields || m.changedOnlyOnce) {
 		oldResult, err := m.Original().dbExport()
 		if err != nil {
 			return nil, err
