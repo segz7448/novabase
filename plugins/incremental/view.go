@@ -13,6 +13,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/fieldcrypt"
 	"github.com/spf13/cobra"
 )
 
@@ -36,6 +37,13 @@ type Spec struct {
 }
 
 func Register(app core.App, root *cobra.Command) {
+	core.AddSchemaGuard(app, core.SchemaGuard{Before: ensureNoViews})
+	app.OnCollectionDeleteExecute().BindFunc(func(e *core.CollectionEvent) error {
+		if err := ensureNoViews(e.App, e.Collection); err != nil {
+			return err
+		}
+		return e.Next()
+	})
 	cmd := &cobra.Command{Use: "materialized", Short: "Maintain local incremental aggregate views"}
 	cmd.AddCommand(&cobra.Command{Use: "create NAME COLLECTION FIELD", Short: "Create an incrementally maintained grouped count", Args: cobra.ExactArgs(3), RunE: func(cmd *cobra.Command, args []string) error {
 		v, err := Create(cmd.Context(), app, args[0], args[1], args[2])
@@ -57,6 +65,20 @@ func Register(app core.App, root *cobra.Command) {
 	root.AddCommand(cmd)
 }
 
+func ensureNoViews(app core.App, col *core.Collection) error {
+	if !app.HasTable(registry) {
+		return nil
+	}
+	var active int
+	if err := app.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM _nb_incremental_views WHERE collection_id={:c})`).Bind(dbx.Params{"c": col.Id}).Row(&active); err != nil {
+		return err
+	}
+	if active != 0 {
+		return errors.New("drop this collection's materialized views before editing its schema or deleting it")
+	}
+	return nil
+}
+
 func Create(ctx context.Context, app core.App, name, collection, field string) (out Spec, err error) {
 	if !namePattern.MatchString(name) {
 		return out, errors.New("view name must be 1 to 40 lowercase letters, digits or underscores, and start with a letter")
@@ -75,6 +97,13 @@ func Create(ctx context.Context, app core.App, name, collection, field string) (
 		f, ok := col.Fields.GetByName(field).(*core.TextField)
 		if !ok || f.GetHidden() || field == "id" {
 			return errors.New("group on a visible text field other than id")
+		}
+		protected, err := fieldcrypt.StoredProtection(tx, col.Name, f.GetName())
+		if err != nil {
+			return err
+		}
+		if protected {
+			return errors.New("protected fields cannot be copied into a materialized view")
 		}
 		out = Spec{name, col.Id, f.GetName()}
 		// Acquire SQLite's writer lock before reading the backfill and publishing

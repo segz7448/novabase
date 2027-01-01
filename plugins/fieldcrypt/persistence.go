@@ -368,6 +368,16 @@ func enroll(app core.App, col *core.Collection, field string) (int, error) {
 				return errors.New("cannot protect a field while it is enrolled in instance sync")
 			}
 		}
+		if tx.HasTable("_nb_incremental_views") {
+			var found int
+			err := tx.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM _nb_incremental_views WHERE collection_id={:c} AND group_field={:f})`).Bind(dbx.Params{"c": col.Id, "f": field}).Row(&found)
+			if err != nil {
+				return err
+			}
+			if found != 0 {
+				return errors.New("drop the materialized view before protecting its group field")
+			}
+		}
 		r := Rule{Collection: col.Name, Field: field}
 		result, err := tx.DB().NewQuery("INSERT OR IGNORE INTO " + table + "(collection,field,created,storage_version) VALUES({:c},{:f},{:now},2)").Bind(dbx.Params{"c": r.Collection, "f": r.Field, "now": time.Now().UnixMilli()}).Execute()
 		if err != nil {
@@ -410,6 +420,17 @@ func EnrollRequired(app core.App, collection, field string) error {
 	}
 	_, err = enroll(app, col, field)
 	return err
+}
+
+// StoredProtection checks enrollment even if this process is not using a key.
+// New secondary stores must not index protected values in either case.
+func StoredProtection(app core.App, collection, field string) (bool, error) {
+	if !app.HasTable(table) {
+		return false, nil
+	}
+	var found int
+	err := app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM " + table + " WHERE collection={:c} AND field={:f})").Bind(dbx.Params{"c": collection, "f": field}).Row(&found)
+	return found != 0, err
 }
 
 // ProtectedFields supplies a fail-closed redaction policy for secondary stores.

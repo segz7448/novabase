@@ -16,7 +16,9 @@ with a manageable number of groups; the command refuses to print more than
 is installed. Other collections pay no per-write overhead for this feature.
 
 This first view type supports one text key and `COUNT(*)`, not arbitrary SQL
-or joins. It runs locally, with no polling or public API. The backing tables
+or joins. Protected fields cannot be used. Drop dependent views before
+changing a source collection's schema, deleting the collection, or enabling
+protection on the group field. It runs locally, with no polling or public API. The backing tables
 contain data derived from the collection and should be kept as private as
 that collection. Treat those tables and their triggers as managed state, not
 as editable application tables.

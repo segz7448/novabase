@@ -7,6 +7,7 @@ import (
 
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/tests"
+	"github.com/spf13/cobra"
 )
 
 func TestMaterializedCountTracksWritesAndRollback(t *testing.T) {
@@ -15,6 +16,7 @@ func TestMaterializedCountTracksWritesAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Cleanup()
+	Register(app, &cobra.Command{})
 	ctx := context.Background()
 	c := core.NewBaseCollection("incremental_tasks")
 	c.Fields.Add(&core.TextField{Name: "status"}, &core.TextField{Name: "note"})
@@ -47,6 +49,18 @@ func TestMaterializedCountTracksWritesAndRollback(t *testing.T) {
 				t.Fatalf("wrong group: %v %v", g, want)
 			}
 		}
+	}
+	check(map[string]int64{"open": 2, "closed": 1})
+	change, err := app.FindCollectionByNameOrId(c.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change.Fields.RemoveByName("status")
+	if err = app.Save(change); err == nil {
+		t.Fatal("deleted a group field while its view was active")
+	}
+	if err = app.Delete(c); err == nil {
+		t.Fatal("deleted a source while its view was active")
 	}
 	check(map[string]int64{"open": 2, "closed": 1})
 	a.Set("status", "closed")
