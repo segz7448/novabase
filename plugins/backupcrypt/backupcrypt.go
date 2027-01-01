@@ -25,46 +25,13 @@ const (
 	envKeys      = "NOVABASE_BACKUP_KEY_FILE"
 )
 
-func keyFiles() (out []string) {
-	for _, p := range strings.Split(os.Getenv(envKeys), ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
+func keyFiles() []string { return seal.SplitPaths(os.Getenv(envKeys)) }
 
 func loadKeys() (*seal.LocalKeys, error) {
-	var keys [][]byte
-	defer func() {
-		for _, k := range keys {
-			clear(k)
-		}
-	}()
-	for _, path := range keyFiles() {
-		key, err := seal.ReadKeyFile(path)
-		if err != nil {
-			return nil, err
-		}
-		keys = append(keys, key)
-	}
-	if len(keys) == 0 {
+	if len(keyFiles()) == 0 {
 		return nil, fmt.Errorf("set %s to a key file; `novabase encryption keygen <file>` makes one", envKeys)
 	}
-	return seal.NewLocalKeys(keys...)
-}
-
-// inside reports whether path is dir or lies below it, following links.
-func inside(path, dir string) bool {
-	resolve := func(p string) string {
-		p, _ = filepath.Abs(p)
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		return p
-	}
-	rel, err := filepath.Rel(resolve(dir), resolve(path))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return seal.LoadKeys(keyFiles())
 }
 
 // Register applies the owner's choice to every backup and restore, and adds
@@ -93,7 +60,7 @@ func Register(app core.App, root *cobra.Command) error {
 	// a key kept with the data would travel inside the backups it protects
 	checkPlace := func(a core.App) error {
 		for _, path := range keyFiles() {
-			if inside(path, a.DataDir()) {
+			if seal.Within(path, a.DataDir()) {
 				return errors.New("keep the backup key file outside the data directory")
 			}
 		}

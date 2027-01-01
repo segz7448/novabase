@@ -33,6 +33,7 @@ import (
 	"github.com/segz7448/novabase/plugins/featureflags"
 	"github.com/segz7448/novabase/plugins/feeds"
 	"github.com/segz7448/novabase/plugins/fieldcrypt"
+	"github.com/segz7448/novabase/plugins/filecrypt"
 	"github.com/segz7448/novabase/plugins/fileversions"
 	"github.com/segz7448/novabase/plugins/foreground"
 	"github.com/segz7448/novabase/plugins/fts"
@@ -347,6 +348,9 @@ func main() {
 	sqlitereplica.RegisterBranch(app, app.RootCmd)
 	incremental.Register(app, app.RootCmd)
 	if err := backupcrypt.Register(app, app.RootCmd); err != nil {
+		log.Fatal(err)
+	}
+	if err := filecrypt.Register(app); err != nil {
 		log.Fatal(err)
 	}
 	recovery.Register(app, app.RootCmd)

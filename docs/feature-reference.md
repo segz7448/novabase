@@ -17,6 +17,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | Owner recovery | [Isolated recovery screen, owner proof and rescue snapshots](owner-recovery.md) | `core`, `plugins/recovery` | `novabase health`, `novabase recovery`, `/_/recovery` |
 | SQLite recovery checks | [Migration rehearsal and backup verification](sqlite-recovery.md) | `plugins/recovery` | `novabase rehearse-migrations`, `novabase verify-backup` |
 | Backup encryption | [Opt-in, owner-chosen encryption of backups](backup-encryption.md) | `plugins/backupcrypt`, `tools/seal` | `NOVABASE_BACKUP_ENCRYPTION`, `novabase encryption` |
+| File encryption | [Opt-in, owner-chosen encryption of uploaded files](file-encryption.md) | `plugins/filecrypt`, `tools/sealedfs` | `NOVABASE_FILE_ENCRYPTION` |
 | Durable record webhooks | [SQLite transactional deliveries](sqlite-record-webhooks.md) | `plugins/agenthooks`, `plugins/queues` | Stable signed delivery IDs |
 | Change data capture | [SQLite-level change feed, Turbo Engine X100](change-data-capture.md) | `plugins/cdc` | Off until `NOVABASE_CDC` is set |
 | Instance sync | [Two-instance active/active replication](instance-sync.md) | `plugins/instancesync` | Off until `NOVABASE_INSTANCE_SYNC_CONFIG` is set |

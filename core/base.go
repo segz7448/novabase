@@ -19,6 +19,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/tools/cron"
 	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/filesystem/blob"
 	"github.com/segz7448/novabase/tools/hook"
 	"github.com/segz7448/novabase/tools/logger"
 	"github.com/segz7448/novabase/tools/mailer"
@@ -733,6 +734,10 @@ func (app *BaseApp) NewFilesystem() (fsys *filesystem.System, err error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+
+	if wrap, ok := app.Store().Get(StoreKeyFilesystemWrapper).(func(blob.Driver) blob.Driver); ok {
+		fsys.WrapDriver(wrap)
 	}
 
 	// attach delete hook

@@ -18,6 +18,7 @@ import (
 	"github.com/segz7448/novabase/forms"
 	"github.com/segz7448/novabase/tools/filesystem"
 	"github.com/segz7448/novabase/tools/hook"
+	"github.com/segz7448/novabase/tools/sealedfs"
 	"github.com/segz7448/novabase/tools/security"
 )
 
@@ -181,7 +182,21 @@ func (p *plugin) copyBlob(ctx context.Context, app core.App, source, key string)
 	if err != nil {
 		return 0, err
 	}
-	n, err := io.Copy(w, io.LimitReader(r, maxFile+1))
+	// history is encrypted like the file it was taken from
+	var out io.Writer = w
+	var sealed io.WriteCloser
+	if c := sealedfs.From(app.Store()); c.Encrypts() {
+		if sealed, err = c.NewWriter(ctx, w); err != nil {
+			_ = w.Close()
+			_ = os.Remove(dst)
+			return 0, err
+		}
+		out = sealed
+	}
+	n, err := io.Copy(out, io.LimitReader(r, maxFile+1))
+	if sealed != nil && err == nil {
+		err = sealed.Close()
+	}
 	err = errors.Join(err, w.Sync(), w.Close())
 	if err == nil {
 		d, openErr := os.Open(p.dir())
@@ -270,7 +285,11 @@ func (p *plugin) restore(e *core.RequestEvent) error {
 			return err
 		}
 		defer raw.Close()
-		body, err := io.ReadAll(io.LimitReader(raw, maxFile+1))
+		plain, err := sealedfs.From(tx.Store()).Reader(e.Request.Context(), raw)
+		if err != nil {
+			return err
+		}
+		body, err := io.ReadAll(io.LimitReader(plain, maxFile+1))
 		if err != nil || int64(len(body)) != v.Size || len(body) > maxFile {
 			return errors.New("version bytes missing or inconsistent")
 		}

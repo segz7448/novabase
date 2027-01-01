@@ -52,8 +52,8 @@ NOVABASE_BACKUP_KEY_FILE=/secure/backup.key novabase encryption decrypt nb_backu
 - Covered: backups made by the dashboard, the API and the backup schedule,
   including copies sent to S3 or other storage afterwards. The archive is
   encrypted as it is written.
-- Not covered: the live database and its write-ahead log, uploaded files,
-  point-in-time recovery archives and recovery rescue snapshots. While a backup
+- Not covered: the live database and its write-ahead log, uploaded files (see
+  [file encryption](file-encryption.md)), point-in-time recovery archives and recovery rescue snapshots. While a backup
   is being built, temporary database copies sit unencrypted inside the data
   directory, like the live database.
 - The file size and its name are visible.

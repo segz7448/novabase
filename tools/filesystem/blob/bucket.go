@@ -729,3 +729,11 @@ func wrapError(b Driver, err error, key string) error {
 
 	return err
 }
+
+// Wrap puts a layer between the bucket and its driver, such as encryption.
+// Call it before the bucket is used.
+func (b *Bucket) Wrap(wrap func(Driver) Driver) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.drv = wrap(b.drv)
+}

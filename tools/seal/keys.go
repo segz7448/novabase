@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -121,4 +122,45 @@ func (l *LocalKeys) Unwrap(_ context.Context, keyID string, wrapped, header []by
 		return nil, ErrDamaged
 	}
 	return key, nil
+}
+
+// LoadKeys reads a comma separated list of key files into a ring.
+func LoadKeys(paths []string) (*LocalKeys, error) {
+	var keys [][]byte
+	defer func() {
+		for _, k := range keys {
+			clear(k)
+		}
+	}()
+	for _, path := range paths {
+		key, err := ReadKeyFile(path)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return NewLocalKeys(keys...)
+}
+
+// SplitPaths turns the value of a key file setting into paths.
+func SplitPaths(value string) (out []string) {
+	for _, p := range strings.Split(value, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Within reports whether path is dir or lies below it, following links.
+func Within(path, dir string) bool {
+	resolve := func(p string) string {
+		p, _ = filepath.Abs(p)
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	rel, err := filepath.Rel(resolve(dir), resolve(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -121,6 +121,11 @@ func NewLocal(dirPath string) (*System, error) {
 	return &System{ctx: ctx, bucket: blob.NewBucket(drv)}, nil
 }
 
+// WrapDriver puts a layer between the filesystem and its storage.
+func (s *System) WrapDriver(wrap func(blob.Driver) blob.Driver) {
+	s.bucket.Wrap(wrap)
+}
+
 // SetContext assigns the specified context to the current filesystem.
 func (s *System) SetContext(ctx context.Context) {
 	s.ctx = ctx

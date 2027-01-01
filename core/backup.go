@@ -13,6 +13,10 @@ import (
 
 const (
 	StoreKeyActiveBackup = "@activeBackup"
+
+	// StoreKeyFilesystemWrapper holds an optional func(blob.Driver) blob.Driver
+	// that NewFilesystem puts over the storage driver, such as encryption.
+	StoreKeyFilesystemWrapper = "@filesystemWrapper"
 )
 
 // generateBackupName generates a new backup name based on the app name and current date.

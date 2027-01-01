@@ -259,22 +259,20 @@ func ReadHeader(r io.Reader) (*Header, error) {
 	return h, nil
 }
 
-type reader struct {
-	r      *bufio.Reader
+// ChunkSize is how much plaintext each chunk of a sealed file holds.
+const ChunkSize = chunkSize
+
+const tagSize = 16 // of every algorithm in format 1
+
+// Opener reads a sealed file from any chunk, for ranged reads.
+type Opener struct {
 	aead   cipher.AEAD
 	header []byte
-	buf    []byte
-	plain  []byte
-	n      uint64
-	done   bool
-	err    error
 }
 
-// NewReader decrypts a sealed stream. Each byte it returns is authenticated,
-// but only reaching io.EOF shows that the file is whole: use nothing before it.
-func NewReader(ctx context.Context, r io.Reader, keys Wrapper) (io.Reader, error) {
-	br := bufio.NewReaderSize(r, chunkSize+64)
-	h, err := ReadHeader(br)
+// OpenHeader consumes the header from r and unwraps the file's data key.
+func OpenHeader(ctx context.Context, r io.Reader, keys Wrapper) (*Opener, error) {
+	h, err := ReadHeader(r)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +288,57 @@ func NewReader(ctx context.Context, r io.Reader, keys Wrapper) (io.Reader, error
 	if err != nil {
 		return nil, err
 	}
-	return &reader{r: br, aead: aead, header: h.raw, buf: make([]byte, chunkSize+aead.Overhead())}, nil
+	return &Opener{aead: aead, header: h.raw}, nil
+}
+
+// Offset is where a chunk starts in the sealed file.
+func (o *Opener) Offset(chunk int64) int64 {
+	return int64(len(o.header)) + chunk*(chunkSize+tagSize)
+}
+
+// PlainSize is the size of the content of a sealed file of the given size.
+// It is authenticated only by reading the final chunk.
+func (o *Opener) PlainSize(sealedSize int64) (int64, error) {
+	body := sealedSize - int64(len(o.header))
+	full, rest := body/(chunkSize+tagSize), body%(chunkSize+tagSize)
+	if body < tagSize || (rest > 0 && rest < tagSize) {
+		return 0, ErrDamaged
+	}
+	if rest > 0 {
+		rest -= tagSize
+	}
+	return full*chunkSize + rest, nil
+}
+
+// From decrypts r, which starts at Offset(chunk) and runs to the end of the file.
+func (o *Opener) From(r io.Reader, chunk int64) io.Reader {
+	br, ok := r.(*bufio.Reader)
+	if !ok {
+		br = bufio.NewReaderSize(r, 4096)
+	}
+	return &reader{r: br, aead: o.aead, header: o.header, n: uint64(chunk), buf: make([]byte, chunkSize+tagSize)}
+}
+
+type reader struct {
+	r      *bufio.Reader
+	aead   cipher.AEAD
+	header []byte
+	buf    []byte
+	plain  []byte
+	n      uint64
+	done   bool
+	err    error
+}
+
+// NewReader decrypts a sealed stream. Each byte it returns is authenticated,
+// but only reaching io.EOF shows that the file is whole: use nothing before it.
+func NewReader(ctx context.Context, r io.Reader, keys Wrapper) (io.Reader, error) {
+	br := bufio.NewReaderSize(r, 4096)
+	o, err := OpenHeader(ctx, br, keys)
+	if err != nil {
+		return nil, err
+	}
+	return o.From(br, 0), nil
 }
 
 func (s *reader) Read(p []byte) (int, error) {

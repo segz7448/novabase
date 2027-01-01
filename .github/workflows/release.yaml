@@ -66,6 +66,7 @@ jobs:
           python3 examples/local-testing/reactive_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/angular_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/backup_encryption_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/file_encryption_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/recovery_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/install_update_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/webhook_smoke.py "$RUNNER_TEMP/novabase-integration"
