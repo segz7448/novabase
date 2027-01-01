@@ -133,6 +133,12 @@ export const SECTIONS = [
         hint: "App firewall, simulator, service tokens and API discovery",
     },
     {
+        id: "replication-health",
+        label: "Replication health",
+        icon: "ri-git-merge-line",
+        hint: "Elected hub, write queue and replica lag",
+    },
+    {
         id: "request-traces",
         label: "Request traces",
         icon: "ri-route-line",
@@ -216,6 +222,7 @@ export const GROUPS = [
         name: "Operate",
         ids: [
             "observability",
+            "replication-health",
             "live-telemetry",
             "native-guards",
             "crash-reports",

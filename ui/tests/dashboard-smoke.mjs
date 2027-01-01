@@ -218,6 +218,42 @@ try {
         await desktop.getByRole("button", { name: "Find a page" }).evaluate(el => el === document.activeElement),
         true,
     );
+    const replicationPath = "**/api/novabase/instance-sync/v1/admin/health";
+    const healthFixture = {
+        sampledAt: new Date().toISOString(),
+        slot: 0,
+        role: "hub",
+        observedLeaderSlot: 0,
+        local: { appliedPosition: 80, durablePosition: 80, queuedWriteWindows: 0 },
+        relay: { head: 81, discardedThrough: 47 },
+        replicas: [
+            { slot: 0, voter: true, confirmedPosition: 80, framesBehind: 1, holdsHistory: false },
+            { slot: 1, voter: true, confirmedPosition: 81, framesBehind: 0, holdsHistory: false },
+            { slot: 2, voter: true, confirmedPosition: 81, framesBehind: 0, holdsHistory: false },
+            { slot: 3, voter: false, confirmedPosition: 47, framesBehind: 34, holdsHistory: true },
+        ],
+    };
+    await go(desktop, "#/studio/replication-health");
+    await desktop.getByText("Elected instance replication is not enabled here.").waitFor();
+    await desktop.route(replicationPath, route => route.fulfill({ json: healthFixture }));
+    await desktop.getByRole("button", { name: "Refresh positions" }).click();
+    await desktop.getByText(/34 frames behind/).waitFor();
+    await desktop.getByText("Keeps the oldest unconfirmed frames.").waitFor();
+    await width(desktop, "replication health");
+    await screen(desktop, "replication-health");
+    await desktop.unroute(replicationPath);
+    await desktop.route(replicationPath, route =>
+        route.fulfill({
+            json: { ...healthFixture, slot: 3, role: "writer", observedLeaderSlot: null, relay: null },
+        }));
+    await desktop.getByRole("button", { name: "Refresh positions" }).click();
+    await desktop.getByText(/Open Studio on a voter/).waitFor();
+    await desktop.unroute(replicationPath);
+    await desktop.route(replicationPath, route => route.fulfill({ status: 503, json: {} }));
+    await desktop.getByRole("button", { name: "Refresh positions" }).click();
+    await desktop.getByText("Could not load replication positions. Try refreshing.").waitFor();
+    assert.equal(await desktop.getByText("Group positions", { exact: true }).count(), 0);
+    await desktop.unroute(replicationPath);
     assert.equal(new Set(GROUPS.flatMap(x => x.ids)).size, SECTIONS.length);
     for (const palette of ["Light", "Dark"]) {
         const scheme = palette.toLowerCase();
@@ -504,6 +540,14 @@ try {
     await mobile.locator("#login_pass").fill(pass);
     await mobile.locator("form.auth-with-password-form button.next").click();
     await mobile.locator(".dashboard-header").waitFor();
+    await mobile.route(replicationPath, route => route.fulfill({ json: healthFixture }));
+    await go(mobile, "#/studio/replication-health");
+    await mobile.getByText(/34 frames behind/).waitFor();
+    await width(mobile, "replication health mobile");
+    await screen(mobile, "replication-health-mobile");
+    await mobile.getByText(/34 frames behind/).scrollIntoViewIfNeeded();
+    await screen(mobile, "replication-health-mobile-lag");
+    await mobile.unroute(replicationPath);
     await go(mobile, "#/studio/web-push");
     await mobile.getByRole("button", { name: "Open project", exact: true }).click();
     await mobile.getByRole("heading", { name: "Add an app", exact: true }).waitFor();

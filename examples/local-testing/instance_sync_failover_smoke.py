@@ -149,6 +149,15 @@ def main():
                 return observed[0] if observed and observed[0] is not None and observed[0] not in excluded and len(set(observed))==1 else None
             wait(lambda:leader() is not None,'initial hub not elected')
             old=leader()
+            health='/api/novabase/instance-sync/v1/admin/health'
+            def status(i): return call(i,'GET',health,token=token[i])
+            try: call(old,'GET',health)
+            except urllib.error.HTTPError as e: assert e.code in (401,403),e.code
+            else: raise AssertionError('anonymous client read health')
+            initial=status(old)
+            assert initial['role']=='hub' and initial['observedLeaderSlot']==old, initial
+            assert initial['local']['queuedWriteWindows']==0, initial
+            assert status(3)['role']=='writer' and status(3)['relay'] is None
             call(3,'PATCH',path,{'field3':'before outage'},token[3])
             def value(i,key):return call(i,'GET',path,token=token[i])[key]
             wait(lambda:all(value(i,'field3')=='before outage' for i in range(count)), 'first hub did not deliver')
@@ -231,9 +240,15 @@ def main():
             wait(lambda:all(value(i,'field1')=='away 19' for i in range(3)), 'voters stalled while a writer was away')
             floor,head,frames,_=relay(0)
             assert frames==head-floor and frames>=15, ('dropped frames an offline writer needs',relay(0))
+            held_view=status(0)
+            held_writer=next(x for x in held_view['replicas'] if x['slot']==3)
+            assert held_writer['framesBehind']>=15 and held_writer['holdsHistory'] and not held_writer['voter'], held_writer
+            assert held_view['relay']['head']-held_writer['confirmedPosition']==held_writer['framesBehind']
+            assert held_view['local']['appliedPosition']>=held_view['local']['durablePosition']
             token[3]=start(3,True)
             wait(lambda:value(3,'field1')=='away 19', 'returning writer did not catch up')
             wait(lambda:all(relay(i)[0]>held and relay(i)[2]<32 for i in range(3)), 'cleanup did not resume')
+            wait(lambda:next(x for x in status(0)['replicas'] if x['slot']==3)['framesBehind']==0,'health did not reflect catch-up')
             get_file=f'/api/files/{collection["id"]}/{record["id"]}/{filename}'
             assert all(request(i,'GET',get_file,token=token[i])==b'attachment through elected hub' for i in range(count))
             with sqlite3.connect(data[3]/'data.db',timeout=2) as db:

@@ -345,27 +345,39 @@ func (n *Node) Next(after int64) (*Frame, error) {
 
 // Relay describes what this voter still holds for the group.
 type Relay struct {
-	Head      int64   `json:"head"`
-	Discarded int64   `json:"discardedThrough"`
-	Confirmed []int64 `json:"confirmedBySlot"`
+	Head           int64   `json:"head"`
+	Discarded      int64   `json:"discardedThrough"`
+	Confirmed      []int64 `json:"confirmedBySlot"`
+	ConfirmedFloor int64   `json:"confirmedFloor"`
 }
 
 func (n *Node) Relay() (out Relay, err error) {
-	if err = n.store.pool.NewQuery(`SELECT head,floor FROM _nb_instance_raft_progress WHERE id=1`).Row(&out.Head, &out.Discarded); err != nil {
-		return out, err
-	}
 	var rows []struct {
+		Head     int64 `db:"head"`
+		Floor    int64 `db:"floor"`
 		Slot     int   `db:"slot"`
 		Position int64 `db:"position"`
 	}
-	if err = n.store.pool.NewQuery(`SELECT slot,position FROM _nb_instance_raft_receipts ORDER BY slot`).All(&rows); err != nil {
+	// One statement gives every counter the same SQLite read snapshot,
+	// including membership and receipts changing while the page loads.
+	if err = n.store.pool.NewQuery(`SELECT p.head,p.floor,coalesce(r.slot,-1) AS slot,coalesce(r.position,-1) AS position
+		FROM _nb_instance_raft_progress p LEFT JOIN _nb_instance_raft_receipts r ON true WHERE p.id=1 ORDER BY r.slot`).All(&rows); err != nil {
 		return out, err
 	}
+	if len(rows) == 0 {
+		return out, errors.New("relay progress missing")
+	}
+	out.Head, out.Discarded = rows[0].Head, rows[0].Floor
+	out.ConfirmedFloor = out.Head
 	for _, r := range rows {
+		if r.Slot < 0 {
+			continue
+		}
 		for len(out.Confirmed) < r.Slot {
 			out.Confirmed = append(out.Confirmed, -1) // no member in this slot
 		}
 		out.Confirmed = append(out.Confirmed, r.Position)
+		out.ConfirmedFloor = min(out.ConfirmedFloor, r.Position)
 	}
 	return out, nil
 }

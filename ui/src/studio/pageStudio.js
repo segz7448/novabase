@@ -32,6 +32,7 @@ import { realSpeed } from "@/studio/realSpeed";
 import { foregroundAdmin, liveTelemetryAdmin, localTriggersAdmin } from "@/studio/realtimeAdmin";
 import { realtimeViewer } from "@/studio/realtimeViewer";
 import { remoteConfig } from "@/studio/remoteConfig";
+import { replicationHealth } from "@/studio/replicationHealth";
 import { requestPolicy } from "@/studio/requestPolicy";
 import { requestTraces } from "@/studio/requestTraces";
 import { revisions } from "@/studio/revisions";
@@ -121,6 +122,8 @@ export function pageStudio(route) {
         ? promptRegressions()
         : section.id == "request-policy"
         ? requestPolicy()
+        : section.id == "replication-health"
+        ? replicationHealth()
         : section.id == "request-traces"
         ? requestTraces()
         : section.id == "sqlite-advisor"

@@ -90,6 +90,12 @@ voters have stored it, so a hub failure does not lose acknowledged changes.
   /api/novabase/instance-sync/v1/admin/election`: the observed hub slot, this
   instance's applied position and, on voters, the feed head, what has been
   discarded and the position each slot has confirmed.
+  In Studio, open **Operate > Replication health** for the queued write
+  windows, local positions and each slot's lag. The page loads on open and
+  when you select **Refresh positions**; it does not ping replicas. A writer
+  only shows its own state. On a voter, `/api/novabase/instance-sync/v1/admin/health`
+  reports that voter's latest known positions. A stalled slot can hold back
+  cleanup even when the other slots are caught up.
 - **Timing.** Election normally takes a few seconds and writers retry within
   about three seconds. This has been tested on one machine, not across regions.
 - **Distance.** Far-apart voters were simulated on one machine by delaying every

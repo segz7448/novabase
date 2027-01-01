@@ -1746,3 +1746,13 @@ select.studio-input { width: auto; }
     .studio-workbench :is(input, select, textarea) { max-width: 100%; }
     .studio-workbench .studio-toolbar > * { min-width: 0; }
 }
+
+.studio-replication-positions h4 { margin: 18px 0 8px; }
+.studio-replication-positions .studio-monitor-card h4 { margin: 0 0 6px; }
+.studio-replication-positions .studio-monitor-card p { margin: 0; }
+.studio-replication-positions .studio-monitor-list { margin-top: 12px; }
+
+.studio-workbench .studio-replication-health { padding: clamp(12px, 2vw, 20px); }
+.studio-replication-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.studio-replication-toolbar .btn { width: auto; }
+.studio-replication-toolbar .studio-settings-status { width: auto; min-height: 0; margin: 0; text-align: left; }
