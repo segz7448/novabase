@@ -26,6 +26,8 @@ import (
 
 const defaultCSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:* https://tile.openstreetmap.org data: blob:; connect-src 'self' http://127.0.0.1:* https://nominatim.openstreetmap.org; script-src 'self' http://127.0.0.1:*; frame-ancestors 'none'"
 
+const localDBWorker = "novabase/local-db-worker.mjs"
+
 // ServeConfig defines a configuration struct for apis.Serve().
 type ServeConfig struct {
 	// ShowStartBanner indicates whether to show or hide the server start console message.
@@ -123,7 +125,12 @@ func Serve(app core.App, config ServeConfig) error {
 				}
 
 				if e.Response.Header().Get("Content-Security-Policy") == "" {
-					e.Response.Header().Set("Content-Security-Policy", defaultCSP)
+					csp := defaultCSP
+					// Only the local database worker may compile WebAssembly.
+					if e.Request.PathValue(StaticWildcardParam) == localDBWorker {
+						csp = strings.Replace(csp, "script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", 1)
+					}
+					e.Response.Header().Set("Content-Security-Policy", csp)
 				}
 
 				return e.Next()

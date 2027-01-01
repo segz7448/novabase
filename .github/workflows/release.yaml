@@ -202,6 +202,8 @@ jobs:
           GOMAXPROCS: "1"
           NOVABASE_ANDROID: "1"
         run: python3 examples/local-testing/calls_browser.py "$RUNNER_TEMP/novabase-browser-integration"
+      - name: Browser database integration
+        run: node ui/tests/local-db-smoke.mjs "$RUNNER_TEMP/novabase-browser-integration"
       - name: Studio browser integration
         run: node ui/tests/dashboard-smoke.mjs "$RUNNER_TEMP/novabase-browser-integration"
       - name: Realtime upgrades browser and restart integration

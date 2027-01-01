@@ -1,0 +1,4 @@
+
+# Vendored SQLite build, kept byte for byte.
+ui/public/novabase/sqlite/* -text
+ui/dist/novabase/sqlite/* -text
