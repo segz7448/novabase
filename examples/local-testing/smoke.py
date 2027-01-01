@@ -452,6 +452,54 @@ def verify_notifications(server, admin):
     print("PASS monitor notifications: real HTTP 503, one firing and one recovery per monitor, ACK and terminal failure in history, and no external destination")
 
 
+def verify_response_cache(server, admin):
+    def read(path, headers=None):
+        request = Request(f"http://{HOST}:{server.port}{path}", headers=headers or {})
+        try:
+            response = urlopen(request, timeout=6)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.status, response.headers.get("X-NovaBase-Cache"), response.read()
+
+    def create(name, rule, kind="base"):
+        server.request("POST", "/api/collections", {"name": name, "type": kind,
+            "fields": [{"name": "value", "type": "text"}], "listRule": rule, "viewRule": rule}, token=admin)
+        body = {"value": "fixture-value"}
+        record = server.request("POST", f"/api/collections/{name}/records", body, token=admin)
+        return f"/api/collections/{name}/records", f"/api/collections/{name}/records/{record['id']}"
+
+    public = create("cache_public", "")
+    for path in public:
+        expect(b"fixture-value" in read(path)[2], "public read failed")
+        expect(read(path)[1] == "hit", "public read was not served from the cache")
+        expect(read(path, {"X-Smoke-Block": "1"})[0] == 403, "a cached response skipped app middleware")
+
+    # every caller after an allowed one, for each way a rule can depend on the request
+    keyed = {
+        "cache_header": '@request.headers.x_share_key = "s3cret"',
+        "cache_mixed": 'value = "x" || @request.headers.x_share_key = "s3cret"',
+        "cache_collection": '@collection.cache_public.value ?= @request.headers.x_share_key || @request.headers.x_share_key = "s3cret"',
+    }
+    for name, rule in keyed.items():
+        for path in create(name, rule):
+            for query in ("", "?fields=id,value", "?etag=1"):
+                for _ in range(2):
+                    allowed = read(path + query, {"X-Share-Key": "s3cret"})
+                    expect(allowed[0] == 200 and b"fixture-value" in allowed[2], "allowed read failed")
+                    for headers in ({}, {"X-Share-Key": "wrong"}, {"Authorization": "not-a-token"}):
+                        expect(b"fixture-value" not in read(path + query, headers)[2], f"{name}: another caller got the cached record")
+
+    # the handler's rate limit still counts answers served from the cache
+    limits = server.request("GET", "/api/settings", token=admin)["rateLimits"]
+    server.request("PATCH", "/api/settings", {"rateLimits": {"enabled": True,
+        "rules": [{"label": "cache_public:list", "maxRequests": 3, "duration": 60}]}}, token=admin)
+    statuses = [read(public[0] + "?page=1")[0] for _ in range(5)]
+    server.request("PATCH", "/api/settings", {"rateLimits": limits}, token=admin)
+    expect(statuses == [200, 200, 200, 429, 429], f"cached reads escaped the rate limit: {statuses}")
+    print("PASS response cache keeps request rules, app middleware and rate limits in force")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="path to the NOVABASE binary built from ./examples/base")
@@ -464,7 +512,7 @@ def main():
         hooks, migrations, functions = (root / name for name in ("hooks", "migrations", "functions"))
         for directory in (hooks, migrations, functions):
             directory.mkdir()
-        (hooks / "fixture.pb.js").write_text('routerAdd("GET", "/nb-smoke-503", (e) => e.json(503, { fixture: true }));\n')
+        (hooks / "fixture.pb.js").write_text('routerAdd("GET", "/nb-smoke-503", (e) => e.json(503, { fixture: true }));\nrouterUse((e) => e.request.header.get("X-Smoke-Block") ? e.json(403, {}) : e.next());\n')
         options = ["--dir", str(data), "--hooksDir", str(hooks), "--migrationsDir", str(migrations), "--functionsDir", str(functions), "--hooksWatch=false"]
         setup = subprocess.run([str(binary), "superuser", "upsert", email, password, *options], cwd=root, capture_output=True)
         expect(setup.returncode == 0, "failed to initialize the temporary test instance")
@@ -495,6 +543,7 @@ def main():
                 verify_retry_publish(server, admin)
                 verify_flags(server, admin, accounts)
                 verify_notifications(server, admin)
+                verify_response_cache(server, admin)
             finally:
                 if process.poll() is None:
                     process.terminate()

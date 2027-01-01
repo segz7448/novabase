@@ -430,3 +430,9 @@ func (l *rateClient) consume() bool {
 
 	return false
 }
+
+// CheckRecordReadRateLimit applies the "list" or "view" rate limit that the
+// records handlers enforce themselves, for a response served without them.
+func CheckRecordReadRateLimit(e *core.RequestEvent, collection *core.Collection, action string) error {
+	return checkCollectionRateLimit(e, collection, action)
+}

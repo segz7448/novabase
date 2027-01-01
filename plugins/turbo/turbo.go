@@ -152,7 +152,9 @@ func MustRegister(app core.App) {
 
 	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
 		Func: func(e *core.ServeEvent) error {
-			e.Router.Bind(&hook.Handler[*core.RequestEvent]{Id: "novabaseTurboCache", Priority: -500, Func: c.middleware})
+			// last of the global middlewares, so a hit never skips one that an
+			// app added to check or reject requests
+			e.Router.Bind(&hook.Handler[*core.RequestEvent]{Id: "novabaseTurboCache", Priority: 1 << 30, Func: c.middleware})
 			return e.Next()
 		},
 	})
@@ -180,24 +182,21 @@ func cacheable(r *http.Request) bool {
 }
 
 func (c *cache) key(e *core.RequestEvent) string {
-	var b strings.Builder
-	b.WriteString(e.Request.URL.Path)
-	b.WriteByte('?')
-	b.WriteString(e.Request.URL.RawQuery)
-	b.WriteByte('|')
+	authCollection, authId, apiKey := "", "", ""
 	if e.Auth != nil {
-		b.WriteString(e.Auth.Collection().Id)
-		b.WriteByte(':')
-		b.WriteString(e.Auth.Id)
+		authCollection, authId = e.Auth.Collection().Id, e.Auth.Id
 	}
-	b.WriteByte('|')
 	if k, ok := e.Get("novabaseApiKey").(*core.Record); ok && k != nil {
-		b.WriteString(k.Id)
+		apiKey = k.Id
 	}
-	b.WriteByte('|')
-	b.WriteString(e.Request.Header.Get("Accept-Encoding"))
-	b.WriteByte('|')
-	b.WriteString(e.Request.Header.Get("Origin"))
+	// each part is length prefixed, so no value can pass for its neighbour
+	var b strings.Builder
+	for _, part := range [...]string{e.Request.URL.Path, e.Request.URL.RawQuery, authCollection, authId, apiKey,
+		e.Request.Header.Get("Accept-Encoding"), e.Request.Header.Get("Origin")} {
+		b.WriteString(strconv.Itoa(len(part)))
+		b.WriteByte(':')
+		b.WriteString(part)
+	}
 	return b.String()
 }
 
@@ -242,6 +241,10 @@ func (c *cache) middleware(e *core.RequestEvent) error {
 	if apis.IsSharedResponseCacheDisabled(e.Request) || !cacheable(e.Request) || e.Request.Header.Get("Cache-Control") == "no-cache" || e.Request.Header.Get("Cache-Control") == "no-store" {
 		return e.Next()
 	}
+	collection, action, ok := sharable(e)
+	if !ok {
+		return e.Next()
+	}
 	key := c.key(e)
 	gen := c.gen.Load()
 
@@ -249,6 +252,10 @@ func (c *cache) middleware(e *core.RequestEvent) error {
 	en := c.m[key]
 	c.mu.RUnlock()
 	if en != nil && en.gen == gen && time.Now().Before(en.expires) {
+		// the handler is skipped, its rate limit must not be
+		if err := apis.CheckRecordReadRateLimit(e, collection, action); err != nil {
+			return err
+		}
 		c.hits.Add(1)
 		h := e.Response.Header()
 		for k, v := range en.header {
@@ -269,6 +276,10 @@ func (c *cache) middleware(e *core.RequestEvent) error {
 	en = c.m[key]
 	c.mu.RUnlock()
 	if en != nil && en.gen == c.gen.Load() && time.Now().Before(en.expires) {
+		// the handler is skipped, its rate limit must not be
+		if err := apis.CheckRecordReadRateLimit(e, collection, action); err != nil {
+			return err
+		}
 		c.hits.Add(1)
 		h := e.Response.Header()
 		for k, v := range en.header {
