@@ -37,7 +37,12 @@ type Spec struct {
 }
 
 func Register(app core.App, root *cobra.Command) {
-	core.AddSchemaGuard(app, core.SchemaGuard{Before: ensureNoViews})
+	app.OnCollectionUpdateExecute().BindFunc(func(e *core.CollectionEvent) error {
+		if err := keepViewSources(e.App, e.Collection); err != nil {
+			return err
+		}
+		return e.Next()
+	})
 	app.OnCollectionDeleteExecute().BindFunc(func(e *core.CollectionEvent) error {
 		if err := ensureNoViews(e.App, e.Collection); err != nil {
 			return err
@@ -75,6 +80,31 @@ func ensureNoViews(app core.App, col *core.Collection) error {
 	}
 	if active != 0 {
 		return errors.New("drop this collection's materialized views before editing its schema or deleting it")
+	}
+	return nil
+}
+
+// keepViewSources allows rule, index and unrelated field edits, and refuses
+// only changes that would move what a view's triggers read.
+func keepViewSources(app core.App, next *core.Collection) error {
+	if !app.HasTable(registry) {
+		return nil
+	}
+	var rows []struct {
+		Field string `db:"group_field"`
+	}
+	if err := app.DB().NewQuery(`SELECT group_field FROM _nb_incremental_views WHERE collection_id={:c}`).Bind(dbx.Params{"c": next.Id}).All(&rows); err != nil || len(rows) == 0 {
+		return err
+	}
+	old, err := app.FindCollectionByNameOrId(next.Id)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		a, b := old.Fields.GetByName(r.Field), next.Fields.GetByName(r.Field)
+		if old.Name != next.Name || a == nil || b == nil || a.GetId() != b.GetId() || a.Type() != b.Type() || a.ColumnType(app) != b.ColumnType(app) {
+			return errors.New("drop this collection's materialized views before renaming it or changing a group field")
+		}
 	}
 	return nil
 }

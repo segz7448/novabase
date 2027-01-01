@@ -110,3 +110,59 @@ func TestMaterializedCountTracksWritesAndRollback(t *testing.T) {
 		t.Fatal("dropped view remains readable")
 	}
 }
+
+func TestViewAllowsUnrelatedCollectionEdits(t *testing.T) {
+	app, err := tests.NewTestApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Cleanup()
+	Register(app, &cobra.Command{})
+	c := core.NewBaseCollection("edit_while_viewed")
+	c.Fields.Add(&core.TextField{Name: "status"})
+	if err = app.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Create(context.Background(), app, "edits", c.Id, "status"); err != nil {
+		t.Fatal(err)
+	}
+	rule := ""
+	c.ListRule = &rule
+	if err = app.Save(c); err != nil {
+		t.Fatalf("access rule change refused: %v", err)
+	}
+	c.Fields.Add(&core.TextField{Name: "note"})
+	if err = app.Save(c); err != nil {
+		t.Fatalf("unrelated field refused: %v", err)
+	}
+	c.Fields.GetByName("note").(*core.TextField).Name = "memo"
+	if err = app.Save(c); err != nil {
+		t.Fatalf("unrelated rename refused: %v", err)
+	}
+	c.Fields.RemoveByName("memo")
+	if err = app.Save(c); err != nil {
+		t.Fatalf("unrelated removal refused: %v", err)
+	}
+	record := core.NewRecord(c)
+	record.Set("status", "still counted")
+	if err = app.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err = app.DB().NewQuery("SELECT n FROM _nb_iv_edits WHERE group_key='still counted'").Row(&n); err != nil || n != 1 {
+		t.Fatalf("view stopped following writes: %d %v", n, err)
+	}
+	for name, change := range map[string]func(*core.Collection){
+		"group rename":      func(x *core.Collection) { x.Fields.GetByName("status").(*core.TextField).Name = "state" },
+		"collection rename": func(x *core.Collection) { x.Name = "renamed_while_viewed" },
+	} {
+		x, err := app.FindCollectionByNameOrId(c.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(x)
+		if err = app.Save(x); err == nil {
+			t.Fatalf("%s allowed", name)
+		}
+	}
+}
