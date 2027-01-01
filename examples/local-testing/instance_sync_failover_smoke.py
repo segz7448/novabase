@@ -164,6 +164,8 @@ def main():
                 refused(401,0,method,endpoint,bearer='Bearer '+'x'*43)
             refused(401,0,'GET','1/feed?after=0',bearer=good)  # another writer's slot
             refused(403,0,'POST','3/raft',b'',good)            # non-voter cannot vote
+            voter='Bearer '+env['NB_TEST_1_0']
+            refused(400,0,'POST','1/raft',b'\x00\x00\x00\x09abc',voter)  # truncated batch
             refused(400,0,'GET','3/feed?after=-1',bearer=good)
             hub=next(i for i in range(3) if i==old)
             link='Bearer '+env[f'NB_TEST_3_{hub}']

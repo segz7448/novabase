@@ -155,8 +155,6 @@ func (n *Node) Step(ctx context.Context, m *pb.Message) error {
 		return ErrNotLeader
 	case n.input <- m:
 		return nil
-	default:
-		return errors.New("voter busy")
 	}
 }
 
@@ -337,6 +335,55 @@ func (n *Node) Relay() (out Relay, err error) {
 			out.Confirmed = append(out.Confirmed, -1) // no member in this slot
 		}
 		out.Confirmed = append(out.Confirmed, r.Position)
+	}
+	return out, nil
+}
+
+const (
+	batchFrames = 64
+	batchBytes  = 8 << 20
+)
+
+// Batch returns the committed frames that follow after, oldest first. A distant
+// copy gets many per round trip. One oversized frame still travels alone.
+func (n *Node) Batch(after int64) ([]*Frame, error) {
+	rows, err := n.store.pool.NewQuery(`SELECT position,member,window FROM _nb_instance_raft_feed WHERE position>{:a} ORDER BY position LIMIT {:l}`).
+		Bind(dbx.Params{"a": after, "l": batchFrames}).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Frame
+	size := 0
+	for rows.Next() {
+		var f Frame
+		var member bool
+		var raw []byte
+		if err := rows.Scan(&f.Position, &member, &raw); err != nil {
+			return nil, err
+		}
+		size += len(raw)
+		if f.Position != after+1+int64(len(out)) || len(out) > 0 && size > batchBytes {
+			break
+		}
+		if member {
+			f.Member = &pair.MemberChange{}
+			err = json.Unmarshal(raw, f.Member)
+		} else {
+			err = json.Unmarshal(raw, &f.Window)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, &f)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		// Tell "nothing new" apart from "already discarded".
+		_, err := n.Next(after)
+		return nil, err
 	}
 	return out, nil
 }

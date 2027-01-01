@@ -91,6 +91,12 @@ voters have stored it, so a hub failure does not lose acknowledged changes.
   discarded and the position each slot has confirmed.
 - **Timing.** Election normally takes a few seconds and writers retry within
   about three seconds. This has been tested on one machine, not across regions.
+- **Distance.** Far-apart voters were simulated on one machine by delaying every
+  link 150 ms each way. The hub stayed put under steady writes, a replacement
+  was agreed within a few seconds and the backlog cleared within seconds of the
+  last write. Each confirmed change needs round trips to the hub and to a second
+  voter, so distant writers lag more. Real wide-area links, packet loss and
+  longer delays have not been tested.
 
 ### Add or remove a member
 

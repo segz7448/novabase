@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -70,7 +71,7 @@ func newFailoverRuntime(p *plugin, transport http.RoundTripper) (*failoverRuntim
 		if _, err := wire.NewHubSender(l.Origin, p.config.Slot, func() string { return out }, transport); err != nil {
 			return nil, err
 		}
-		f.links[slot] = failoverLink{origin: strings.TrimSuffix(l.Origin, "/"), in: l.InboundTokenEnv, out: l.OutboundTokenEnv, messages: make(chan []byte, 16)}
+		f.links[slot] = failoverLink{origin: strings.TrimSuffix(l.Origin, "/"), in: l.InboundTokenEnv, out: l.OutboundTokenEnv, messages: make(chan []byte, 64)}
 	}
 	return f, nil
 }
@@ -180,21 +181,33 @@ func (f *failoverRuntime) raft(e *core.RequestEvent) error {
 	if n == nil {
 		return e.Error(http.StatusServiceUnavailable, "Voter not ready.", nil)
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(e.Response, e.Request.Body, raftBodyLimit))
+	body, err := io.ReadAll(http.MaxBytesReader(e.Response, e.Request.Body, raftBodyLimit))
 	if err != nil {
 		return e.BadRequestError("Invalid election message size.", nil)
 	}
-	var m pb.Message
-	if err := proto.Unmarshal(raw, &m); err != nil || m.GetFrom() != uint64(slot)+1 || m.GetTo() != uint64(f.p.config.Slot)+1 {
-		return e.BadRequestError("Invalid election message.", nil)
+	// Validate the whole batch before acting on any of it.
+	var batch []*pb.Message
+	for len(body) > 0 {
+		if len(body) < 4 || uint64(binary.BigEndian.Uint32(body)) > uint64(len(body)-4) {
+			return e.BadRequestError("Invalid election message.", nil)
+		}
+		size := int(binary.BigEndian.Uint32(body))
+		m := &pb.Message{}
+		if err := proto.Unmarshal(body[4:4+size], m); err != nil || m.GetFrom() != uint64(slot)+1 || m.GetTo() != uint64(f.p.config.Slot)+1 {
+			return e.BadRequestError("Invalid election message.", nil)
+		}
+		switch m.GetType() {
+		case pb.MsgApp, pb.MsgAppResp, pb.MsgVote, pb.MsgVoteResp, pb.MsgHeartbeat, pb.MsgHeartbeatResp, pb.MsgPreVote, pb.MsgPreVoteResp, pb.MsgSnap:
+		default:
+			return e.BadRequestError("Unsupported election message.", nil)
+		}
+		batch = append(batch, m)
+		body = body[4+size:]
 	}
-	switch m.GetType() {
-	case pb.MsgApp, pb.MsgAppResp, pb.MsgVote, pb.MsgVoteResp, pb.MsgHeartbeat, pb.MsgHeartbeatResp, pb.MsgPreVote, pb.MsgPreVoteResp, pb.MsgSnap:
-	default:
-		return e.BadRequestError("Unsupported election message.", nil)
-	}
-	if err := n.Step(e.Request.Context(), &m); err != nil {
-		return e.Error(http.StatusServiceUnavailable, "Voter busy.", nil)
+	for _, m := range batch {
+		if err := n.Step(e.Request.Context(), m); err != nil {
+			return e.Error(http.StatusServiceUnavailable, "Voter busy.", nil)
+		}
 	}
 	return e.NoContent(http.StatusNoContent)
 }
@@ -247,17 +260,17 @@ func (f *failoverRuntime) feed(e *core.RequestEvent) error {
 	if err != nil || after < 0 {
 		return e.BadRequestError("Invalid relay position.", nil)
 	}
-	frame, err := n.Next(after)
+	frames, err := n.Batch(after)
 	if errors.Is(err, elected.ErrCompacted) {
 		return e.Error(http.StatusGone, "This copy is older than the group; recover it and pair again.", nil)
 	}
 	if err != nil {
 		return e.Error(http.StatusServiceUnavailable, "Relay feed unavailable.", nil)
 	}
-	if frame == nil {
+	if len(frames) == 0 {
 		return e.NoContent(http.StatusNoContent)
 	}
-	return e.JSON(http.StatusOK, frame)
+	return e.JSON(http.StatusOK, feedBatch{frames})
 }
 
 type feedAck struct {
@@ -342,7 +355,7 @@ func (f *failoverRuntime) request(ctx context.Context, slot uint8, method, path 
 }
 
 func (f *failoverRuntime) send(to uint64, raw []byte) bool {
-	if to < 1 || to > voterCount || len(raw) > raftBodyLimit {
+	if to < 1 || to > voterCount || len(raw)+4 > raftBodyLimit {
 		return false
 	}
 	l, ok := f.links[uint8(to-1)]
@@ -358,19 +371,46 @@ func (f *failoverRuntime) send(to uint64, raw []byte) bool {
 }
 
 func (f *failoverRuntime) sender(ctx context.Context, slot uint8, in <-chan []byte) {
+	// Everything already queued travels in one request. Sending one message per
+	// round trip cannot keep up with a distant voter, and the queue then delays
+	// every commit.
+	var held []byte
 	for ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-			return
-		case raw := <-in:
-			c, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-			r, err := f.request(c, slot, http.MethodPost, "raft", raw, nil)
-			if err == nil {
-				r.Body.Close()
+		first := held
+		held = nil
+		if first == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case first = <-in:
 			}
-			cancel()
 		}
+		body := appendMessage(nil, first)
+	drain:
+		for {
+			select {
+			case next := <-in:
+				if len(body)+len(next)+4 > raftBodyLimit {
+					held = next
+					break drain
+				}
+				body = appendMessage(body, next)
+			default:
+				break drain
+			}
+		}
+		// Large appends over a long link need more than a heartbeat's time.
+		c, cancel := context.WithTimeout(ctx, 1500*time.Millisecond+time.Duration(len(body)>>20)*500*time.Millisecond)
+		r, err := f.request(c, slot, http.MethodPost, "raft", body, nil)
+		if err == nil {
+			r.Body.Close()
+		}
+		cancel()
 	}
+}
+
+func appendMessage(body, message []byte) []byte {
+	return append(binary.BigEndian.AppendUint32(body, uint32(len(message))), message...)
 }
 
 func (f *failoverRuntime) start() error {
@@ -406,7 +446,12 @@ func (f *failoverRuntime) start() error {
 		if n != nil {
 			for slot, l := range f.links {
 				if slot < voterCount {
-					run(func() { f.sender(ctx, slot, l.messages) })
+					// Several in flight, so a distant voter is not limited to one
+					// message per round trip and heartbeats are not queued behind
+					// appends. The election library tolerates reordering.
+					for range 4 {
+						run(func() { f.sender(ctx, slot, l.messages) })
+					}
 				}
 			}
 		}
@@ -455,7 +500,13 @@ func (f *failoverRuntime) push(ctx context.Context) error {
 	if err := f.p.pair.StagePending(f.p.app); err != nil {
 		return err
 	}
-	for range 4 {
+	// Applying other writers' frames splits local edits into more windows, and
+	// each takes a round trip to confirm. Drain them instead of pacing at a few
+	// per tick, or a distant writer falls steadily behind.
+	for range 32 {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		w, err := pair.Next(f.p.app)
 		if err != nil || w == nil {
 			return err
@@ -518,28 +569,37 @@ func (f *failoverRuntime) sendWindow(ctx context.Context, w pair.Window) error {
 	return elected.ErrNotLeader
 }
 
+type feedBatch struct {
+	Frames []*elected.Frame `json:"frames"`
+}
+
 func (f *failoverRuntime) pull(ctx context.Context) error {
 	// Every writer shares this one feed, so drain well past one tick's worth
 	// of submissions from a full group.
-	for range 64 {
+	for range 16 {
 		head, err := pair.FeedCursor(f.p.app)
 		if err != nil {
 			return err
 		}
-		frame, err := f.nextFrame(ctx, head)
-		if err != nil || frame == nil {
+		frames, err := f.nextFrames(ctx, head)
+		if err != nil || len(frames) == 0 {
 			return err
 		}
-		if err := f.p.pair.ApplyFed(ctx, f.p.app, frame.Position, frame.Window, frame.Member); err != nil {
-			return err
+		for _, frame := range frames {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err := f.p.pair.ApplyFed(ctx, f.p.app, frame.Position, frame.Window, frame.Member); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func (f *failoverRuntime) nextFrame(ctx context.Context, head int64) (*elected.Frame, error) {
+func (f *failoverRuntime) nextFrames(ctx context.Context, head int64) ([]*elected.Frame, error) {
 	if n := f.node.Load(); n != nil {
-		return n.Next(head)
+		return n.Batch(head)
 	}
 	found := false
 	for _, slot := range f.orderedVoters() {
@@ -547,16 +607,16 @@ func (f *failoverRuntime) nextFrame(ctx context.Context, head int64) (*elected.F
 		if err != nil {
 			continue
 		}
-		var frame elected.Frame
+		var batch feedBatch
 		if res.StatusCode == http.StatusOK {
-			err = decodeElected(io.LimitReader(res.Body, wire.Limit+1024), &frame)
+			err = decodeElected(io.LimitReader(res.Body, wire.Limit*2), &batch)
 		}
 		res.Body.Close()
 		if res.StatusCode == http.StatusNoContent {
 			found = true
 		}
-		if err == nil && frame.Position == head+1 {
-			return &frame, nil
+		if err == nil && len(batch.Frames) > 0 && batch.Frames[0].Position == head+1 {
+			return batch.Frames, nil
 		}
 	}
 	if found {

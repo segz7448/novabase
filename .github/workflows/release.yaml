@@ -58,6 +58,7 @@ jobs:
           python3 examples/local-testing/instance_sync_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/instance_sync_hub_smoke.py "$RUNNER_TEMP/novabase-integration" 8
           python3 examples/local-testing/instance_sync_failover_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/instance_sync_latency_smoke.py "$RUNNER_TEMP/novabase-integration" 150
           python3 examples/local-testing/recovery_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/install_update_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/webhook_smoke.py "$RUNNER_TEMP/novabase-integration"
