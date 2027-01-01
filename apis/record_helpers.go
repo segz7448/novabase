@@ -248,9 +248,31 @@ func checkMFA(e *core.RequestEvent, authRecord *core.Record, currentAuthMethod s
 		return "", e.BadRequestError("A different authentication method is required.", nil)
 	}
 
-	deleteMFA()
+	// two requests can both read the same MFA session but only one may use it
+	if err := consume(e.App, mfa, mfa.ProxyRecord()); errors.Is(err, errAlreadyUsed) {
+		return "", e.BadRequestError("Invalid or expired MFA session.", err)
+	} else if err != nil {
+		e.App.Logger().Warn("Failed to delete used MFA record", "error", err, "mfaId", mfa.Id)
+	}
 
 	return "", nil
+}
+
+var errAlreadyUsed = errors.New("already used by another request")
+
+// consume deletes a single use model, failing with errAlreadyUsed if it was
+// deleted since it was loaded.
+func consume(app core.App, model core.Model, record *core.Record) error {
+	record.GuardWrite(func(tx core.App) error {
+		_, err := tx.FindRecordById(record.Collection(), record.Id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errAlreadyUsed
+		}
+		return err
+	})
+	defer record.GuardWrite(nil)
+
+	return app.Delete(model)
 }
 
 // EnrichRecord parses the request context and enrich the provided record:

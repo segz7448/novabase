@@ -5,6 +5,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import random
 import secrets
 import socket
 import sqlite3
@@ -15,12 +16,24 @@ import time
 
 from passkeys_browser import ChromeSession, temporary_fixture
 from smoke import HOST, Instance, expect
-from workflows_smoke import free_port
 
 
 # Keep the fixture's listeners outside the relay range. In particular, an OS
 # ephemeral UDP port can land inside NovaBase's default relay range.
 RELAY_MIN, RELAY_MAX = 24000, 24127
+
+
+def free_http_port():
+    # the server binds this only after the certificates are made; staying below
+    # the ephemeral range keeps another socket from being handed it meanwhile
+    for port in random.sample(range(15000, 23000), 50):
+        with socket.socket() as sock:
+            try:
+                sock.bind((HOST, port))
+            except OSError:
+                continue
+        return port
+    raise RuntimeError('Could not find a free Calls fixture HTTP port')
 
 
 def free_media_ports():
@@ -44,7 +57,7 @@ def free_media_ports():
 def run(binary, chrome_bin, nat, screenshot, participant_count, media_screenshot=None, edge=False, measure=False, vp9=False, recovery_transport=None, recovery_screenshot=None, device_guard=False, temporal=False):
     with temporary_fixture() as tmp:
         root = Path(tmp)
-        port = free_port()
+        port = free_http_port()
         api = Instance(port)
         origin = f'http://{HOST}:{port}'
         media_port, turn_port = free_media_ports()

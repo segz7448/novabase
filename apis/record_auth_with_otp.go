@@ -70,8 +70,12 @@ func recordAuthWithOTP(e *core.RequestEvent) error {
 
 		// eagerly delete the OTP to avoid unnecessary double delete model hook calls
 		// triggered by the password change below
-		err := e.App.Delete(e.OTP)
-		if err != nil {
+		// it also makes the OTP single use when two requests passed the
+		// checks above at the same time
+		err := consume(e.App, e.OTP, e.OTP.ProxyRecord())
+		if errors.Is(err, errAlreadyUsed) {
+			return e.BadRequestError("Invalid or expired OTP", err)
+		} else if err != nil {
 			e.App.Logger().Error("Failed to delete used OTP", "error", err, "otpId", e.OTP.Id)
 		}
 
