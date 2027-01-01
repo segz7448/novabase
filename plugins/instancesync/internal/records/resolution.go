@@ -8,6 +8,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/causal"
 )
 
 var ErrStaleConflict = errors.New("instance conflict changed; reload the latest state")
@@ -65,7 +66,7 @@ func Resolve(tx core.App, replica uint8, collection, id, expected string, choice
 		if name == "@row" {
 			f = r.Presence
 		}
-		if who >= 2 || !disagrees(f) || f.Live[who] == nil {
+		if who >= causal.MaxReplicas || !disagrees(f) || f.Live[who] == nil {
 			return Record{}, errors.New("unknown conflict selection")
 		}
 		f, err = f.Assign(replica, f.Live[who].Value)

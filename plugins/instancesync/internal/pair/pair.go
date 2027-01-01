@@ -33,6 +33,12 @@ type Projection struct {
 	Fields map[string]bool
 }
 
+// Member binds a fixed slot to its durable node identity and incarnation.
+type Member struct {
+	Node  string `json:"node"`
+	Epoch string `json:"epoch"`
+}
+
 type Pair struct {
 	LocalID        string
 	Epoch          string
@@ -41,6 +47,7 @@ type Pair struct {
 	RemoteEpoch    string
 	Scope          map[string]Projection // verified stable collection IDs
 	BaselineDigest string
+	Members        []Member `json:",omitempty"` // slot 0 is the hub; absent for v1 pairs
 }
 
 type Window struct {
@@ -76,10 +83,37 @@ func Install(app core.App) error {
 // Enroll must only be called after the remote replica and baseline are
 // validated by the authorized transport/baseline setup.
 func (p Pair) Enroll(app core.App, remoteHead int64) error {
-	if p.LocalID == p.RemoteID || p.Slot > 1 || len(p.Scope) == 0 {
-		return errors.New("invalid replica pairing")
+	if len(p.Scope) == 0 {
+		return errors.New("empty instance scope")
 	}
-	return inbox.Enroll(app, p.RemoteID, p.RemoteEpoch, remoteHead)
+	if len(p.Members) == 0 {
+		if p.LocalID == p.RemoteID || p.Slot > 1 {
+			return errors.New("invalid replica pairing")
+		}
+		return inbox.Enroll(app, p.RemoteID, p.RemoteEpoch, remoteHead)
+	}
+	if int(p.Slot) >= len(p.Members) {
+		return errors.New("local slot not enrolled")
+	}
+	if p.Slot == 0 {
+		if _, err := app.DB().NewQuery(`CREATE TABLE IF NOT EXISTS _nb_instance_delivery (slot INTEGER PRIMARY KEY,head INTEGER NOT NULL CHECK(head>=0)) STRICT`).Execute(); err != nil {
+			return err
+		}
+	}
+	for i, m := range p.Members {
+		if i == int(p.Slot) || p.Slot != 0 && i != 0 {
+			continue
+		}
+		if err := inbox.Enroll(app, m.Node, m.Epoch, remoteHead); err != nil {
+			return err
+		}
+		if p.Slot == 0 {
+			if _, err := app.DB().NewQuery(`INSERT INTO _nb_instance_delivery(slot,head) VALUES ({:s},0)`).Bind(dbx.Params{"s": i}).Execute(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // StagePending skips the writer pool on an idle poll. Received windows use
@@ -119,7 +153,7 @@ func (p Pair) Stage(app core.App) error {
 		byKey := map[row]records.Record{}
 		for _, ch := range changes {
 			_, selected := p.Scope[ch.CollectionID]
-			if !selected || ch.Origin == p.RemoteID || ch.Origin == resolutionOrigin {
+			if !selected || p.remoteOrigin(ch.Origin) || ch.Origin == resolutionOrigin {
 				continue
 			}
 			if ch.Origin != "" {
@@ -170,16 +204,8 @@ func (p Pair) Stage(app core.App) error {
 // sequence. Owner conflict resolutions can publish a window even when the
 // chosen value was already on screen and caused no stored-column change.
 func (p Pair) enqueue(tx core.App, items []records.Record) error {
-	var after int64
-	if err := tx.DB().NewQuery(`SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM _nb_cdc_state WHERE key='instance-outbox-head'),0)`).Row(&after); err != nil {
-		return err
-	}
-	if after == 9223372036854775807 {
-		return errors.New("outbox sequence exhausted")
-	}
-	w := Window{Sender: p.LocalID, Epoch: p.Epoch, Slot: p.Slot, Contract: p.contractID(), After: after, Head: after + 1, Records: items}
-	sort.Slice(w.Records, func(i, j int) bool {
-		a, b := w.Records[i], w.Records[j]
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
 		if a.Collection != b.Collection {
 			return a.Collection < b.Collection
 		}
@@ -191,12 +217,30 @@ func (p Pair) enqueue(tx core.App, items []records.Record) error {
 	if err != nil {
 		return err
 	}
-	w.Attachments = attachments
+	return p.enqueueWindow(tx, Window{Records: items, Attachments: attachments})
+}
+
+// enqueueWindow commits one payload shared by every egress link. Reuse the
+// accepted input for hub relay, preserving its exact causal history.
+func (p Pair) enqueueWindow(tx core.App, w Window) error {
+	var after int64
+	if err := tx.DB().NewQuery(`SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM _nb_cdc_state WHERE key='instance-outbox-head'),0)`).Row(&after); err != nil {
+		return err
+	}
+	if after == 9223372036854775807 {
+		return errors.New("outbox sequence exhausted")
+	}
+	w.Sender, w.Epoch, w.Slot, w.Contract = p.LocalID, p.Epoch, p.Slot, p.contractID()
+	w.After, w.Head = after, after+1
 	payload, err := json.Marshal(w)
 	if err != nil {
 		return err
 	}
-	if len(payload) > maxBody {
+	limit := maxBody
+	if len(p.Members) > 0 && p.Slot != 0 {
+		limit -= 256
+	} // room for the hub envelope
+	if len(payload) > limit {
 		return errors.New("outgoing instance sync window exceeds the transport limit")
 	}
 	args := dbx.Params{"h": w.Head, "w": string(payload)}
@@ -234,6 +278,15 @@ func Acknowledge(app core.App, head int64) error {
 // The authenticated request must commit to the same version, baseline and
 // approved selection before it can advance any replication state.
 func (p Pair) contractID() string {
+	if len(p.Members) > 0 {
+		encoded, _ := json.Marshal(struct {
+			Protocol, Baseline string
+			Scope              map[string]Projection
+			Members            []Member
+		}{"turbo-x100.instance.hub.v1", p.BaselineDigest, p.Scope, p.Members})
+		sum := sha256.Sum256(encoded)
+		return hex.EncodeToString(sum[:])
+	}
 	encoded, _ := json.Marshal(struct {
 		Protocol string
 		Baseline string
@@ -247,7 +300,7 @@ func (p Pair) contractID() string {
 // merges the entire window and writes the receipt atomically. Projection must
 // perform only SQLite operations through tx and must preserve approved scope.
 func (p Pair) Apply(app core.App, w Window, project func(core.App, records.Record) error) (bool, error) {
-	if w.Sender != p.RemoteID || w.Epoch != p.RemoteEpoch || w.Slot != 1-p.Slot || w.Contract != p.contractID() || len(w.Records) == 0 || len(w.Records) > maxRows || project == nil {
+	if !p.accepts(w) || w.Contract != p.contractID() || len(w.Records) == 0 || len(w.Records) > maxRows || project == nil {
 		return false, errors.New("invalid remote scope or incarnation")
 	}
 	for i, r := range w.Records {
@@ -261,8 +314,8 @@ func (p Pair) Apply(app core.App, w Window, project func(core.App, records.Recor
 		if !ok || s.Schema != r.Schema {
 			return false, errors.New("remote collection or schema not selected")
 		}
-		if r.ID == "" {
-			return false, errors.New("remote record missing ID")
+		if r.ID == "" || !r.Within(max(2, len(p.Members))) {
+			return false, errors.New("remote record has invalid identity or slots")
 		}
 		for field := range r.Fields {
 			if !s.Fields[field] {
@@ -280,7 +333,12 @@ func (p Pair) Apply(app core.App, w Window, project func(core.App, records.Recor
 		if err := p.ingestAttachments(tx, w); err != nil {
 			return err
 		}
-		return cdc.WithOrigin(tx, p.RemoteID, func(marked core.App) error {
+		if len(p.Members) > 0 && p.Slot == 0 {
+			if err := p.enqueueWindow(tx, w); err != nil {
+				return err
+			}
+		}
+		return cdc.WithOrigin(tx, w.Sender, func(marked core.App) error {
 			merged := make([]records.Record, 0, len(w.Records))
 			for _, incoming := range w.Records {
 				r, err := records.Merge(marked, incoming)
@@ -294,5 +352,60 @@ func (p Pair) Apply(app core.App, w Window, project func(core.App, records.Recor
 			}
 			return p.pruneAttachments(marked, merged)
 		})
+	})
+}
+
+func (p Pair) accepts(w Window) bool {
+	if len(p.Members) == 0 {
+		return w.Sender == p.RemoteID && w.Epoch == p.RemoteEpoch && w.Slot == 1-p.Slot
+	}
+	if int(w.Slot) >= len(p.Members) || w.Slot == p.Slot || (p.Slot != 0 && w.Slot != 0) {
+		return false
+	}
+	m := p.Members[w.Slot]
+	return m.Node == w.Sender && m.Epoch == w.Epoch
+}
+
+func (p Pair) remoteOrigin(origin string) bool {
+	if len(p.Members) == 0 {
+		return origin == p.RemoteID
+	}
+	for i, m := range p.Members {
+		if p.accepts(Window{Slot: uint8(i), Sender: m.Node, Epoch: m.Epoch}) && origin == m.Node {
+			return true
+		}
+	}
+	return false
+}
+
+// NextFor reads a hub delivery without keeping a SQLite transaction open over
+// the network. Slow or disconnected peers do not delay other peers.
+func NextFor(app core.App, slot uint8) (*Window, error) {
+	var raw string
+	err := app.ConcurrentDB().NewQuery(`SELECT o.window FROM _nb_instance_delivery d JOIN _nb_instance_outbox o ON o.head=d.head+1 WHERE d.slot={:s}`).Bind(dbx.Params{"s": slot}).Row(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var w Window
+	err = json.Unmarshal([]byte(raw), &w)
+	return &w, err
+}
+
+// AcknowledgeFor advances only the selected peer and drops bytes only after
+// every enrolled peer has confirmed the same contiguous prefix.
+func AcknowledgeFor(app core.App, slot uint8, head int64) error {
+	return app.RunInTransaction(func(tx core.App) error {
+		res, err := tx.DB().NewQuery(`UPDATE _nb_instance_delivery SET head={:h} WHERE slot={:s} AND head={:h}-1 AND EXISTS(SELECT 1 FROM _nb_instance_outbox WHERE head={:h})`).Bind(dbx.Params{"s": slot, "h": head}).Execute()
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return errors.New("hub receipt did not advance")
+		}
+		_, err = tx.DB().NewQuery(`DELETE FROM _nb_instance_outbox WHERE head<=(SELECT MIN(head) FROM _nb_instance_delivery)`).Execute()
+		return err
 	})
 }

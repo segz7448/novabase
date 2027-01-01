@@ -63,7 +63,7 @@ func Load(app core.App, collection, id string) (Record, error) {
 }
 
 func (r Record) validate(collection, id string) error {
-	if r.Collection != collection || r.ID != id || r.Schema == "" || len(r.Fields) > 500 || r.Fields == nil || (r.Presence.Live == [2]*causal.Edit{}) {
+	if r.Collection != collection || r.ID != id || r.Schema == "" || len(r.Fields) > 500 || r.Fields == nil || (r.Presence.Live == [causal.MaxReplicas]*causal.Edit{}) {
 		return errors.New("invalid replication record identity, schema or field count")
 	}
 	if err := r.Presence.Validate(); err != nil {
@@ -153,6 +153,19 @@ func Capture(tx core.App, replica uint8, ch Local) (Record, error) {
 	return r, nil
 }
 
+// Within reports whether the record uses only the enrolled causal slots.
+func (r Record) Within(slots int) bool {
+	if !r.Presence.Within(slots) {
+		return false
+	}
+	for _, f := range r.Fields {
+		if !f.Within(slots) {
+			return false
+		}
+	}
+	return true
+}
+
 // Exists is false for a delete concurrent with an update. This retains the
 // tombstone until both assignments are observed and a human resolves them.
 func (r Record) Exists() bool {
@@ -169,7 +182,7 @@ func (r Record) Exists() bool {
 }
 
 // Projection returns current values and whether owners need to review a
-// conflict. When edits disagree we provisionally show slot zero's value; the
+// conflict. When edits disagree we provisionally show the lowest active slot's value; the
 // alternate value remains in the register until a new edit resolves it.
 func (r Record) Projection() (map[string]json.RawMessage, bool) {
 	projected := map[string]json.RawMessage{}
@@ -208,8 +221,20 @@ func (r Record) Conflicted() bool {
 }
 
 func disagrees(field causal.Field) bool {
-	a, b := field.Live[0], field.Live[1]
-	return a != nil && b != nil && !slices.Equal(a.Value, b.Value)
+	var first *causal.Edit
+	for _, e := range field.Live {
+		if e == nil {
+			continue
+		}
+		if first == nil {
+			first = e
+			continue
+		}
+		if !slices.Equal(first.Value, e.Value) {
+			return true
+		}
+	}
+	return false
 }
 
 // Merge stores the union of a local and remote causal record. The caller is

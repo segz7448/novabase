@@ -1,4 +1,4 @@
-// Package instancesync connects two enrolled NovaBase application instances
+// Package instancesync connects enrolled NovaBase application instances
 // with Turbo Engine X100 transactional CDC windows. Configuration is opt-in.
 package instancesync
 
@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/segz7448/novabase/apis"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/cdc"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/causal"
 	"github.com/segz7448/novabase/plugins/instancesync/internal/inbox"
 	"github.com/segz7448/novabase/plugins/instancesync/internal/pair"
 	"github.com/segz7448/novabase/plugins/instancesync/internal/records"
@@ -38,6 +40,15 @@ type Config struct {
 	Collections      map[string][]string `json:"collections"` // stable collection IDs
 	InboundTokenEnv  string              `json:"inboundTokenEnv"`
 	OutboundTokenEnv string              `json:"outboundTokenEnv"`
+	Members          []pair.Member       `json:"members,omitempty"`
+	Links            map[uint8]Link      `json:"links,omitempty"`
+}
+
+// Link describes one authenticated direct connection to the hub or a spoke.
+type Link struct {
+	Origin           string `json:"origin"`
+	InboundTokenEnv  string `json:"inboundTokenEnv"`
+	OutboundTokenEnv string `json:"outboundTokenEnv"`
 }
 
 var identityPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{16,100}$`)
@@ -69,6 +80,9 @@ func LoadConfig(path string) (Config, error) {
 }
 
 func (c Config) validate() error {
+	if len(c.Members) > 0 || len(c.Links) > 0 {
+		return c.validateHub()
+	}
 	if c.Slot > 1 || c.Node == c.Peer || !identityPattern.MatchString(c.Node) || !identityPattern.MatchString(c.Epoch) || !identityPattern.MatchString(c.Peer) || !identityPattern.MatchString(c.PeerEpoch) || len(c.Collections) == 0 || len(c.Collections) > 64 {
 		return errors.New("invalid instance sync identities or scope")
 	}
@@ -78,12 +92,52 @@ func (c Config) validate() error {
 	return nil
 }
 
+func (c Config) validateHub() error {
+	if len(c.Members) < 3 || len(c.Members) > causal.MaxReplicas || int(c.Slot) >= len(c.Members) || len(c.Collections) == 0 || len(c.Collections) > 64 {
+		return errors.New("invalid hub membership or scope")
+	}
+	if c.Peer != "" || c.PeerEpoch != "" || c.PeerOrigin != "" || c.InboundTokenEnv != "" || c.OutboundTokenEnv != "" {
+		return errors.New("cannot combine pair and hub configuration")
+	}
+	if c.Members[c.Slot] != (pair.Member{Node: c.Node, Epoch: c.Epoch}) {
+		return errors.New("local identity must match the assigned hub slot")
+	}
+	seen := map[string]bool{}
+	used := map[string]bool{}
+	expected := 0
+	for i, m := range c.Members {
+		if !identityPattern.MatchString(m.Node) || !identityPattern.MatchString(m.Epoch) || seen[m.Node] {
+			return errors.New("invalid or duplicate hub member")
+		}
+		seen[m.Node] = true
+		if i == int(c.Slot) || c.Slot != 0 && i != 0 {
+			continue
+		}
+		expected++
+		l, ok := c.Links[uint8(i)]
+		if !ok || l.InboundTokenEnv == l.OutboundTokenEnv || !envPattern.MatchString(l.InboundTokenEnv) || !envPattern.MatchString(l.OutboundTokenEnv) || used[l.InboundTokenEnv] || used[l.OutboundTokenEnv] {
+			return errors.New("each hub link needs two different credential environment variables")
+		}
+		used[l.InboundTokenEnv], used[l.OutboundTokenEnv] = true, true
+	}
+	if len(c.Links) != expected {
+		return errors.New("only direct links between hub and spokes are allowed")
+	}
+	return nil
+}
+
+type linkedPeer struct {
+	inbound func() string
+	sender  *wire.Sender
+}
+
 type plugin struct {
 	app     core.App
 	config  Config
 	pair    pair.Pair
 	inbound func() string
 	sender  *wire.Sender
+	peers   map[uint8]linkedPeer
 	mu      sync.Mutex
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -114,13 +168,34 @@ func register(app core.App, path string, transport http.RoundTripper) error {
 	if b, err := hex.DecodeString(config.BaselineDigest); err != nil || len(b) != 32 {
 		return errors.New("a verified baseline SHA-256 is required for instance sync")
 	}
-	p := &plugin{app: app, config: config, inbound: func() string { return os.Getenv(config.InboundTokenEnv) }}
-	p.sender, err = wire.NewSender(config.PeerOrigin, func() string { return os.Getenv(config.OutboundTokenEnv) }, transport)
-	if err != nil {
-		return err
-	}
-	if err := wire.ValidateCredentials(p.inbound(), os.Getenv(config.OutboundTokenEnv)); err != nil {
-		return err
+	p := &plugin{app: app, config: config}
+	if len(config.Members) == 0 {
+		p.inbound = func() string { return os.Getenv(config.InboundTokenEnv) }
+		p.sender, err = wire.NewSender(config.PeerOrigin, func() string { return os.Getenv(config.OutboundTokenEnv) }, transport)
+		if err != nil {
+			return err
+		}
+		if err := wire.ValidateCredentials(p.inbound(), os.Getenv(config.OutboundTokenEnv)); err != nil {
+			return err
+		}
+	} else {
+		p.peers = make(map[uint8]linkedPeer, len(config.Links))
+		used := map[string]bool{}
+		for slot, l := range config.Links {
+			in, out := os.Getenv(l.InboundTokenEnv), os.Getenv(l.OutboundTokenEnv)
+			if err := wire.ValidateCredentials(in, out); err != nil {
+				return err
+			}
+			if used[in] || used[out] {
+				return errors.New("hub link credentials may not be reused")
+			}
+			used[in], used[out] = true, true
+			sender, err := wire.NewHubSender(l.Origin, config.Slot, func() string { return os.Getenv(l.OutboundTokenEnv) }, transport)
+			if err != nil {
+				return err
+			}
+			p.peers[slot] = linkedPeer{func() string { return os.Getenv(l.InboundTokenEnv) }, sender}
+		}
 	}
 	app.OnBootstrap().Bind(&hook.Handler[*core.BootstrapEvent]{Priority: -7000, Func: func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
@@ -129,7 +204,11 @@ func register(app core.App, path string, transport http.RoundTripper) error {
 		return p.bootstrap(e.App)
 	}})
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		e.Router.POST(wire.Path, p.receive)
+		if len(p.peers) == 0 {
+			e.Router.POST(wire.Path, p.receive)
+		} else {
+			e.Router.POST(wire.HubPath+"/{slot}", p.receiveHub)
+		}
 		admin := e.Router.Group("/api/novabase/instance-sync/v1/admin").Bind(apis.RequireSuperuserAuth())
 		admin.GET("/conflicts/{collection}", p.conflicts)
 		admin.POST("/conflicts/{collection}/{record}", p.resolve).Bind(apis.BodyLimit(16 << 10))
@@ -195,7 +274,7 @@ func (p *plugin) bootstrap(app core.App) error {
 }
 
 func describe(app core.App, c Config) (pair.Pair, error) {
-	v := pair.Pair{LocalID: c.Node, Epoch: c.Epoch, Slot: c.Slot, RemoteID: c.Peer, RemoteEpoch: c.PeerEpoch, Scope: map[string]pair.Projection{}, BaselineDigest: strings.ToLower(c.BaselineDigest)}
+	v := pair.Pair{LocalID: c.Node, Epoch: c.Epoch, Slot: c.Slot, RemoteID: c.Peer, RemoteEpoch: c.PeerEpoch, Scope: map[string]pair.Projection{}, BaselineDigest: strings.ToLower(c.BaselineDigest), Members: c.Members}
 	for id, fields := range c.Collections {
 		col, err := app.FindCollectionByNameOrId(id)
 		if err != nil {
@@ -221,7 +300,21 @@ func describe(app core.App, c Config) (pair.Pair, error) {
 }
 
 func (p *plugin) receive(e *core.RequestEvent) error {
-	r := wire.Receiver{Sender: p.pair.RemoteID, Epoch: p.pair.RemoteEpoch, Secret: p.inbound, Apply: func(ctx context.Context, w pair.Window) (bool, error) {
+	return p.receiveFrom(e, p.pair.RemoteID, p.pair.RemoteEpoch, p.inbound)
+}
+
+func (p *plugin) receiveHub(e *core.RequestEvent) error {
+	slot, err := strconv.ParseUint(e.Request.PathValue("slot"), 10, 8)
+	peer, ok := p.peers[uint8(slot)]
+	if err != nil || !ok {
+		return e.NotFoundError("Replication link is not enrolled.", nil)
+	}
+	m := p.config.Members[slot]
+	return p.receiveFrom(e, m.Node, m.Epoch, peer.inbound)
+}
+
+func (p *plugin) receiveFrom(e *core.RequestEvent, node, epoch string, secret func() string) error {
+	r := wire.Receiver{Sender: node, Epoch: epoch, Secret: secret, Apply: func(ctx context.Context, w pair.Window) (bool, error) {
 		replayed, err := p.pair.Apply(p.app, w, func(tx core.App, r records.Record) error { return p.pair.Project(ctx, tx, r) })
 		if errors.Is(err, inbox.ErrGap) || errors.Is(err, inbox.ErrOverlap) || errors.Is(err, inbox.ErrEpoch) {
 			return false, wire.ErrPeerWindow
@@ -312,7 +405,20 @@ func (p *plugin) start() {
 		var relief sync.WaitGroup
 		relief.Add(1)
 		go func() { defer relief.Done(); p.relieve(ctx) }()
-		p.run(ctx)
+		if len(p.peers) == 0 {
+			p.run(ctx, p.exchange)
+		} else {
+			for slot, peer := range p.peers {
+				relief.Add(1)
+				go func() {
+					defer relief.Done()
+					p.run(ctx, func(ctx context.Context) error { return p.exchangeHub(ctx, slot, peer) })
+				}()
+			}
+			if p.config.Slot == 0 {
+				p.run(ctx, func(context.Context) error { return p.pair.StagePending(p.app) })
+			}
+		}
 		relief.Wait()
 	}()
 }
@@ -328,11 +434,11 @@ func (p *plugin) stop() {
 	p.cancel = nil
 }
 
-func (p *plugin) run(ctx context.Context) {
+func (p *plugin) run(ctx context.Context, exchange func(context.Context) error) {
 	delay := time.Second
 	var lastLog time.Time
 	for ctx.Err() == nil {
-		err := p.exchange(ctx)
+		err := exchange(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -378,19 +484,35 @@ func (p *plugin) exchange(ctx context.Context) error {
 	if err := p.pair.StagePending(p.app); err != nil {
 		return err
 	}
+	return p.deliver(ctx, p.sender, pair.Next, pair.Acknowledge)
+}
+
+func (p *plugin) exchangeHub(ctx context.Context, slot uint8, peer linkedPeer) error {
+	if p.config.Slot != 0 {
+		if err := p.pair.StagePending(p.app); err != nil {
+			return err
+		}
+		return p.deliver(ctx, peer.sender, pair.Next, pair.Acknowledge)
+	}
+	return p.deliver(ctx, peer.sender,
+		func(app core.App) (*pair.Window, error) { return pair.NextFor(app, slot) },
+		func(app core.App, head int64) error { return pair.AcknowledgeFor(app, slot, head) })
+}
+
+func (p *plugin) deliver(ctx context.Context, sender *wire.Sender, next func(core.App) (*pair.Window, error), acknowledge func(core.App, int64) error) error {
 	for i := 0; i < 4; i++ { // bounded work per tick, even for a large existing backlog
-		w, err := pair.Next(p.app)
+		w, err := next(p.app)
 		if err != nil || w == nil {
 			return err
 		}
 		if err := p.pair.ValidateBinding(p.app); err != nil {
 			return err
 		}
-		ack, err := p.sender.Deliver(ctx, *w)
+		ack, err := sender.Deliver(ctx, *w)
 		if err != nil {
 			return err
 		}
-		if err := pair.Acknowledge(p.app, ack.Head); err != nil {
+		if err := acknowledge(p.app, ack.Head); err != nil {
 			return err
 		}
 	}

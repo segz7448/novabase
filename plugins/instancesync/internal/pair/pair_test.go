@@ -47,7 +47,7 @@ func TestExternalWritersRetryAndConvergeInTwoDatabases(t *testing.T) {
 		t.Fatal(changes)
 	}
 	scope := map[string]Projection{cid: {Schema: changes[0].Schema, Fields: map[string]bool{"title": true, "body": true}}}
-	a, b := Pair{leftID, leftEpoch, 0, rightID, rightEpoch, scope, ""}, Pair{rightID, rightEpoch, 1, leftID, leftEpoch, scope, ""}
+	a, b := Pair{leftID, leftEpoch, 0, rightID, rightEpoch, scope, "", nil}, Pair{rightID, rightEpoch, 1, leftID, leftEpoch, scope, "", nil}
 	check(a.Enroll(left, 0))
 	check(b.Enroll(right, 0))
 	project := func(tx core.App, r records.Record) error {
@@ -173,7 +173,7 @@ func TestStageUnderPressureKeepsBacklogDeliverable(t *testing.T) {
 		t.Fatal(changes)
 	}
 	p := Pair{"replica-phone-001", "replica-phone-epoch-001", 0, "replica-server-001", "replica-server-epoch-001",
-		map[string]Projection{c.Id: {Schema: changes[0].Schema, Fields: map[string]bool{"body": true}}}, ""}
+		map[string]Projection{c.Id: {Schema: changes[0].Schema, Fields: map[string]bool{"body": true}}}, "", nil}
 	check(p.Stage(app))
 	staged := func() (n int) {
 		t.Helper()
@@ -194,5 +194,105 @@ func TestStageUnderPressureKeepsBacklogDeliverable(t *testing.T) {
 	check(err)
 	if staged() != 4 || rows != 0 || size != 0 {
 		t.Fatal(staged(), rows, size)
+	}
+}
+
+func TestHubRelayAndReceiptCommitTogether(t *testing.T) {
+	const cid = "hub_collection"
+	const id = "111111111111111"
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var members = []Member{
+		{Node: "hub-node-0000000", Epoch: "hub-epoch-0000000"},
+		{Node: "hub-node-0000001", Epoch: "hub-epoch-0000001"},
+		{Node: "hub-node-0000002", Epoch: "hub-epoch-0000002"},
+	}
+	newNode := func(slot uint8) (*tests.TestApp, Pair) {
+		t.Helper()
+		a, err := tests.NewTestApp()
+		check(err)
+		t.Cleanup(a.Cleanup)
+		check(cdc.Register(a, cdc.Config{Collections: "hubnotes"}))
+		check(a.Bootstrap())
+		c := core.NewBaseCollection("hubnotes")
+		c.Id = cid
+		c.Fields.Add(&core.TextField{Name: "title"})
+		check(a.Save(c))
+		schema, err := cdc.SchemaID(a, c)
+		check(err)
+		p := Pair{LocalID: members[slot].Node, Epoch: members[slot].Epoch, Slot: slot,
+			Members: members, Scope: map[string]Projection{cid: {Schema: schema, Fields: map[string]bool{"title": true}}}}
+		check(Install(a))
+		check(p.Enroll(a, 0))
+		return a, p
+	}
+	hub, h := newNode(0)
+	spoke, s := newNode(1)
+	c, err := spoke.FindCollectionByNameOrId(cid)
+	check(err)
+	r := core.NewRecord(c)
+	r.Id = id
+	r.Set("title", "spoke edit")
+	check(spoke.Save(r))
+	check(s.StagePending(spoke))
+	w, err := Next(spoke)
+	check(err)
+	if w == nil {
+		t.Fatal("no spoke window")
+	}
+	injected := errors.New("projection interrupted")
+	project := func(tx core.App, r records.Record) error { return h.Project(t.Context(), tx, r) }
+	_, err = h.Apply(hub, *w, func(tx core.App, r records.Record) error {
+		if err := project(tx, r); err != nil {
+			return err
+		}
+		return injected
+	})
+	if !errors.Is(err, injected) {
+		t.Fatalf("expected injected rollback, got %v", err)
+	}
+	queued, err := NextFor(hub, 2)
+	check(err)
+	if queued != nil {
+		t.Fatal("rolled-back window was queued for relay")
+	}
+	if _, err := hub.FindRecordById(cid, id); err == nil {
+		t.Fatal("rolled-back projection survived")
+	}
+	replay, err := h.Apply(hub, *w, project)
+	check(err)
+	if replay {
+		t.Fatal("rolled-back window advanced the receipt")
+	}
+	// Pretend the acknowledgment vanished after commit, then restart and retry.
+	check(hub.ResetBootstrapState())
+	check(hub.Bootstrap())
+	replay, err = h.Apply(hub, *w, project)
+	check(err)
+	if !replay {
+		t.Fatal("committed window was applied twice")
+	}
+	first, err := NextFor(hub, 1)
+	check(err)
+	if first == nil || first.Head != 1 {
+		t.Fatal("relay missing on first link")
+	}
+	check(AcknowledgeFor(hub, 1, first.Head))
+	fast, err := NextFor(hub, 1)
+	check(err)
+	lagged, err := NextFor(hub, 2)
+	check(err)
+	if fast != nil || lagged == nil || lagged.Head != first.Head {
+		t.Fatal("replay duplicated relay or first link dropped second link's window")
+	}
+	check(AcknowledgeFor(hub, 2, lagged.Head))
+	var left int
+	check(hub.DB().NewQuery(`SELECT count(*) FROM _nb_instance_outbox`).Row(&left))
+	if left != 0 {
+		t.Fatal("all links acknowledged but relay was not pruned")
 	}
 }

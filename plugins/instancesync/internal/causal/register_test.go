@@ -2,6 +2,7 @@ package causal
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"reflect"
 	"testing"
@@ -78,5 +79,41 @@ func TestPartitionReorderDuplicateAndConverge(t *testing.T) {
 			replay = merged(t, merged(t, replay, h), h)
 		}
 		same(t, both, replay)
+	}
+}
+
+func TestEightSlotsKeepAllConcurrentEdits(t *testing.T) {
+	const pairWire = `{"seen":[1,0],"live":[{"replica":0,"counter":1,"value":"base"},null]}`
+	base := assign(t, Field{}, 0, `"base"`)
+	b, err := json.Marshal(base)
+	if err != nil || string(b) != pairWire {
+		t.Fatalf("v1 encoding changed: %s | %v", b, err)
+	}
+	var joined Field
+	var history []Field
+	for i := uint8(0); i < MaxReplicas; i++ {
+		history = append(history, assign(t, base, i, fmt.Sprintf(`"edit-%d"`, i)))
+		joined = merged(t, joined, history[i])
+	}
+	for i, e := range joined.Live {
+		if e == nil || string(e.Value) != fmt.Sprintf(`"edit-%d"`, i) {
+			t.Fatalf("lost slot %d", i)
+		}
+	}
+	if joined.Within(2) || !joined.Within(MaxReplicas) {
+		t.Fatal("wrong slot membership")
+	}
+	b, err = json.Marshal(joined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Field
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	same(t, joined, decoded)
+	resolved := assign(t, joined, 7, `"resolved"`)
+	for i := len(history) - 1; i >= 0; i-- {
+		same(t, resolved, merged(t, resolved, history[i]))
 	}
 }

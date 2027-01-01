@@ -84,7 +84,7 @@ flowchart LR
 | Feature | What it does | Turn it on or use it | Example |
 | --- | --- | --- | --- |
 | [Change data capture](docs/change-data-capture.md) | Records inserts, changed fields and deletes in the same transaction as the write. | `NOVABASE_CDC='orders,users'` | A worker reads `/api/novabase/changes` and processes each new order. |
-| [Instance sync](docs/instance-sync.md) | Syncs chosen collections between two instances. Both accept writes while apart. | `NOVABASE_INSTANCE_SYNC_CONFIG` and a matching baseline on both | A shop and its backup site catch up after the link returns. |
+| [Instance sync](docs/instance-sync.md) | Syncs selected collections in a pair or through a hub with up to eight writers. Nodes can write while apart. | `NOVABASE_INSTANCE_SYNC_CONFIG` and a matching baseline on each node | Two school offices register students offline, then catch up through their hub. |
 | [Offline sync](docs/offline-sync.md) | Queues edits on devices. Edits to different fields merge; the same field is a conflict you decide. | `NOVABASE_OFFLINE_SYNC=notes:content,title` | One phone edits the title, another the content, and both are kept. |
 | [Slice downloads](docs/offline-sync.md#download-a-slice) | Caches only records where one field equals one value, within access rules. | `slice: {field: 'region', equals: 'west'}` | A field worker downloads only the west region. |
 | [Full-text search](docs/full-text-search.md) | Ranked results with snippets, in prefix, exact or phrase mode. | `GET /api/novabase/search/{collection}?q=term` | Search product names and descriptions as the user types. |
@@ -93,7 +93,7 @@ flowchart LR
 | [Auto-numbers](docs/auto-numbers.md) | The server gives each new record the next number. Deleted numbers are not reused. | Tick **Auto-number** on a number field | Invoices 1000, 1001, 1002. |
 | [Conditional batches](docs/conditional-batches.md) | Runs a batch step only if an earlier one succeeded or failed. | `when` and `onError` in `POST /api/batch` | Write an alert only if the payment record failed. |
 
-Instance sync covers ordinary base collections between two peers only. It is not a full server backup, and collections with auto-numbers cannot be enrolled.
+Instance sync covers selected fields in ordinary base collections. It is not a full server backup, and collections with auto-numbers cannot be enrolled.
 
 ## Connectors
 

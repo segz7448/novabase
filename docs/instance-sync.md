@@ -1,11 +1,62 @@
 # Instance sync (Turbo Engine X100)
 
 This opt-in feature syncs an agreed projection of ordinary base collections
-between **two** independently hosted NovaBase instances. Both accept local
-writes while disconnected. They exchange authenticated, acknowledged windows
-on reconnect. It is not a whole-server backup or a client-device sync API.
+between independently hosted NovaBase instances. Choose a direct pair (two
+writers) or a hub (three to eight writers, including the hub). Every instance
+can accept local writes while disconnected. Instances exchange authenticated,
+acknowledged change windows on reconnect. This is not a whole-server backup
+or a client-device sync API.
 
-## Enroll both peers
+## Enroll a hub and spokes (three to eight writers)
+
+The hub is slot `0`. Each other writer has one fixed slot and talks only to
+that hub. Each node keeps writing locally if disconnected. The hub merges
+changes and sends them to every spoke. For example, two school offices can
+record registrations while the hub is offline. On reconnect, an edit to a
+student's name from one office and to their address from the other both land.
+If the offices change the same address differently, both values are retained
+for review. Offline writes are not a distributed lock or global uniqueness
+check. Use a single authoritative writer for operations that require one.
+
+Follow the matching baseline and HTTPS steps below for **every** instance.
+Replace the pair-specific settings (`peer`, `peerEpoch`, `peerOrigin`, and the
+root-level token env names) with these fields:
+
+```json
+{
+  "node": "instance-school-north",
+  "epoch": "instance-north-epoch1",
+  "slot": 1,
+  "members": [
+    {"node": "instance-school-hub0", "epoch": "instance-hub-epoch001"},
+    {"node": "instance-school-north", "epoch": "instance-north-epoch1"},
+    {"node": "instance-school-south", "epoch": "instance-south-epoch1"}
+  ],
+  "links": {
+    "0": {"origin": "https://hub.example.test:443", "inboundTokenEnv": "NB_NORTH_IN", "outboundTokenEnv": "NB_HUB_FROM_NORTH"}
+  },
+  "collections": {"stable_collection_id": ["title", "body"]},
+  "baselineDigest": "digest returned by the fingerprint command"
+}
+```
+
+This is the north spoke's config. The south spoke has a link to `0` and the
+hub has links to `1` and `2`. The hub's north link uses `NB_HUB_FROM_NORTH`
+for inbound and `NB_NORTH_IN` for outbound; the other link needs its own two
+credentials. Use the same ordered `members` and same verified scope and
+baseline everywhere. Do not change an enrolled node's slot, epoch, or group.
+
+A disconnected spoke does not hold up delivery to other spokes. The hub
+stores each outgoing window once and keeps it until every spoke acknowledges
+it. Watch disk space and stalled deliveries; a spoke that stays offline can
+retain windows indefinitely. If the hub is down, local writes still work, but
+spokes cannot exchange them until it returns. There is no automatic failover
+or membership change. Existing pairs keep using their existing configuration.
+To turn a pair into a hub group, reconcile pending edits first and enroll new
+copies with fresh epochs from a verified common baseline; do not edit a live
+pair manifest in place.
+
+## Enroll a pair (two writers)
 
 1. Stop writes. Make a consistent starting copy of the selected records and
    any local attachments on each instance. Use independent storage and stable
@@ -51,9 +102,9 @@ Example shape, with both hosts and IDs for illustration only:
 }
 ```
 
-Disjoint field changes merge. When two peers disagree about the same field or
-about deletion versus an edit, both causal versions are retained and a
-provisional value may be displayed until review. Superusers can page through
+Disjoint field changes merge in either topology. Concurrent assignments to
+the same field are retained for review. The lowest active slot supplies the
+provisional field value; a concurrent delete hides the row until resolved. Superusers can page through
 `GET /api/novabase/instance-sync/v1/admin/conflicts/{collectionId}` and send
 `POST .../conflicts/{collectionId}/{recordId}` with the returned `revision` and
 `choices` mapping fields to replica slots. A stale revision is rejected.
@@ -77,11 +128,11 @@ provisional value may be displayed until review. Superusers can page through
   it faster than staging can run, such as one very large transaction. Staged
   windows wait on disk until the peer acknowledges them.
   A window is never silently truncated. Monitor stalled acknowledgments and
-  available disk space. No automatic reseed runs on either peer.
-- Preserve both original instances and their pending edits. Create an
+  available disk space. No automatic reseed runs on any peer.
+- Preserve every original instance and its pending edits. Create an
   independent, checked copy with `novabase instance-sync recovery-snapshot
   NEW_PATH --dir DATA_DIR`. This creates a new `data.db` only and strips the
-  pairing, without overwriting or restoring either live peer. It does not
+  pairing, without overwriting or restoring any live peer. It does not
   copy live attachment storage or auxiliary data. Reconcile remaining edits
   independently and restore files separately before verifying a common
   baseline with new epochs. In-place restore on an enrolled instance is

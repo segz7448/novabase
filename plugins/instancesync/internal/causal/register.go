@@ -1,9 +1,10 @@
-// Package causal implements field-level merge for a fixed pair of writable
+// Package causal implements field-level merge for a fixed set of writable
 // replicas. The caller assigns each durable replica identity a distinct slot
 // and must not reuse a slot for a fork or a restored older copy.
 package causal
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
@@ -18,16 +19,68 @@ type Edit struct {
 	Value   json.RawMessage `json:"value,omitempty"`
 }
 
-// Field keeps the largest observed counter per replica and up to two active
-// edits. Two active edits indicate concurrent assignments, retained until an
-// explicit assignment supersedes both. It does not use wall clocks.
+// MaxReplicas bounds the causal metadata carried by each field.
+const MaxReplicas = 8
+
+// Field keeps the largest observed counter per replica and one active edit
+// per slot. Concurrent edits survive until a later assignment observes them.
 type Field struct {
-	Seen [2]uint64 `json:"seen"`
-	Live [2]*Edit  `json:"live"`
+	Seen [MaxReplicas]uint64
+	Live [MaxReplicas]*Edit
+}
+
+type fieldJSON struct {
+	Seen []uint64 `json:"seen"`
+	Live []*Edit  `json:"live"`
+}
+
+// MarshalJSON preserves the two-entry representation used by existing pairs.
+func (f Field) MarshalJSON() ([]byte, error) {
+	n := 2
+	for i := MaxReplicas - 1; i >= 2; i-- {
+		if f.Seen[i] != 0 || f.Live[i] != nil {
+			n = i + 1
+			break
+		}
+	}
+	return json.Marshal(fieldJSON{f.Seen[:n], f.Live[:n]})
+}
+
+func (f *Field) UnmarshalJSON(raw []byte) error {
+	var w fieldJSON
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&w); err != nil {
+		return err
+	}
+	if len(w.Seen) < 2 || len(w.Seen) > MaxReplicas || len(w.Seen) != len(w.Live) {
+		return errors.New("invalid causal slot count")
+	}
+	var next Field
+	copy(next.Seen[:], w.Seen)
+	copy(next.Live[:], w.Live)
+	if err := next.Validate(); err != nil {
+		return err
+	}
+	*f = next
+	return nil
+}
+
+// Within reports whether all observed edits belong to the enrolled slots.
+func (f Field) Within(slots int) bool {
+	if slots < 2 || slots > MaxReplicas {
+		return false
+	}
+	for i := slots; i < MaxReplicas; i++ {
+		if f.Seen[i] != 0 || f.Live[i] != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (f Field) Validate() error {
-	if f.Live == ([2]*Edit{}) && f.Seen != ([2]uint64{}) {
+	if f.Live == ([MaxReplicas]*Edit{}) && f.Seen != ([MaxReplicas]uint64{}) {
 		return errors.New("observed field has no active assignment")
 	}
 	for i, e := range f.Live {
@@ -42,10 +95,10 @@ func (f Field) Assign(replica uint8, value json.RawMessage) (Field, error) {
 	if err := f.Validate(); err != nil {
 		return Field{}, err
 	}
-	if replica >= 2 || f.Seen[replica] == math.MaxUint64 || value != nil && !json.Valid(value) {
+	if replica >= MaxReplicas || f.Seen[replica] == math.MaxUint64 || value != nil && !json.Valid(value) {
 		return Field{}, errors.New("invalid replica, counter or value")
 	}
-	f.Live = [2]*Edit{}
+	f.Live = [MaxReplicas]*Edit{}
 	f.Seen[replica]++
 	f.Live[replica] = &Edit{replica, f.Seen[replica], slices.Clone(value)}
 	return f, nil

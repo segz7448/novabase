@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,9 +23,10 @@ import (
 )
 
 const (
-	Limit = 16 << 20
-	media = "application/vnd.novabase.instance-window+json"
-	Path  = "/api/novabase/instance-sync/v1/windows"
+	Limit   = 16 << 20
+	media   = "application/vnd.novabase.instance-window+json"
+	Path    = "/api/novabase/instance-sync/v1/windows"
+	HubPath = "/api/novabase/instance-sync/v2/windows"
 )
 
 var ErrPeerWindow = errors.New("peer rejected the replication window")
@@ -110,11 +112,20 @@ type Sender struct {
 }
 
 func NewSender(base string, secret func() string, transport http.RoundTripper) (*Sender, error) {
+	return newSender(base, Path, secret, transport)
+}
+
+// NewHubSender uses the local slot's route on the authenticated direct peer.
+func NewHubSender(base string, slot uint8, secret func() string, transport http.RoundTripper) (*Sender, error) {
+	return newSender(base, HubPath+"/"+strconv.Itoa(int(slot)), secret, transport)
+}
+
+func newSender(base, path string, secret func() string, transport http.RoundTripper) (*Sender, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.RawPath != "" || u.Path != "" && u.Path != "/" || secret == nil {
 		return nil, errors.New("replication requires a fixed HTTPS origin and credential")
 	}
-	u.Path = Path
+	u.Path = path
 	return &Sender{u.String(), &http.Client{Transport: transport, Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, secret}, nil
 }
 
