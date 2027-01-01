@@ -137,6 +137,8 @@ def main():
                 c['baselineDigest']=json.loads(run(i,'instance-sync','fingerprint',config[i]).stdout)['digest']
                 config[i].write_text(json.dumps(c))
             assert len({json.loads(p.read_text())['baselineDigest'] for p in config[:count]})==1
+            pristine=root/'pristine'
+            shutil.copytree(data[0],pristine)   # the untouched starting copy
             for i in range(count):token[i]=start(i,True)
             admin='/api/novabase/instance-sync/v1/admin/election'
             def leader(excluded=()):
@@ -291,12 +293,48 @@ def main():
             time.sleep(4)
             assert all(value(i,'title')=='after restart' for i in range(count)), 'a removed member still wrote to the group'
             stop(count)
+            # Its disk is lost. Rebuild it from the untouched starting copy and
+            # a snapshot from a voter: the feed no longer holds the history.
+            shutil.rmtree(data[count])
+            call(0,'PATCH',path,{'hits+':7,'title':'while rebuilding'},token[0])
+            wait(lambda:all(row(i)['hits']==108 for i in range(count)), 'counter before rebuild')
+            assert relay(0)[0]>0, 'history was never discarded, so this would not prove a snapshot'
+            shutil.copytree(pristine,data[count])
+            rebuilt={**joined,'epoch':'smoke-hub-epoch-late1'}
+            config[count].write_text(json.dumps(rebuilt))
+            def catch_up():
+                return subprocess.run([binary,'instance-sync','catch-up',config[count],'--dir',data[count]],
+                                      cwd=root,env=env,capture_output=True,timeout=60)
+            assert catch_up().returncode!=0, 'caught up a member the group has not added'
+            shutil.rmtree(data[count]); shutil.copytree(pristine,data[count])
+            wait(lambda:leader() is not None,'no hub before the rebuild')
+            hub=leader()
+            call(hub,'POST',manage,{'slot':count,'node':newcomer['node'],'epoch':rebuilt['epoch']},token[hub])
+            # Serving first would let it write before it knows the group's history.
+            early=dict(env,NOVABASE_INSTANCE_SYNC_CONFIG=str(config[count]))
+            refused_start=subprocess.run([binary,'serve','--dir',data[count],'--hooksWatch=false','--https',f'127.0.0.1:{ports[count]}',
+                '--tls-cert-file',crt,'--tls-key-file',key],cwd=root,env=early,capture_output=True,timeout=20)
+            assert b'catch-up' in refused_start.stdout+refused_start.stderr, refused_start.stderr[-500:]
+            def caught():
+                done=catch_up()
+                if done.returncode: print(done.stderr.decode()[-500:],file=sys.stderr)
+                return done.returncode==0
+            wait(caught,'snapshot never imported')
+            token[count]=start(count,True)
+            wait(lambda:all(value(count,k)==value(0,k) for k in ['title','hits','file','field0','field1','field2','field3']), 'rebuilt member differs')
+            assert sorted(value(count,'tags'))==['b','c','d']
+            assert request(count,'GET',get_file,token=token[count])==b'attachment through elected hub'
+            call(count,'PATCH',path,{'hits+':1000,'title':'rebuilt writes'},token[count])
+            wait(lambda:all(row(i)['hits']==1108 and row(i)['title']=='rebuilt writes' for i in range(count+1)), 'rebuilt member cannot write')
+            call(1,'PATCH',path,{'field1':'to the rebuilt member'},token[1])
+            wait(lambda:value(count,'field1')=='to the rebuilt member', 'rebuilt member is not following the feed')
+            stop(count)
             detached=root/'recovery.db'
             run(old,'instance-sync','recovery-snapshot',detached)
             with sqlite3.connect(detached) as db:
                 assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
                 assert db.execute("SELECT count(*) FROM sqlite_master WHERE name GLOB '_nb_instance_*'").fetchone()==(0,)
-            print(f'PASS: voter {old} killed; voter {replacement} relayed; no progress on one voter; local writes, quorum restore, file bytes and detached recovery, late member join, hub loss during it and removal passed')
+            print(f'PASS: voter {old} killed; voter {replacement} relayed; no progress on one voter; local writes, quorum restore, file bytes and detached recovery, late member join, hub loss during it, removal and snapshot rebuild passed')
         except BaseException:
             for paths in logs:
                 for path in paths:

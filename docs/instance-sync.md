@@ -171,6 +171,30 @@ provisional field value; a concurrent delete hides the row until resolved. Super
 `POST .../conflicts/{collectionId}/{recordId}` with the returned `revision` and
 `choices` mapping fields to replica slots. A stale revision is rejected.
 
+### Bring up a member from a snapshot
+
+Use this for a later member that starts from the group's original baseline
+copy instead of a full copy of a running instance, including one whose disk was
+lost or one in a distant region. Voters do not keep old history, so it takes a
+snapshot of the synced rows and then follows the feed.
+
+1. Restore an untouched copy of the baseline the group started from, with the
+   same collections. Do not serve it or edit it.
+2. Add the member as above. To rebuild a slot that still has a member, remove
+   it first, and always use a new `epoch`. The same `node` name is fine.
+3. Write its config, set the link credentials in the environment, and run
+   `novabase instance-sync catch-up CONFIG --dir DATA_DIR`. It asks a voter for
+   the snapshot over the member's link and merges it. Retry if the voter has
+   not seen the addition yet.
+4. Start it. A new member refuses to serve until `catch-up` has succeeded.
+
+The snapshot carries only synced fields, their files and replication cursors.
+Accounts, settings and other collections stay as your baseline copy has them.
+It is imported in one transaction, so a large group needs time and disk space
+on both sides; large snapshots and real cross-region links have not been
+tested. Anything the lost machine had not delivered is gone. A voter cannot be
+rebuilt this way yet.
+
 ## Conflict-free fields
 
 By default, two different values written to one field are both kept for review.

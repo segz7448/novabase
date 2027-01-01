@@ -18,11 +18,22 @@ const Voters = 3
 // recognised as remote.
 const rosterTable = `CREATE TABLE IF NOT EXISTS _nb_instance_members(node TEXT PRIMARY KEY,slot INTEGER NOT NULL,epoch TEXT NOT NULL,active INTEGER NOT NULL) STRICT`
 
+// later reports whether this copy joins a group that already started, rather
+// than being one of its configured starting members.
+func (p Pair) later() bool {
+	return int(p.Slot) >= len(p.Members) || p.Members[p.Slot] != (Member{Node: p.LocalID, Epoch: p.Epoch})
+}
+
 func (p Pair) seedRoster(app core.App) error {
 	if _, err := app.DB().NewQuery(rosterTable).Execute(); err != nil {
 		return err
 	}
 	for slot, m := range p.Members {
+		// A later member's own row, and any earlier occupant of its slot or
+		// name, come from the group snapshot.
+		if p.later() && (slot == int(p.Slot) || m.Node == p.LocalID) {
+			continue
+		}
 		if _, err := app.DB().NewQuery(`INSERT INTO _nb_instance_members(node,slot,epoch,active) VALUES({:n},{:s},{:e},1)`).
 			Bind(dbx.Params{"n": m.Node, "s": slot, "e": m.Epoch}).Execute(); err != nil {
 			return err

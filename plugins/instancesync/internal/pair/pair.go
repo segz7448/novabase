@@ -95,12 +95,17 @@ func (p Pair) Enroll(app core.App, remoteHead int64) error {
 		}
 		return inbox.Enroll(app, p.RemoteID, p.RemoteEpoch, remoteHead)
 	}
-	if int(p.Slot) >= len(p.Members) {
+	if !p.Failover && int(p.Slot) >= len(p.Members) {
 		return errors.New("local slot not enrolled")
 	}
 	if p.Failover {
 		if err := p.seedRoster(app); err != nil {
 			return err
+		}
+		if p.later() {
+			if _, err := app.DB().NewQuery(`INSERT INTO _nb_cdc_state(key,value) VALUES ('instance-failover-joining',1)`).Execute(); err != nil {
+				return err
+			}
 		}
 		if _, err := app.DB().NewQuery(`INSERT INTO _nb_cdc_state(key,value) VALUES ('instance-failover-feed',0),('instance-failover-durable',0),('instance-failover-sent',0)`).Execute(); err != nil {
 			return err
@@ -112,7 +117,7 @@ func (p Pair) Enroll(app core.App, remoteHead int64) error {
 		}
 	}
 	for i, m := range p.Members {
-		if i == int(p.Slot) || !p.Failover && p.Slot != 0 && i != 0 {
+		if i == int(p.Slot) || m.Node == p.LocalID || !p.Failover && p.Slot != 0 && i != 0 {
 			continue
 		}
 		if err := inbox.Enroll(app, m.Node, m.Epoch, remoteHead); err != nil {
@@ -322,6 +327,10 @@ func (p Pair) ValidateWindow(w Window) error {
 	if !p.accepts(w) || w.Contract != p.contractID() || len(w.Records) == 0 || len(w.Records) > maxRows {
 		return errors.New("invalid remote scope or incarnation")
 	}
+	return p.validateRecords(w)
+}
+
+func (p Pair) validateRecords(w Window) error {
 	for i, r := range w.Records {
 		if i > 0 {
 			prev := w.Records[i-1]

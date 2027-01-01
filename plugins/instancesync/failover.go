@@ -80,6 +80,7 @@ func (f *failoverRuntime) routes(e *core.ServeEvent) {
 		e.Router.POST(electedPath+"{slot}/raft", f.raft)
 		e.Router.POST(electedPath+"{slot}/submit", f.submit)
 		e.Router.GET(electedPath+"{slot}/feed", f.feed)
+		e.Router.GET(electedPath+"{slot}/snapshot", f.snapshot)
 		e.Router.POST(electedPath+"{slot}/ack", f.ack)
 	}
 }
@@ -562,4 +563,42 @@ func (f *failoverRuntime) nextFrame(ctx context.Context, head int64) (*elected.F
 		return nil, nil
 	}
 	return nil, elected.ErrNotLeader
+}
+
+// snapshot sends a member the synced rows as they stand here, so it can follow
+// the feed without replaying history the voters no longer hold.
+func (f *failoverRuntime) snapshot(e *core.RequestEvent) error {
+	slot, err := f.auth(e)
+	if err != nil {
+		return err
+	}
+	n := f.node.Load()
+	if n == nil {
+		return e.Error(http.StatusServiceUnavailable, "Voter not ready.", nil)
+	}
+	members, err := n.Members()
+	if err != nil || int(slot) >= len(members) {
+		return e.Error(http.StatusServiceUnavailable, "Replication state unavailable.", nil)
+	}
+	// Build it completely before sending, so a slow reader does not hold a
+	// database read transaction open.
+	file, err := os.CreateTemp(f.p.app.DataDir(), ".instance-snapshot-*")
+	if err != nil {
+		return e.InternalServerError("Snapshot unavailable.", nil)
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	m := members[slot]
+	err = f.p.pair.Export(e.Request.Context(), f.p.app, m.Node, m.Epoch, file)
+	if errors.Is(err, pair.ErrNotYetMember) {
+		return e.Error(http.StatusConflict, "This voter has not applied the addition yet.", nil)
+	}
+	if err != nil {
+		f.p.app.Logger().Warn("Instance sync could not build a snapshot", "detail", errorClass(err))
+		return e.InternalServerError("Snapshot unavailable.", nil)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return e.InternalServerError("Snapshot unavailable.", nil)
+	}
+	return e.Stream(http.StatusOK, "application/x-ndjson", file)
 }

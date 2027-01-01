@@ -5,14 +5,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/plugins/instancesync/internal/pair"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/wire"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
 )
 
@@ -167,4 +173,67 @@ func copyFiles(from, to string) error {
 		_, err = io.Copy(out, in)
 		return errors.Join(err, out.Sync(), out.Close())
 	})
+}
+
+// CatchUp prepares a later member from an untouched baseline copy: it fetches
+// the synced rows from a voter and merges them. Accounts, settings and other
+// collections stay as the baseline has them.
+func CatchUp(ctx context.Context, app core.App, configPath string, transport http.RoundTripper) error {
+	config, err := LoadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if !config.Failover {
+		return errors.New("only an elected group can be caught up")
+	}
+	group, err := describe(app, config)
+	if err != nil {
+		return err
+	}
+	if err := group.ValidateBinding(app); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := group.Baseline(ctx, app, strings.ToLower(config.BaselineDigest)); err != nil {
+			return err
+		}
+	}
+	client := &http.Client{Transport: transport, Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	failure := errors.New("no voter supplied a snapshot")
+	for slot := uint8(0); slot < voterCount; slot++ {
+		link, ok := config.Links[slot]
+		if !ok {
+			continue
+		}
+		token := os.Getenv(link.OutboundTokenEnv)
+		if err := wire.ValidateCredentials(os.Getenv(link.InboundTokenEnv), token); err != nil {
+			return err
+		}
+		// The same HTTPS origin rules as every other replication request.
+		if _, err := wire.NewHubSender(link.Origin, config.Slot, func() string { return token }, transport); err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(link.Origin, "/")+electedPath+strconv.Itoa(int(config.Slot))+"/snapshot", nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := client.Do(req)
+		if err != nil {
+			failure = errors.Join(failure, err)
+			continue
+		}
+		if res.StatusCode != http.StatusOK {
+			res.Body.Close()
+			failure = errors.Join(failure, fmt.Errorf("voter %d answered %d", slot, res.StatusCode))
+			continue
+		}
+		err = group.Import(ctx, app, res.Body)
+		res.Body.Close()
+		if err == nil {
+			return nil
+		}
+		failure = errors.Join(failure, err)
+	}
+	return failure
 }

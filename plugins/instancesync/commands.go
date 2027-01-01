@@ -32,5 +32,8 @@ func RegisterCommands(app core.App, root *cobra.Command) {
 	parent.AddCommand(&cobra.Command{Use: "join-copy NODE NEW_DIR", Short: "Write a data directory for a member added to an elected group", Args: cobra.ExactArgs(2), Annotations: map[string]string{core.SkipBootstrapAnnotation: "true"}, RunE: func(cmd *cobra.Command, args []string) error {
 		return JoinCopy(cmd.Context(), app, args[0], args[1])
 	}})
+	parent.AddCommand(&cobra.Command{Use: "catch-up CONFIG", Short: "Bring a later member up to date from a voter before first serving it", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		return CatchUp(cmd.Context(), app, args[0], nil)
+	}})
 	root.AddCommand(parent)
 }

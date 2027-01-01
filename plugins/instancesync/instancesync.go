@@ -103,7 +103,8 @@ func (c Config) validateHub() error {
 		return errors.New("cannot combine pair and hub configuration")
 	}
 	// A member added while the group runs is not in the starting list.
-	joining := int(c.Slot) >= len(c.Members)
+	joining := int(c.Slot) >= len(c.Members) ||
+		c.Failover && c.Slot >= voterCount && c.Members[c.Slot] != (pair.Member{Node: c.Node, Epoch: c.Epoch})
 	if joining && (!identityPattern.MatchString(c.Node) || !identityPattern.MatchString(c.Epoch)) {
 		return errors.New("invalid joining member identity")
 	}
@@ -232,6 +233,15 @@ func register(app core.App, path string, transport http.RoundTripper) error {
 		return p.bootstrap(e.App)
 	}})
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		if p.elected != nil {
+			pending, err := pair.Joining(e.App)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return errors.New(`run "instance-sync catch-up CONFIG" before serving this new member`)
+			}
+		}
 		if p.elected != nil {
 			p.elected.routes(e)
 		} else if len(p.peers) == 0 {
