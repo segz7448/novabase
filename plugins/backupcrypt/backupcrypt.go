@@ -4,6 +4,8 @@
 //	NOVABASE_BACKUP_ENCRYPTION  aes-256-gcm, xchacha20-poly1305 or aegis-256
 //	NOVABASE_BACKUP_KEY_FILE    key files, comma separated; the first protects
 //	                            new backups and all of them open old ones
+//	NOVABASE_BACKUP_KMS_KEY     external keys (see tools/kms); when set, the
+//	                            first protects new backups instead of a key file
 package backupcrypt
 
 import (
@@ -16,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/tools/kms"
 	"github.com/segz7448/novabase/tools/seal"
 	"github.com/spf13/cobra"
 )
@@ -23,15 +26,17 @@ import (
 const (
 	envAlgorithm = "NOVABASE_BACKUP_ENCRYPTION"
 	envKeys      = "NOVABASE_BACKUP_KEY_FILE"
+	envKMS       = "NOVABASE_BACKUP_KMS_KEY"
 )
 
 func keyFiles() []string { return seal.SplitPaths(os.Getenv(envKeys)) }
 
-func loadKeys() (*seal.LocalKeys, error) {
-	if len(keyFiles()) == 0 {
-		return nil, fmt.Errorf("set %s to a key file; `novabase encryption keygen <file>` makes one", envKeys)
+func loadKeys() (seal.Wrapper, error) {
+	keys, err := kms.FromEnv(envKeys, envKMS)
+	if err == nil && keys == nil {
+		err = fmt.Errorf("set %s to a key file (`novabase encryption keygen <file>` makes one) or %s to an external key", envKeys, envKMS)
 	}
-	return seal.LoadKeys(keyFiles())
+	return keys, err
 }
 
 // Register applies the owner's choice to every backup and restore, and adds
@@ -44,7 +49,7 @@ func Register(app core.App, root *cobra.Command) error {
 	if algorithm == "off" || algorithm == "none" {
 		algorithm = ""
 	}
-	if algorithm == "" && len(keyFiles()) == 0 {
+	if algorithm == "" && len(keyFiles()) == 0 && os.Getenv(envKMS) == "" {
 		return nil
 	}
 	if algorithm != "" {
@@ -73,6 +78,13 @@ func Register(app core.App, root *cobra.Command) error {
 		return e.Next()
 	})
 	if algorithm != "" {
+		// a server that cannot reach its key must say so now, not at backup time
+		app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+			if err := kms.Probe(context.Background(), keys); err != nil {
+				return err
+			}
+			return e.Next()
+		})
 		app.OnBackupCreate().BindFunc(func(e *core.BackupEvent) error {
 			ctx := e.Context
 			e.Seal = func(w io.Writer) (io.WriteCloser, error) { return seal.NewWriter(ctx, w, algorithm, keys) }

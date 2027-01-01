@@ -38,3 +38,5 @@ key variable the server hands out the stored encrypted bytes.
 - Tested on local storage; the S3 path shares the same code but was not run
   against a live bucket.
 - Backups carry the files as stored, so keep the file key with your restore plan.
+
+The key can also stay in an [external key manager](external-keys.md).

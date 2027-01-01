@@ -59,3 +59,5 @@ NOVABASE_BACKUP_KEY_FILE=/secure/backup.key novabase encryption decrypt nb_backu
 - The file size and its name are visible.
 - A server that is told to encrypt but cannot (unknown algorithm, missing or
   readable-by-others key file, key inside the data directory) does not start.
+
+The key can also stay in an [external key manager](external-keys.md).
