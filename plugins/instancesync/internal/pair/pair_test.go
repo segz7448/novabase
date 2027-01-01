@@ -139,3 +139,60 @@ func TestExternalWritersRetryAndConvergeInTwoDatabases(t *testing.T) {
 		}
 	}
 }
+
+// A burst larger than one window must not strand the pair: staging early keeps
+// every window inside the limits without waiting for a delivery retry.
+func TestStageUnderPressureKeepsBacklogDeliverable(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	app, err := tests.NewTestApp()
+	check(err)
+	t.Cleanup(app.Cleanup)
+	check(cdc.Register(app, cdc.Config{Collections: "syncnotes"}))
+	check(app.Bootstrap())
+	c := core.NewBaseCollection("syncnotes")
+	c.Id = "sync_collection"
+	c.Fields.Add(&core.TextField{Name: "body"})
+	check(app.Save(c))
+	check(Install(app))
+	insert := func(from, count, size int) {
+		t.Helper()
+		_, err := app.DB().NewQuery(`WITH RECURSIVE n(i) AS (SELECT {:a} UNION ALL SELECT i+1 FROM n WHERE i+1<{:b})
+			INSERT INTO syncnotes(id,body) SELECT printf('%015d',i), printf('%.*c',{:s},'x') FROM n`).
+			Bind(dbx.Params{"a": from, "b": from + count, "s": size}).Execute()
+		check(err)
+	}
+	insert(0, 1, 10)
+	changes, err := cdc.Read(app, 0, 10, c.Id)
+	check(err)
+	if len(changes) != 1 {
+		t.Fatal(changes)
+	}
+	p := Pair{"replica-phone-001", "replica-phone-epoch-001", 0, "replica-server-001", "replica-server-epoch-001",
+		map[string]Projection{c.Id: {Schema: changes[0].Schema, Fields: map[string]bool{"body": true}}}, ""}
+	check(p.Stage(app))
+	staged := func() (n int) {
+		t.Helper()
+		check(app.DB().NewQuery(`SELECT count(*) FROM _nb_instance_outbox`).Row(&n))
+		return n
+	}
+	insert(1, 100, 10)
+	check(p.StageUnderPressure(app))
+	if staged() != 1 {
+		t.Fatal("staged below the threshold", staged())
+	}
+	// Three bursts of about 7 MiB are more than one 16 MiB window.
+	for i := 0; i < 3; i++ {
+		insert(1000+i*1000, 900, 8000)
+		check(p.StageUnderPressure(app))
+	}
+	rows, size, err := cdc.ConsumerBacklog(app, consumer)
+	check(err)
+	if staged() != 4 || rows != 0 || size != 0 {
+		t.Fatal(staged(), rows, size)
+	}
+}

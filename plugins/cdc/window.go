@@ -91,6 +91,17 @@ func ConsumerCaughtUp(app core.App, name string) (bool, error) {
 	return caughtUp, err
 }
 
+// ConsumerBacklog is a read-only estimate of what the next ConsumeWindow call
+// for a registered consumer would have to take, counted like its limits.
+func ConsumerBacklog(app core.App, name string) (rows, size int, err error) {
+	bytes := "length(CAST(data AS BLOB)) + 128"
+	if hasBefore(app) {
+		bytes += " + length(CAST(old_data AS BLOB))"
+	}
+	err = app.ConcurrentDB().NewQuery(`SELECT count(*),COALESCE(SUM(`+bytes+`),0) FROM _nb_changes WHERE seq>(SELECT seq FROM _nb_cdc_cursors WHERE name={:name})`).Bind(dbx.Params{"name": name}).Row(&rows, &size)
+	return rows, size, err
+}
+
 // SetConsumerBaseline initializes a new consumer at the current head. Call
 // inside the same transaction that captured and verified the data snapshot.
 // It cannot replace a receipt, reset a consumer, or silently skip a backlog

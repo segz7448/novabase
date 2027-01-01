@@ -92,6 +92,18 @@ func (p Pair) StagePending(app core.App) error {
 	return p.Stage(app)
 }
 
+// StageUnderPressure stages early once unstaged changes reach a quarter of the
+// window limits. Delivery retries back off to a minute while a peer is away, and
+// a backlog past the limits can never be staged, so waiting for the next retry
+// could stall the pair for good. Below the threshold it writes nothing.
+func (p Pair) StageUnderPressure(app core.App) error {
+	rows, size, err := cdc.ConsumerBacklog(app, consumer)
+	if err != nil || rows < maxRows/4 && size < maxBody/4 {
+		return err
+	}
+	return p.Stage(app)
+}
+
 // Stage atomically saves one outgoing CDC window. There can be more than one
 // safely committed source transaction in a window; none are split.
 func (p Pair) Stage(app core.App) error {

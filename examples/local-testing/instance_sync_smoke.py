@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Two actual NovaBase processes, verified TLS, offline writes, hard restart."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -104,6 +105,23 @@ def main():
                 c['baselineDigest'] = json.loads(run(i,'instance-sync','fingerprint',config[i]).stdout)['digest']
                 config[i].write_text(json.dumps(c))
             assert json.loads(config[0].read_text())['baselineDigest'] == json.loads(config[1].read_text())['baselineDigest']
+            if '--burst' in sys.argv[2:]:
+                # The peer stays away long enough for delivery retries to slow to a
+                # minute, then the node takes more than one window of writes.
+                token = start(0, True)
+                records = '/api/collections/sharednotes/records'
+                call(0, 'PATCH', path, {'title': 'pending before burst'}, token)
+                time.sleep(65)
+                with ThreadPoolExecutor(8) as pool:
+                    list(pool.map(lambda n: call(0, 'POST', records, {'title': f'burst-{n}', 'body': 'x' * 4900}, token), range(4200)))
+                right = start(1, True)
+                deadline = time.monotonic() + 150
+                while call(1, 'GET', records + '?perPage=1', token=right)['totalItems'] != 4201:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError('offline burst never reached the peer')
+                    time.sleep(1)
+                print('PASS: 4,200 records (about 20 MiB) written while the peer was offline all reached it')
+                return
             token = start(0, True)
             call(0, 'PATCH', path, {'title':'left offline edit'}, token)
             stop(0, hard=True)

@@ -307,7 +307,14 @@ func (p *plugin) start() {
 	p.cancel = cancel
 	p.done = make(chan struct{})
 	done := p.done
-	go func() { defer close(done); p.run(ctx) }()
+	go func() {
+		defer close(done)
+		var relief sync.WaitGroup
+		relief.Add(1)
+		go func() { defer relief.Done(); p.relieve(ctx) }()
+		p.run(ctx)
+		relief.Wait()
+	}()
 }
 
 func (p *plugin) stop() {
@@ -344,6 +351,25 @@ func (p *plugin) run(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-timer.C:
+		}
+	}
+}
+
+// relieve keeps the unstaged backlog inside the window limits while run is
+// backing off or waiting on a slow delivery.
+func (p *plugin) relieve(ctx context.Context) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	var lastLog time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if err := p.pair.StageUnderPressure(p.app); err != nil && ctx.Err() == nil && time.Since(lastLog) >= time.Minute {
+			p.app.Logger().Warn("Instance sync could not stage its backlog", "detail", errorClass(err))
+			lastLog = time.Now()
 		}
 	}
 }

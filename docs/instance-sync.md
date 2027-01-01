@@ -72,6 +72,10 @@ provisional value may be displayed until review. Superusers can page through
   commits, but tombstone history can grow. Watch storage growth.
 - Bounded work prevents unending batches: a 10,000-change/16 MiB source
   backlog, 16 MiB payload or attachment window limit may require recovery.
+  The backlog is staged every second once it reaches a quarter of that limit,
+  including while the peer is unreachable, so it is reached only by writing past
+  it faster than staging can run, such as one very large transaction. Staged
+  windows wait on disk until the peer acknowledges them.
   A window is never silently truncated. Monitor stalled acknowledgments and
   available disk space. No automatic reseed runs on either peer.
 - Preserve both original instances and their pending edits. Create an
