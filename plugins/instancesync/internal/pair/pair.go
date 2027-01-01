@@ -47,8 +47,9 @@ type Pair struct {
 	RemoteEpoch    string
 	Scope          map[string]Projection // verified stable collection IDs
 	BaselineDigest string
-	Members        []Member `json:",omitempty"` // slot 0 is the hub; absent for v1 pairs
-	Failover       bool     `json:",omitempty"`
+	Members        []Member        `json:",omitempty"` // slot 0 is the hub; absent for v1 pairs
+	Failover       bool            `json:",omitempty"`
+	former         map[string]bool // removed members of an elected group
 }
 
 type Window struct {
@@ -97,7 +98,10 @@ func (p Pair) Enroll(app core.App, remoteHead int64) error {
 		return errors.New("local slot not enrolled")
 	}
 	if p.Failover {
-		if _, err := app.DB().NewQuery(`INSERT INTO _nb_cdc_state(key,value) VALUES ('instance-failover-feed',0),('instance-failover-durable',0)`).Execute(); err != nil {
+		if err := p.seedRoster(app); err != nil {
+			return err
+		}
+		if _, err := app.DB().NewQuery(`INSERT INTO _nb_cdc_state(key,value) VALUES ('instance-failover-feed',0),('instance-failover-durable',0),('instance-failover-sent',0)`).Execute(); err != nil {
 			return err
 		}
 	}
@@ -148,6 +152,10 @@ func (p Pair) StageUnderPressure(app core.App) error {
 // safely committed source transaction in a window; none are split.
 func (p Pair) Stage(app core.App) error {
 	return cdc.ConsumeWindow(app, consumer, maxRows, maxBody, func(tx core.App, after, head int64, changes []cdc.Change) error {
+		p, err := p.Current(tx)
+		if err != nil {
+			return err
+		}
 		if len(changes) != 0 {
 			if _, err := p.snapshotScope(tx); err != nil {
 				return err
@@ -285,15 +293,17 @@ func Acknowledge(app core.App, head int64) error {
 // approved selection before it can advance any replication state.
 func (p Pair) contractID() string {
 	if len(p.Members) > 0 {
-		protocol := "turbo-x100.instance.hub.v1"
+		protocol, members := "turbo-x100.instance.hub.v1", p.Members
 		if p.Failover {
-			protocol = "turbo-x100.instance.failover.v1"
+			protocol = "turbo-x100.instance.failover.v2"
+			// Only the voters are fixed; the others may change while running.
+			members = members[:Voters]
 		}
 		encoded, _ := json.Marshal(struct {
 			Protocol, Baseline string
 			Scope              map[string]Projection
 			Members            []Member
-		}{protocol, p.BaselineDigest, p.Scope, p.Members})
+		}{protocol, p.BaselineDigest, p.Scope, members})
 		sum := sha256.Sum256(encoded)
 		return hex.EncodeToString(sum[:])
 	}
@@ -341,6 +351,10 @@ func (p Pair) Apply(app core.App, w Window, project func(core.App, records.Recor
 	if project == nil {
 		return false, errors.New("missing projection")
 	}
+	p, err := p.Current(app)
+	if err != nil {
+		return false, err
+	}
 	if err := p.ValidateWindow(w); err != nil {
 		return false, err
 	}
@@ -384,10 +398,16 @@ func (p Pair) accepts(w Window) bool {
 		return false
 	}
 	m := p.Members[w.Slot]
+	if m.Node == "" {
+		return false // an unused or vacated slot
+	}
 	return m.Node == w.Sender && m.Epoch == w.Epoch
 }
 
 func (p Pair) remoteOrigin(origin string) bool {
+	if p.Failover && p.former[origin] {
+		return true
+	}
 	if len(p.Members) == 0 {
 		return origin == p.RemoteID
 	}
@@ -439,14 +459,12 @@ func FeedCursor(app core.App) (int64, error) {
 	return head, err
 }
 
-// ApplyFed advances one globally ordered relay position. A copy already owns
-// its own local edits, so their echoed envelope only advances the feed cursor.
-func (p Pair) ApplyFed(ctx context.Context, app core.App, position int64, w Window) error {
+// ApplyFed advances one globally ordered feed position: either a writer's
+// window or a membership change. A copy already owns its own edits, so their
+// echoed window only advances the cursor.
+func (p Pair) ApplyFed(ctx context.Context, app core.App, position int64, w Window, change *MemberChange) error {
 	if !p.Failover || position < 1 {
 		return errors.New("invalid elected-hub relay position")
-	}
-	if err := p.ValidateWindow(w); err != nil {
-		return err
 	}
 	return app.RunInTransaction(func(tx core.App) error {
 		if _, err := tx.DB().NewQuery(`UPDATE _nb_cdc_state SET value=value WHERE key='instance-failover-feed'`).Execute(); err != nil {
@@ -462,8 +480,26 @@ func (p Pair) ApplyFed(ctx context.Context, app core.App, position int64, w Wind
 		if position-head != 1 {
 			return errors.New("gap in elected-hub relay feed")
 		}
-		if w.Slot != p.Slot {
-			if _, err := p.Apply(tx, w, func(tx core.App, r records.Record) error { return p.Project(ctx, tx, r) }); err != nil {
+		cur, err := p.Current(tx)
+		if err != nil {
+			return err
+		}
+		switch {
+		case change != nil:
+			// Stage rows already captured under the old roster first.
+			if err := cur.Stage(tx); err != nil {
+				return err
+			}
+			if err := p.applyMember(tx, *change); err != nil {
+				return err
+			}
+		case w.Sender == p.LocalID && w.Epoch == p.Epoch:
+			// Remembered so a copy made from this one knows where we were.
+			if _, err := tx.DB().NewQuery(`UPDATE _nb_cdc_state SET value={:h} WHERE key='instance-failover-sent'`).Bind(dbx.Params{"h": w.Head}).Execute(); err != nil {
+				return err
+			}
+		default:
+			if _, err := cur.Apply(tx, w, func(tx core.App, r records.Record) error { return cur.Project(ctx, tx, r) }); err != nil {
 				return err
 			}
 		}

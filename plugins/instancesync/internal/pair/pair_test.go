@@ -47,7 +47,7 @@ func TestExternalWritersRetryAndConvergeInTwoDatabases(t *testing.T) {
 		t.Fatal(changes)
 	}
 	scope := map[string]Projection{cid: {Schema: changes[0].Schema, Fields: map[string]bool{"title": true, "body": true}}}
-	a, b := Pair{leftID, leftEpoch, 0, rightID, rightEpoch, scope, "", nil, false}, Pair{rightID, rightEpoch, 1, leftID, leftEpoch, scope, "", nil, false}
+	a, b := Pair{leftID, leftEpoch, 0, rightID, rightEpoch, scope, "", nil, false, nil}, Pair{rightID, rightEpoch, 1, leftID, leftEpoch, scope, "", nil, false, nil}
 	check(a.Enroll(left, 0))
 	check(b.Enroll(right, 0))
 	project := func(tx core.App, r records.Record) error {
@@ -173,7 +173,7 @@ func TestStageUnderPressureKeepsBacklogDeliverable(t *testing.T) {
 		t.Fatal(changes)
 	}
 	p := Pair{"replica-phone-001", "replica-phone-epoch-001", 0, "replica-server-001", "replica-server-epoch-001",
-		map[string]Projection{c.Id: {Schema: changes[0].Schema, Fields: map[string]bool{"body": true}}}, "", nil, false}
+		map[string]Projection{c.Id: {Schema: changes[0].Schema, Fields: map[string]bool{"body": true}}}, "", nil, false, nil}
 	check(p.Stage(app))
 	staged := func() (n int) {
 		t.Helper()

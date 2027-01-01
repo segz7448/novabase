@@ -3,6 +3,7 @@ package elected
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func (c *cluster) node(i int) *Node { c.mu.Lock(); defer c.mu.Unlock(); return c
 
 func (c *cluster) start(i int) {
 	c.t.Helper()
-	n, err := Start(context.Background(), c.apps[i], uint64(i+1), "test-group", []uint64{1, 2, 3}, 4, func(to uint64, raw []byte) bool {
+	n, err := Start(context.Background(), c.apps[i], uint64(i+1), "test-group", []uint64{1, 2, 3}, testMembers(), func(to uint64, raw []byte) bool {
 		target := c.node(int(to - 1))
 		if target == nil {
 			return false
@@ -117,7 +118,7 @@ func TestBoundedRelayLog(t *testing.T) {
 	write := func(count int) {
 		t.Helper()
 		for range count {
-			w := pair.Window{Slot: 3, Sender: "writer", After: writerHead, Head: writerHead + 1}
+			w := pair.Window{Slot: 3, Sender: testMembers()[3].Node, Epoch: testMembers()[3].Epoch, After: writerHead, Head: writerHead + 1}
 			c.retry("submit", func(ctx context.Context, n *Node) error { return n.Submit(ctx, w) })
 			writerHead++
 		}
@@ -196,7 +197,7 @@ func TestBoundedRelayLog(t *testing.T) {
 		c.start(i)
 	}
 	c.retry("duplicate", func(ctx context.Context, n *Node) error {
-		return n.Submit(ctx, pair.Window{Slot: 3, After: 159, Head: 160})
+		return n.Submit(ctx, pair.Window{Slot: 3, Sender: testMembers()[3].Node, Epoch: testMembers()[3].Epoch, After: 159, Head: 160})
 	})
 	write(3)
 	for i := range 3 {
@@ -205,4 +206,12 @@ func TestBoundedRelayLog(t *testing.T) {
 			t.Fatalf("voter %d writer head %d %v", i, head, err)
 		}
 	}
+}
+
+func testMembers() []pair.Member {
+	var out []pair.Member
+	for i := range 4 {
+		out = append(out, pair.Member{Node: fmt.Sprintf("test-member-node-%d", i), Epoch: fmt.Sprintf("test-member-epoch-%d", i)})
+	}
+	return out
 }

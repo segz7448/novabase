@@ -42,9 +42,9 @@ type proposal struct {
 	reply chan error
 }
 
-func Start(ctx context.Context, app core.App, id uint64, binding string, voters []uint64, count int, send func(uint64, []byte) bool) (*Node, error) {
+func Start(ctx context.Context, app core.App, id uint64, binding string, voters []uint64, members []pair.Member, send func(uint64, []byte) bool) (*Node, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	store, err := open(ctx, app, binding, voters, count)
+	store, err := open(ctx, app, binding, voters, members)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -171,6 +171,12 @@ func (n *Node) Submit(ctx context.Context, w pair.Window) error {
 	if n.Leader() != n.id {
 		return ErrNotLeader
 	}
+	if ok, err := n.isMember(w.Slot, w.Sender, w.Epoch); err != nil || !ok {
+		if err == nil {
+			err = ErrMembership
+		}
+		return err
+	}
 	head, err := n.WriterHead(w.Slot)
 	if err != nil {
 		return err
@@ -185,7 +191,7 @@ func (n *Node) Submit(ctx context.Context, w pair.Window) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(relayCommand{Slot: w.Slot, After: w.After, Head: w.Head, Window: payload})
+	data, err := json.Marshal(relayCommand{Slot: w.Slot, After: w.After, Head: w.Head, Window: payload, Sender: w.Sender, Epoch: w.Epoch})
 	if err != nil {
 		return err
 	}
@@ -280,8 +286,9 @@ func (n *Node) wait(ctx context.Context, done func() (bool, error)) error {
 // Next reads a committed frame; it never exposes an uncommitted Raft entry.
 func (n *Node) Next(after int64) (*Frame, error) {
 	var raw []byte
+	var member bool
 	var f Frame
-	err := n.store.pool.NewQuery(`SELECT position,window FROM _nb_instance_raft_feed WHERE position={:a}+1`).Bind(dbx.Params{"a": after}).Row(&f.Position, &raw)
+	err := n.store.pool.NewQuery(`SELECT position,member,window FROM _nb_instance_raft_feed WHERE position={:a}+1`).Bind(dbx.Params{"a": after}).Row(&f.Position, &member, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		var floor int64
 		if err = n.store.pool.NewQuery(`SELECT floor FROM _nb_instance_raft_progress WHERE id=1`).Row(&floor); err != nil {
@@ -295,7 +302,13 @@ func (n *Node) Next(after int64) (*Frame, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(raw, &f.Window); err != nil {
+	if member {
+		f.Member = &pair.MemberChange{}
+		err = json.Unmarshal(raw, f.Member)
+	} else {
+		err = json.Unmarshal(raw, &f.Window)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &f, nil
@@ -312,6 +325,18 @@ func (n *Node) Relay() (out Relay, err error) {
 	if err = n.store.pool.NewQuery(`SELECT head,floor FROM _nb_instance_raft_progress WHERE id=1`).Row(&out.Head, &out.Discarded); err != nil {
 		return out, err
 	}
-	err = n.store.pool.NewQuery(`SELECT position FROM _nb_instance_raft_receipts ORDER BY slot`).Column(&out.Confirmed)
-	return out, err
+	var rows []struct {
+		Slot     int   `db:"slot"`
+		Position int64 `db:"position"`
+	}
+	if err = n.store.pool.NewQuery(`SELECT slot,position FROM _nb_instance_raft_receipts ORDER BY slot`).All(&rows); err != nil {
+		return out, err
+	}
+	for _, r := range rows {
+		for len(out.Confirmed) < r.Slot {
+			out.Confirmed = append(out.Confirmed, -1) // no member in this slot
+		}
+		out.Confirmed = append(out.Confirmed, r.Position)
+	}
+	return out, nil
 }

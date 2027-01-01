@@ -6,6 +6,9 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/segz7448/novabase/plugins/instancesync/internal/causal"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/pair"
+
 	pb "go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
 )
@@ -14,27 +17,55 @@ import (
 // log prefix already applied durably on every enrolled copy. Edits past that
 // point remain in the normal log and feed.
 type relayCheckpoint struct {
-	Floor   int64   `json:"floor"`
-	Sources []int64 `json:"sources"`
+	Floor   int64                           `json:"floor"`
+	Sources [causal.MaxReplicas]int64       `json:"sources"`
+	Members [causal.MaxReplicas]pair.Member `json:"members"`
+	Epochs  []string                        `json:"epochs"`
 }
 
 const compactEvery = 16
 
 func (s *diskStore) checkpoint(snap *pb.Snapshot) (relayCheckpoint, error) {
-	if len(snap.GetData()) == 0 {
-		return relayCheckpoint{Sources: make([]int64, s.count)}, nil
-	}
 	var c relayCheckpoint
-	err := json.Unmarshal(snap.GetData(), &c)
-	if err != nil || c.Floor < 0 || len(c.Sources) != s.count {
-		return relayCheckpoint{}, errors.New("invalid relay checkpoint")
+	if len(snap.GetData()) == 0 {
+		for slot, m := range s.initial {
+			c.Members[slot] = m
+			c.Epochs = append(c.Epochs, m.Epoch)
+		}
+		return c, nil
+	}
+	if err := json.Unmarshal(snap.GetData(), &c); err != nil || c.Floor < 0 {
+		return c, errors.New("invalid relay checkpoint")
 	}
 	for _, h := range c.Sources {
 		if h < 0 {
-			return relayCheckpoint{}, errors.New("negative source cursor in checkpoint")
+			return c, errors.New("negative source cursor in checkpoint")
 		}
 	}
 	return c, nil
+}
+
+// advance replays one discarded frame into the checkpoint.
+func (c *relayCheckpoint) advance(slot int, head int64, member bool, raw []byte) error {
+	if slot < 0 || slot >= causal.MaxReplicas {
+		return errors.New("invalid slot in committed relay")
+	}
+	if !member {
+		c.Sources[slot] = head
+		return nil
+	}
+	var change pair.MemberChange
+	if err := json.Unmarshal(raw, &change); err != nil {
+		return err
+	}
+	c.Sources[slot] = 0
+	if change.Remove {
+		c.Members[slot] = pair.Member{}
+		return nil
+	}
+	c.Members[slot] = pair.Member{Node: change.Node, Epoch: change.Epoch}
+	c.Epochs = append(c.Epochs, change.Epoch)
+	return nil
 }
 
 func (s *diskStore) compact(tx *sql.Tx) (*pb.Snapshot, error) {
@@ -53,18 +84,22 @@ func (s *diskStore) compact(tx *sql.Tx) (*pb.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT slot,max(head) FROM _nb_instance_raft_feed WHERE position<=? GROUP BY slot`, minAck)
+	rows, err := tx.Query(`SELECT slot,head,member,CASE member WHEN 1 THEN window ELSE x'' END FROM _nb_instance_raft_feed WHERE position<=? ORDER BY position`, minAck)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var slot int
 		var head int64
-		if err = rows.Scan(&slot, &head); err != nil || slot < 0 || slot >= s.count {
-			rows.Close()
-			return nil, errors.New("invalid slot in committed relay")
+		var member bool
+		var raw []byte
+		if err = rows.Scan(&slot, &head, &member, &raw); err != nil {
+			return nil, err
 		}
-		c.Sources[slot] = max(c.Sources[slot], head)
+		if err = c.advance(slot, head, member, raw); err != nil {
+			return nil, err
+		}
 	}
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
@@ -127,10 +162,10 @@ func (s *diskStore) installSnapshot(tx *sql.Tx, snap *pb.Snapshot) error {
 	if _, err = tx.Exec(`UPDATE _nb_instance_raft_progress SET head=?,floor=? WHERE id=1`, c.Floor, c.Floor); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`UPDATE _nb_instance_raft_receipts SET position=?`, c.Floor); err != nil {
+	if _, err = tx.Exec(`UPDATE _nb_instance_raft_applied SET i=? WHERE singleton=1`, m.GetIndex()); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`UPDATE _nb_instance_raft_applied SET i=? WHERE singleton=1`, m.GetIndex()); err != nil {
+	if _, err = tx.Exec(`DELETE FROM _nb_instance_raft_members; DELETE FROM _nb_instance_raft_epochs; DELETE FROM _nb_instance_raft_receipts;`); err != nil {
 		return err
 	}
 	for slot, head := range c.Sources {
@@ -138,6 +173,19 @@ func (s *diskStore) installSnapshot(tx *sql.Tx, snap *pb.Snapshot) error {
 			if _, err = tx.Exec(`INSERT INTO _nb_instance_raft_sources(slot,head) VALUES(?,?)`, slot, head); err != nil {
 				return err
 			}
+		}
+		if m := c.Members[slot]; m.Node != "" {
+			if _, err = tx.Exec(`INSERT INTO _nb_instance_raft_members(slot,node,epoch) VALUES(?,?,?)`, slot, m.Node, m.Epoch); err != nil {
+				return err
+			}
+			if _, err = tx.Exec(`INSERT INTO _nb_instance_raft_receipts(slot,position) VALUES(?,?)`, slot, c.Floor); err != nil {
+				return err
+			}
+		}
+	}
+	for _, epoch := range c.Epochs {
+		if _, err = tx.Exec(`INSERT INTO _nb_instance_raft_epochs(epoch) VALUES(?)`, epoch); err != nil {
+			return err
 		}
 	}
 	return nil

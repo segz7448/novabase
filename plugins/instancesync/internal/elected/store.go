@@ -10,6 +10,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/pair"
 	raft "go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
@@ -29,11 +30,11 @@ type diskStore struct {
 	pool     *dbx.DB
 	db       *sql.Conn
 	members  []uint64
-	count    int
+	initial  []pair.Member
 	snapshot *pb.Snapshot
 }
 
-func open(ctx context.Context, app core.App, binding string, members []uint64, count int) (*diskStore, error) {
+func open(ctx context.Context, app core.App, binding string, members []uint64, initial []pair.Member) (*diskStore, error) {
 	pool, err := core.DefaultDBConnect(filepath.Join(app.DataDir(), FileName))
 	if err != nil {
 		return nil, err
@@ -63,7 +64,9 @@ func open(ctx context.Context, app core.App, binding string, members []uint64, c
  CREATE TABLE IF NOT EXISTS _nb_instance_raft_applied(singleton INTEGER PRIMARY KEY CHECK(singleton=1),i INTEGER NOT NULL) STRICT;
  INSERT OR IGNORE INTO _nb_instance_raft_applied(singleton,i) VALUES(1,1);
  CREATE TABLE IF NOT EXISTS _nb_instance_raft_sources(slot INTEGER PRIMARY KEY,head INTEGER NOT NULL) STRICT;
- CREATE TABLE IF NOT EXISTS _nb_instance_raft_feed(position INTEGER PRIMARY KEY,idx INTEGER NOT NULL,slot INTEGER NOT NULL,head INTEGER NOT NULL,window BLOB NOT NULL,UNIQUE(slot,head)) STRICT;
+ CREATE TABLE IF NOT EXISTS _nb_instance_raft_feed(position INTEGER PRIMARY KEY,idx INTEGER NOT NULL,slot INTEGER NOT NULL,head INTEGER NOT NULL,member INTEGER NOT NULL,window BLOB NOT NULL) STRICT;
+ CREATE TABLE IF NOT EXISTS _nb_instance_raft_members(slot INTEGER PRIMARY KEY,node TEXT NOT NULL,epoch TEXT NOT NULL) STRICT;
+ CREATE TABLE IF NOT EXISTS _nb_instance_raft_epochs(epoch TEXT PRIMARY KEY) STRICT;
  CREATE TABLE IF NOT EXISTS _nb_instance_raft_progress(id INTEGER PRIMARY KEY CHECK(id=1),head INTEGER NOT NULL,floor INTEGER NOT NULL) STRICT;
  INSERT OR IGNORE INTO _nb_instance_raft_progress VALUES(1,0,0);
  CREATE TABLE IF NOT EXISTS _nb_instance_raft_receipts(slot INTEGER PRIMARY KEY,position INTEGER NOT NULL) STRICT;`)
@@ -81,12 +84,10 @@ func open(ctx context.Context, app core.App, binding string, members []uint64, c
 	if string(bound) != binding {
 		return fail(errors.New(FileName + " belongs to a different pairing; move it aside before starting the new one"))
 	}
-	s := &diskStore{ctx: ctx, app: app, pool: pool, db: conn, members: members, count: count}
-	for i := range count {
-		if _, err = conn.ExecContext(ctx, `INSERT OR IGNORE INTO _nb_instance_raft_receipts VALUES(?,0)`, i); err != nil {
-			s.close()
-			return nil, err
-		}
+	s := &diskStore{ctx: ctx, app: app, pool: pool, db: conn, members: members, initial: initial}
+	if err = s.seedMembers(); err != nil {
+		s.close()
+		return nil, err
 	}
 	s.snapshot = &pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: proto.Uint64(1), Term: proto.Uint64(1), ConfState: &pb.ConfState{Voters: members}}}
 	var raw []byte
@@ -275,7 +276,7 @@ func (s *diskStore) apply(entries []*pb.Entry) error {
 			if err = json.Unmarshal(raw, &c); err != nil {
 				return err
 			}
-			if err = applyRelay(tx, e.GetIndex(), c, s.count); err != nil {
+			if err = applyRelay(tx, e.GetIndex(), c); err != nil {
 				return err
 			}
 		}
@@ -303,4 +304,36 @@ func (s *diskStore) apply(entries []*pb.Entry) error {
 func lockForWrite(tx *sql.Tx) error {
 	_, err := tx.Exec(`UPDATE _nb_instance_raft_applied SET i=i WHERE singleton=1`)
 	return err
+}
+
+// seedMembers records the configured members once. Later changes come only
+// from the replicated log, so a restart never restores a removed member.
+func (s *diskStore) seedMembers() error {
+	tx, err := s.db.BeginTx(s.ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT OR IGNORE INTO _nb_instance_raft_meta(key,raw) VALUES('seeded',x'01')`)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	for slot, m := range s.initial {
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO _nb_instance_raft_members(slot,node,epoch) VALUES(?,?,?)`, []any{slot, m.Node, m.Epoch}},
+			{`INSERT INTO _nb_instance_raft_epochs(epoch) VALUES(?)`, []any{m.Epoch}},
+			{`INSERT INTO _nb_instance_raft_receipts(slot,position) VALUES(?,0)`, []any{slot}},
+		} {
+			if _, err := tx.Exec(q.sql, q.args...); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }

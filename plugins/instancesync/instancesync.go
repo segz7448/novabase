@@ -94,13 +94,18 @@ func (c Config) validate() error {
 }
 
 func (c Config) validateHub() error {
-	if len(c.Members) < 3 || len(c.Members) > causal.MaxReplicas || int(c.Slot) >= len(c.Members) || len(c.Collections) == 0 || len(c.Collections) > 64 {
+	if len(c.Members) < 3 || len(c.Members) > causal.MaxReplicas || int(c.Slot) >= causal.MaxReplicas || (!c.Failover && int(c.Slot) >= len(c.Members)) || len(c.Collections) == 0 || len(c.Collections) > 64 {
 		return errors.New("invalid hub membership or scope")
 	}
 	if c.Peer != "" || c.PeerEpoch != "" || c.PeerOrigin != "" || c.InboundTokenEnv != "" || c.OutboundTokenEnv != "" {
 		return errors.New("cannot combine pair and hub configuration")
 	}
-	if c.Members[c.Slot] != (pair.Member{Node: c.Node, Epoch: c.Epoch}) {
+	// A member added while the group runs is not in the starting list.
+	joining := int(c.Slot) >= len(c.Members)
+	if joining && (!identityPattern.MatchString(c.Node) || !identityPattern.MatchString(c.Epoch)) {
+		return errors.New("invalid joining member identity")
+	}
+	if !joining && c.Members[c.Slot] != (pair.Member{Node: c.Node, Epoch: c.Epoch}) {
 		return errors.New("local identity must match the assigned hub slot")
 	}
 	seen := map[string]bool{}
@@ -120,6 +125,20 @@ func (c Config) validateHub() error {
 			return errors.New("each hub link needs two different credential environment variables")
 		}
 		used[l.InboundTokenEnv], used[l.OutboundTokenEnv] = true, true
+	}
+	// Voters may also carry links for free slots, ready for later members.
+	if c.Failover && c.Slot < voterCount {
+		for slot := len(c.Members); slot < causal.MaxReplicas; slot++ {
+			l, ok := c.Links[uint8(slot)]
+			if !ok {
+				continue
+			}
+			expected++
+			if l.InboundTokenEnv == l.OutboundTokenEnv || !envPattern.MatchString(l.InboundTokenEnv) || !envPattern.MatchString(l.OutboundTokenEnv) || used[l.InboundTokenEnv] || used[l.OutboundTokenEnv] {
+				return errors.New("each hub link needs two different credential environment variables")
+			}
+			used[l.InboundTokenEnv], used[l.OutboundTokenEnv] = true, true
+		}
 	}
 	if len(c.Links) != expected {
 		return errors.New("unexpected links for the configured replication topology")
@@ -222,6 +241,7 @@ func register(app core.App, path string, transport http.RoundTripper) error {
 		admin.GET("/conflicts/{collection}", p.conflicts)
 		if p.elected != nil {
 			admin.GET("/election", p.elected.status)
+			admin.POST("/members", p.elected.members).Bind(apis.BodyLimit(1 << 10))
 		}
 		admin.POST("/conflicts/{collection}/{record}", p.resolve).Bind(apis.BodyLimit(16 << 10))
 		if err := e.Next(); err != nil {

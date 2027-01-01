@@ -25,7 +25,7 @@ func TestCheckpointNeedsDurableData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store, err := open(context.Background(), app, "test-group", []uint64{1, 2, 3}, 4)
+	store, err := open(context.Background(), app, "test-group", []uint64{1, 2, 3}, testMembers())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestCheckpointNeedsDurableData(t *testing.T) {
 		Metadata: &pb.SnapshotMetadata{Index: proto.Uint64(80), Term: proto.Uint64(3), ConfState: &pb.ConfState{Voters: []uint64{1, 2, 3}}},
 		Data:     []byte(`{"floor":50,"sources":[0,20,30,0]}`),
 	}
-	if _, err := open(context.Background(), app, "another-group", []uint64{1, 2, 3}, 4); err == nil {
+	if _, err := open(context.Background(), app, "another-group", []uint64{1, 2, 3}, testMembers()); err == nil {
 		t.Fatal("reused consensus state from a different pairing")
 	}
 	install := func() error {

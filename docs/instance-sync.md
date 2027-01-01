@@ -52,7 +52,8 @@ it. Watch disk space and stalled deliveries; a spoke that stays offline can
 retain windows indefinitely. In this fixed-hub mode, if the hub is down, local
 writes still work, but spokes cannot exchange them until it returns. For a hub
 that moves by itself, use [automatic hub failover](#automatic-hub-failover).
-Membership cannot change in either mode. Existing pairs keep using their
+Only the failover mode can change
+membership while running. Existing pairs keep using their
 existing configuration.
 To turn a pair into a hub group, reconcile pending edits first and enroll new
 copies with fresh epochs from a verified common baseline; do not edit a live
@@ -72,6 +73,8 @@ voters have stored it, so a hub failure does not lose acknowledged changes.
   voter returns.
 - **Enrollment.** Turn this on only for new copies from a verified common
   baseline with fresh epochs. Do not add `failover` to an enrolled group.
+- **Members.** Slots `3` to `7` can be added and removed while the group runs,
+  as described below.
 - **Which three.** The voters are always the first three slots. Put them on
   separate machines that can reach each other. Each voter must be able to reach
   the others over HTTPS. Moving the voter role is not supported.
@@ -88,6 +91,32 @@ voters have stored it, so a hub failure does not lose acknowledged changes.
   discarded and the position each slot has confirmed.
 - **Timing.** Election normally takes a few seconds and writers retry within
   about three seconds. This has been tested on one machine, not across regions.
+
+### Add or remove a member
+
+Give each voter a link for the free slot before adding it (the same `links`
+entry as any other writer, with new credentials). Adding a link takes a
+restart, so restart voters one at a time; the other two keep the hub running.
+
+1. Ask the election status which slot is the hub, and send it (superuser)
+   `POST /api/novabase/instance-sync/v1/admin/members` with
+   `{"slot": 4, "node": "instance-school-east", "epoch": "instance-east-epoch01"}`.
+2. On a running, fully synced member, run `novabase instance-sync join-copy
+   instance-school-east NEW_DIR --dir DATA_DIR`. It refuses while that member
+   has undelivered edits or has not yet seen the addition.
+3. Move `NEW_DIR` to the new machine as its data directory. It is a copy of
+   the whole database, including superuser accounts, settings and any queued
+   jobs, plus local files. Protect it like a backup, and review anything that
+   would run twice, such as pending webhooks, before starting it.
+4. Give the new member the same config as the others with its own `node`,
+   `epoch`, `slot` and links to the three voters. Keep `members` as the group
+   started; do not add itself to that list. Start it.
+
+To remove a member, send the hub `{"slot": 4, "remove": true}`. Its later
+changes are refused, it can no longer read the feed, and voters stop keeping
+changes for it. Edits it had not delivered stay only on that machine. To bring
+it back, add it again with a new epoch and a new join copy. The three voters
+cannot be removed or replaced.
 
 ## Enroll a pair (two writers)
 

@@ -29,5 +29,8 @@ func RegisterCommands(app core.App, root *cobra.Command) {
 	parent.AddCommand(&cobra.Command{Use: "recovery-snapshot OUTPUT", Short: "Create a detached recovery data.db copy without changing either live peer", Args: cobra.ExactArgs(1), Annotations: map[string]string{core.SkipBootstrapAnnotation: "true"}, RunE: func(cmd *cobra.Command, args []string) error {
 		return RecoverySnapshot(cmd.Context(), app, args[0])
 	}})
+	parent.AddCommand(&cobra.Command{Use: "join-copy NODE NEW_DIR", Short: "Write a data directory for a member added to an elected group", Args: cobra.ExactArgs(2), Annotations: map[string]string{core.SkipBootstrapAnnotation: "true"}, RunE: func(cmd *cobra.Command, args []string) error {
+		return JoinCopy(cmd.Context(), app, args[0], args[1])
+	}})
 	root.AddCommand(parent)
 }

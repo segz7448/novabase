@@ -24,8 +24,8 @@ def main():
         root = Path(temp)
         env = {k: v for k, v in os.environ.items() if not k.startswith('NOVABASE_')}
         env.update(NOVABASE_CDC='*', NO_PROXY='127.0.0.1')
-        for i in range(count):
-            for j in range(count):
+        for i in range(count+1):
+            for j in range(count+1):
                 if i!=j:env[f'NB_TEST_{i}_{j}']=secrets.token_urlsafe(32)
         crt, key = root/'ca.pem', root/'key.pem'
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
@@ -35,13 +35,13 @@ def main():
         context = ssl.create_default_context(cafile=str(crt))
         ports = []
         with ExitStack() as stack:
-            for _ in range(count):
+            for _ in range(count+1):
                 sock=stack.enter_context(socket.socket())
                 sock.bind(('127.0.0.1',0))
                 ports.append(sock.getsockname()[1])
-        data=[root/f'data-{i}' for i in range(count)]
-        config=[root/f'config-{i}.json' for i in range(count)]
-        proc, logs = [None]*count, [[] for _ in range(count)]
+        data=[root/f'data-{i}' for i in range(count+1)]
+        config=[root/f'config-{i}.json' for i in range(count+1)]
+        proc, logs = [None]*(count+1), [[] for _ in range(count+1)]
         email, password = 'sync-admin@example.test', secrets.token_hex(20)
 
         def run(i, *args):
@@ -108,7 +108,7 @@ def main():
 
         try:
             run(0,'superuser','upsert',email,password)
-            token=[None]*count
+            token=[None]*(count+1)
             token[0]=start(0,False)
             collection=call(0,'POST','/api/collections',{'name':'sharednotes','type':'base',
                 'fields':[{'name':f'field{i}','type':'text'} for i in range(count)]+[{'name':'title','type':'text'},{'name':'file','type':'file','maxSelect':1}]},token[0])
@@ -126,12 +126,15 @@ def main():
                     links[j]={'origin':f'https://127.0.0.1:{ports[j]}',
                               'inboundTokenEnv':f'NB_TEST_{j}_{i}',
                               'outboundTokenEnv':f'NB_TEST_{i}_{j}'}
+                if i<3:  # a spare link on each voter for slot 4
+                    links[count]={'origin':f'https://127.0.0.1:{ports[count]}',
+                                  'inboundTokenEnv':f'NB_TEST_{count}_{i}','outboundTokenEnv':f'NB_TEST_{i}_{count}'}
                 c={**members[i],'slot':i,'members':members,'links':links,'failover':True,
                    'collections':{collection['id']:[f'field{n}' for n in range(count)]+['title','file']}}
                 config[i].write_text(json.dumps(c))
                 c['baselineDigest']=json.loads(run(i,'instance-sync','fingerprint',config[i]).stdout)['digest']
                 config[i].write_text(json.dumps(c))
-            assert len({json.loads(p.read_text())['baselineDigest'] for p in config})==1
+            assert len({json.loads(p.read_text())['baselineDigest'] for p in config[:count]})==1
             for i in range(count):token[i]=start(i,True)
             admin='/api/novabase/instance-sync/v1/admin/election'
             def leader(excluded=()):
@@ -213,19 +216,76 @@ def main():
             assert all(request(i,'GET',get_file,token=token[i])==b'attachment through elected hub' for i in range(count))
             with sqlite3.connect(data[3]/'data.db',timeout=2) as db:
                 wait(lambda:db.execute('SELECT COUNT(*) FROM _nb_instance_outbox').fetchone()==(0,), 'writer queue did not drain')
+            # Add a fifth member while the group keeps writing, and lose the
+            # hub right after the addition is confirmed.
+            newcomer={'node':'smoke-hub-member-late','epoch':'smoke-hub-epoch-late0'}
+            manage='/api/novabase/instance-sync/v1/admin/members'
+            wait(lambda:leader() is not None,'no hub before the addition')
+            hub=leader()
+            def rejected(want,i,body):
+                try: call(i,'POST',manage,body,token[i])
+                except urllib.error.HTTPError as e:
+                    assert e.code==want,(body,e.code,want); return
+                raise AssertionError(('membership change accepted',body))
+            try:
+                run(hub,'instance-sync','join-copy',newcomer['node'],root/'too-early')
+                raise AssertionError('copied for a member that was never added')
+            except subprocess.CalledProcessError:
+                assert not (root/'too-early').exists()
+            rejected(409,(hub+1)%3,{'slot':count,**newcomer})   # not the hub
+            rejected(400,hub,{'slot':1,'remove':True})          # a voter
+            rejected(400,hub,{'slot':3,**newcomer})             # taken
+            rejected(400,hub,{'slot':5,**newcomer})             # no link configured
+            call(hub,'POST',manage,{'slot':count,**newcomer},token[hub])
+            stop(hub,hard=True)
+            call(3,'PATCH',path,{'field3':'while joining'},token[3])
+            wait(lambda:all(value(i,'field3')=='while joining' for i in range(count) if i!=hub), 'no progress after adding a member')
+            token[hub]=start(hub,True)
+            donor=(hub+1)%3
+            def copied():
+                try: run(donor,'instance-sync','join-copy',newcomer['node'],data[count]); return True
+                except subprocess.CalledProcessError as e:
+                    print(e.stderr.decode()[-400:], file=sys.stderr); return False
+            wait(copied,'join copy never became available')
+            call(2 if donor!=2 else 0,'PATCH',path,{'field2':'after the copy'},token[2 if donor!=2 else 0])
+            joined=json.loads(config[3].read_text())
+            joined.update(newcomer, slot=count, links={j:{'origin':f'https://127.0.0.1:{ports[j]}',
+                'inboundTokenEnv':f'NB_TEST_{j}_{count}','outboundTokenEnv':f'NB_TEST_{count}_{j}'} for j in range(3)})
+            config[count].write_text(json.dumps(joined))
+            token[count]=start(count,True)
+            wait(lambda:value(count,'field2')=='after the copy' and value(count,'field3')=='while joining', 'new member did not catch up')
+            assert request(count,'GET',get_file,token=token[count])==b'attachment through elected hub'
+            call(count,'PATCH',path,{'title':'from the new member'},token[count])
+            wait(lambda:all(value(i,'title')=='from the new member' for i in range(count+1)), 'new member edit did not spread')
+            # Restart it, then remove it: its access and its writes stop.
+            stop(count,hard=True)
+            token[count]=start(count,True)
+            call(count,'PATCH',path,{'title':'after restart'},token[count])
+            wait(lambda:all(value(i,'title')=='after restart' for i in range(count+1)), 'restarted new member did not resume')
+            wait(lambda:leader() is not None,'no hub before the removal')
+            hub=leader()
+            call(hub,'POST',manage,{'slot':count,'remove':True},token[hub])
+            late='Bearer '+env[f'NB_TEST_{count}_{hub}']
+            refused(403,hub,'GET',f'{count}/feed?after=0',bearer=late)
+            call(count,'PATCH',path,{'title':'removed member edit'},token[count])
+            call(1,'PATCH',path,{'field1':'after removal'},token[1])
+            wait(lambda:all(value(i,'field1')=='after removal' for i in range(count)), 'group stalled after removal')
+            time.sleep(4)
+            assert all(value(i,'title')=='after restart' for i in range(count)), 'a removed member still wrote to the group'
+            stop(count)
             detached=root/'recovery.db'
             run(old,'instance-sync','recovery-snapshot',detached)
             with sqlite3.connect(detached) as db:
                 assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
                 assert db.execute("SELECT count(*) FROM sqlite_master WHERE name GLOB '_nb_instance_*'").fetchone()==(0,)
-            print(f'PASS: voter {old} killed; voter {replacement} relayed; no progress on one voter; local writes, quorum restore, file bytes and detached recovery passed')
+            print(f'PASS: voter {old} killed; voter {replacement} relayed; no progress on one voter; local writes, quorum restore, file bytes and detached recovery, late member join, hub loss during it and removal passed')
         except BaseException:
             for paths in logs:
                 for path in paths:
                     print(path.name, path.read_text(errors='replace')[-3000:], file=sys.stderr)
             raise
         finally:
-            for i in range(count):
+            for i in range(count+1):
                 stop(i)
 
 

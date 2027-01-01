@@ -78,6 +78,7 @@ func detach(ctx context.Context, path string) error {
 	defer tx.Rollback()
 	const defs = `DROP TABLE IF EXISTS _nb_instance_outbox;
  DROP TABLE IF EXISTS _nb_instance_delivery;
+ DROP TABLE IF EXISTS _nb_instance_members;
  DROP TABLE IF EXISTS _nb_instance_inbox;
  DROP TABLE IF EXISTS _nb_instance_versions;
  DROP TABLE IF EXISTS _nb_instance_scope;
@@ -90,7 +91,7 @@ func detach(ctx context.Context, path string) error {
 		return err
 	}
 	if n != 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM _nb_cdc_state WHERE key IN('instance-manifest','instance-outbox-head','instance-failover-feed','instance-failover-durable');
+		if _, err := tx.ExecContext(ctx, `DELETE FROM _nb_cdc_state WHERE key IN('instance-manifest','instance-outbox-head','instance-failover-feed','instance-failover-durable','instance-failover-sent');
   DELETE FROM _nb_cdc_cursors WHERE name='turbo-x100.instance-sync';`); err != nil {
 			return err
 		}

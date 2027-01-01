@@ -111,6 +111,33 @@ func (f *failoverRuntime) status(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, out)
 }
 
+// members adds or removes a writer. It must be sent to the elected hub, which
+// the election status endpoint names.
+func (f *failoverRuntime) members(e *core.RequestEvent) error {
+	e.Response.Header().Set("Cache-Control", "no-store")
+	var in pair.MemberChange
+	if err := decodeElected(e.Request.Body, &in); err != nil {
+		return e.BadRequestError("Expected slot, node, epoch or slot, remove.", nil)
+	}
+	n := f.node.Load()
+	if n == nil || n.Leader() != uint64(f.p.config.Slot)+1 {
+		return e.Error(http.StatusConflict, "Send this to the elected hub.", nil)
+	}
+	if _, linked := f.links[in.Slot]; !in.Remove && !linked && in.Slot != f.p.config.Slot {
+		return e.BadRequestError("Configure this voter's link for that slot first.", nil)
+	}
+	ctx, cancel := context.WithTimeout(e.Request.Context(), 5*time.Second)
+	defer cancel()
+	position, err := n.Change(ctx, in)
+	if errors.Is(err, elected.ErrMembership) {
+		return e.BadRequestError(strings.TrimPrefix(err.Error(), elected.ErrMembership.Error()+"\n"), nil)
+	}
+	if err != nil {
+		return e.Error(http.StatusServiceUnavailable, "Change not confirmed; check the election status before retrying.", nil)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"position": position})
+}
+
 func (f *failoverRuntime) auth(e *core.RequestEvent) (uint8, error) {
 	e.Response.Header().Set("Cache-Control", "no-store")
 	v, err := strconv.ParseUint(e.Request.PathValue("slot"), 10, 8)
@@ -126,6 +153,16 @@ func (f *failoverRuntime) auth(e *core.RequestEvent) (uint8, error) {
 	a, b := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
 	if subtle.ConstantTimeCompare(a[:], b[:]) != 1 {
 		return 0, e.UnauthorizedError("Instance link is not authorized.", nil)
+	}
+	// A removed member keeps its credential in our config; refuse it anyway.
+	if n := f.node.Load(); n != nil && v >= voterCount {
+		members, err := n.Members()
+		if err != nil {
+			return 0, e.Error(http.StatusServiceUnavailable, "Replication state unavailable.", nil)
+		}
+		if v >= uint64(len(members)) || members[v].Node == "" {
+			return 0, e.ForbiddenError("That slot has no member.", nil)
+		}
 	}
 	return uint8(v), nil
 }
@@ -352,7 +389,7 @@ func (f *failoverRuntime) start() error {
 	var n *elected.Node
 	if f.p.config.Slot < voterCount {
 		var err error
-		n, err = elected.Start(ctx, f.p.app, uint64(f.p.config.Slot)+1, f.p.pair.ContractID(), initialVoters, len(f.p.config.Members), f.send)
+		n, err = elected.Start(ctx, f.p.app, uint64(f.p.config.Slot)+1, f.p.pair.ContractID(), initialVoters, f.p.config.Members, f.send)
 		if err != nil {
 			cancel()
 			return err
@@ -433,7 +470,11 @@ func (f *failoverRuntime) push(ctx context.Context) error {
 }
 
 func (f *failoverRuntime) sendWindow(ctx context.Context, w pair.Window) error {
-	if err := f.p.pair.ValidateWindow(w); err != nil {
+	cur, err := f.p.pair.Current(f.p.app)
+	if err != nil {
+		return err
+	}
+	if err := cur.ValidateWindow(w); err != nil {
 		return err
 	}
 	var payload []byte
@@ -488,7 +529,7 @@ func (f *failoverRuntime) pull(ctx context.Context) error {
 		if err != nil || frame == nil {
 			return err
 		}
-		if err := f.p.pair.ApplyFed(ctx, f.p.app, frame.Position, frame.Window); err != nil {
+		if err := f.p.pair.ApplyFed(ctx, f.p.app, frame.Position, frame.Window, frame.Member); err != nil {
 			return err
 		}
 	}

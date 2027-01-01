@@ -17,6 +17,10 @@ func (p Pair) ContractID() string { return p.contractID() }
 // it becomes an immutable entry of the replicated feed. A malformed window
 // that reached the feed would stop every copy at that position.
 func (p Pair) ValidateIngress(app core.App, w Window) error {
+	p, err := p.Current(app)
+	if err != nil {
+		return err
+	}
 	if err := p.ValidateWindow(w); err != nil {
 		return err
 	}
@@ -86,4 +90,14 @@ func MarkDurable(ctx context.Context, app core.App) (int64, error) {
 	err = conn.QueryRowContext(ctx, `UPDATE _nb_cdc_state SET value=(SELECT value FROM _nb_cdc_state WHERE key='instance-failover-feed')
 		WHERE key='instance-failover-durable' RETURNING CAST(value AS INTEGER)`).Scan(&durable)
 	return durable, err
+}
+
+// MemberChange adds a writer to a running elected group, or removes one. It
+// travels in the shared feed, so every copy learns it at the same position.
+// The first three slots vote and never change.
+type MemberChange struct {
+	Slot   uint8  `json:"slot"`
+	Node   string `json:"node,omitempty"`
+	Epoch  string `json:"epoch,omitempty"`
+	Remove bool   `json:"remove,omitempty"`
 }
