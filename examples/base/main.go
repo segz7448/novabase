@@ -41,6 +41,7 @@ import (
 	"github.com/segz7448/novabase/plugins/hybrid"
 	"github.com/segz7448/novabase/plugins/imports"
 	"github.com/segz7448/novabase/plugins/inbox"
+	"github.com/segz7448/novabase/plugins/incremental"
 	"github.com/segz7448/novabase/plugins/instancesync"
 	"github.com/segz7448/novabase/plugins/ipfirewall"
 	"github.com/segz7448/novabase/plugins/jsvm"
@@ -333,6 +334,7 @@ func main() {
 	vectorbuckets.Register(app)
 	sqlitereplica.Register(app, app.RootCmd)
 	sqlitereplica.RegisterBranch(app, app.RootCmd)
+	incremental.Register(app, app.RootCmd)
 	recovery.Register(app, app.RootCmd)
 	recovery.RegisterOwner(app, app.RootCmd, novabase.Version)
 	pitr.Register(app, app.RootCmd, os.Getenv("NOVABASE_PITR_DIR"))
