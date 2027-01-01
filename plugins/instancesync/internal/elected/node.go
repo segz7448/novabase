@@ -1,0 +1,317 @@
+package elected
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"sync/atomic"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/instancesync/internal/pair"
+	raft "go.etcd.io/raft/v3"
+	pb "go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/proto"
+)
+
+var ErrNotLeader = errors.New("elected hub is unavailable on this instance")
+
+const Tick = 100 * time.Millisecond
+
+// Node is a voter. Its one event loop owns all Raft methods and durable writes.
+// send must enqueue bounded work and return without waiting on the network.
+type Node struct {
+	id       uint64
+	app      core.App
+	store    *diskStore
+	raw      *raft.RawNode
+	input    chan *pb.Message
+	proposal chan proposal
+	outgoing func(to uint64, raw []byte) bool
+	leader   atomic.Uint64
+	done     chan struct{}
+	cancel   context.CancelFunc
+}
+
+type proposal struct {
+	data  []byte
+	reply chan error
+}
+
+func Start(ctx context.Context, app core.App, id uint64, binding string, voters []uint64, count int, send func(uint64, []byte) bool) (*Node, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	store, err := open(ctx, app, binding, voters, count)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	fail := func(err error) (*Node, error) { store.close(); cancel(); return nil, err }
+	index, err := store.appliedIndex()
+	if err != nil {
+		return fail(err)
+	}
+	raw, err := raft.NewRawNode(&raft.Config{ID: id, Storage: store, Applied: index, ElectionTick: 10, HeartbeatTick: 2,
+		CheckQuorum: true, PreVote: true, DisableProposalForwarding: true, MaxSizePerMsg: 17 << 20, MaxInflightMsgs: 4, MaxInflightBytes: 32 << 20,
+		MaxUncommittedEntriesSize: 32 << 20, MaxCommittedSizePerReady: 24 << 20,
+		// The library narrates every election step. Failures that stop a
+		// voter are logged by the loop below.
+		Logger: &raft.DefaultLogger{Logger: log.New(io.Discard, "", 0)}})
+	if err != nil {
+		return fail(err)
+	}
+	n := &Node{id: id, app: app, store: store, raw: raw, input: make(chan *pb.Message, 32), proposal: make(chan proposal), outgoing: send, done: make(chan struct{}), cancel: cancel}
+	go n.loop(ctx)
+	return n, nil
+}
+
+func (n *Node) loop(ctx context.Context) {
+	defer close(n.done)
+	defer n.store.close()
+	defer n.leader.Store(0)
+	ticker := time.NewTicker(Tick)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		for n.raw.HasReady() {
+			ready := n.raw.Ready()
+			if !n.persist(ctx, "consensus state could not be saved", func() error { return n.store.saveReady(ready) }) {
+				return
+			}
+			for _, m := range ready.Messages {
+				raw, err := proto.Marshal(m)
+				sent := err == nil && n.outgoing(m.GetTo(), raw)
+				if !sent {
+					n.raw.ReportUnreachable(m.GetTo())
+				}
+				if m.GetType() == pb.MsgSnap {
+					// Without this report a follower stays paused forever. A lost
+					// checkpoint is offered again after the next heartbeat.
+					status := raft.SnapshotFinish
+					if !sent {
+						status = raft.SnapshotFailure
+					}
+					n.raw.ReportSnapshot(m.GetTo(), status)
+				}
+			}
+			if !n.persist(ctx, "a committed entry could not be applied", func() error { return n.store.apply(ready.CommittedEntries) }) {
+				return
+			}
+			n.raw.Advance(ready)
+		}
+		n.leader.Store(n.raw.BasicStatus().Lead)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			n.raw.Tick()
+		case m := <-n.input:
+			_ = n.raw.Step(m) // retry of messages for an earlier term is normal
+		case req := <-n.proposal:
+			if n.raw.BasicStatus().RaftState != raft.StateLeader {
+				req.reply <- ErrNotLeader
+				continue
+			}
+			req.reply <- n.raw.Propose(req.data)
+		}
+	}
+}
+
+// persist retries a rolled-back write until it lands or the node stops. The
+// voter sends nothing meanwhile, so the others elect around a stuck disk, and
+// a brief lock or full disk does not retire this voter until restart.
+func (n *Node) persist(ctx context.Context, what string, write func() error) bool {
+	delay := 50 * time.Millisecond
+	var lastLog time.Time
+	for ctx.Err() == nil {
+		err := write()
+		if err == nil {
+			return true
+		}
+		if ctx.Err() == nil && time.Since(lastLog) >= time.Minute {
+			n.app.Logger().Error("Instance failover voter is waiting: "+what, "error", err.Error())
+			lastLog = time.Now()
+		}
+		n.leader.Store(0)
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 2*time.Second)
+	}
+	return false
+}
+
+func (n *Node) Stop()          { n.cancel(); <-n.done }
+func (n *Node) Leader() uint64 { return n.leader.Load() }
+
+func (n *Node) Step(ctx context.Context, m *pb.Message) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-n.done:
+		return ErrNotLeader
+	case n.input <- m:
+		return nil
+	default:
+		return errors.New("voter busy")
+	}
+}
+
+func (n *Node) WriterHead(slot uint8) (head int64, err error) {
+	err = n.store.pool.NewQuery(`SELECT coalesce((SELECT head FROM _nb_instance_raft_sources WHERE slot={:s}),0)`).Bind(dbx.Params{"s": slot}).Row(&head)
+	return
+}
+
+// Submit returns success only after that writer's window is committed by a
+// quorum and applied. Never acknowledge a pending proposal or a local write.
+func (n *Node) Submit(ctx context.Context, w pair.Window) error {
+	if n.Leader() != n.id {
+		return ErrNotLeader
+	}
+	head, err := n.WriterHead(w.Slot)
+	if err != nil {
+		return err
+	}
+	if head >= w.Head {
+		return nil
+	}
+	if w.After != head || w.Head <= w.After || w.Head-w.After != 1 {
+		return errors.New("gap in writer's relay sequence")
+	}
+	payload, err := json.Marshal(w)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(relayCommand{Slot: w.Slot, After: w.After, Head: w.Head, Window: payload})
+	if err != nil {
+		return err
+	}
+	if err = n.propose(ctx, data); err != nil {
+		return err
+	}
+	return n.wait(ctx, func() (bool, error) {
+		head, err := n.WriterHead(w.Slot)
+		return head >= w.Head, err
+	})
+}
+
+// ErrCompacted means every enrolled copy had durably applied the requested
+// position, so the asker must be running from an older restore.
+var ErrCompacted = errors.New("relay position was already discarded")
+
+func (n *Node) receipt(slot uint8) (position int64, err error) {
+	err = n.store.pool.NewQuery(`SELECT coalesce((SELECT position FROM _nb_instance_raft_receipts WHERE slot={:s}),0)`).Bind(dbx.Params{"s": slot}).Row(&position)
+	return
+}
+
+// Ack records that a copy has durably applied the feed up to position. It
+// succeeds only once a quorum has committed that fact.
+func (n *Node) Ack(ctx context.Context, slot uint8, position int64) error {
+	if n.Leader() != n.id {
+		return ErrNotLeader
+	}
+	have, err := n.receipt(slot)
+	if err != nil || have >= position {
+		return err
+	}
+	var head int64
+	if err = n.store.pool.NewQuery(`SELECT head FROM _nb_instance_raft_progress WHERE id=1`).Row(&head); err != nil {
+		return err
+	}
+	if position > head {
+		return errors.New("acknowledgment beyond the committed feed")
+	}
+	data, err := json.Marshal(relayCommand{Slot: slot, Receipt: position})
+	if err != nil {
+		return err
+	}
+	if err = n.propose(ctx, data); err != nil {
+		return err
+	}
+	return n.wait(ctx, func() (bool, error) {
+		have, err := n.receipt(slot)
+		return have >= position, err
+	})
+}
+
+func (n *Node) propose(ctx context.Context, data []byte) error {
+	req := proposal{data: data, reply: make(chan error, 1)}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-n.done:
+		return ErrNotLeader
+	case n.proposal <- req:
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-n.done:
+		return ErrNotLeader
+	case err := <-req.reply:
+		return err
+	}
+}
+
+func (n *Node) wait(ctx context.Context, done func() (bool, error)) error {
+	ticker := time.NewTicker(30 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		ok, err := done()
+		if err != nil || ok {
+			return err
+		}
+		if n.Leader() != n.id {
+			return ErrNotLeader
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-n.done:
+			return ErrNotLeader
+		case <-ticker.C:
+		}
+	}
+}
+
+// Next reads a committed frame; it never exposes an uncommitted Raft entry.
+func (n *Node) Next(after int64) (*Frame, error) {
+	var raw []byte
+	var f Frame
+	err := n.store.pool.NewQuery(`SELECT position,window FROM _nb_instance_raft_feed WHERE position={:a}+1`).Bind(dbx.Params{"a": after}).Row(&f.Position, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		var floor int64
+		if err = n.store.pool.NewQuery(`SELECT floor FROM _nb_instance_raft_progress WHERE id=1`).Row(&floor); err != nil {
+			return nil, err
+		}
+		if after < floor {
+			return nil, ErrCompacted
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(raw, &f.Window); err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+// Relay describes what this voter still holds for the group.
+type Relay struct {
+	Head      int64   `json:"head"`
+	Discarded int64   `json:"discardedThrough"`
+	Confirmed []int64 `json:"confirmedBySlot"`
+}
+
+func (n *Node) Relay() (out Relay, err error) {
+	if err = n.store.pool.NewQuery(`SELECT head,floor FROM _nb_instance_raft_progress WHERE id=1`).Row(&out.Head, &out.Discarded); err != nil {
+		return out, err
+	}
+	err = n.store.pool.NewQuery(`SELECT position FROM _nb_instance_raft_receipts ORDER BY slot`).Column(&out.Confirmed)
+	return out, err
+}

@@ -49,12 +49,45 @@ baseline everywhere. Do not change an enrolled node's slot, epoch, or group.
 A disconnected spoke does not hold up delivery to other spokes. The hub
 stores each outgoing window once and keeps it until every spoke acknowledges
 it. Watch disk space and stalled deliveries; a spoke that stays offline can
-retain windows indefinitely. If the hub is down, local writes still work, but
-spokes cannot exchange them until it returns. There is no automatic failover
-or membership change. Existing pairs keep using their existing configuration.
+retain windows indefinitely. In this fixed-hub mode, if the hub is down, local
+writes still work, but spokes cannot exchange them until it returns. For a hub
+that moves by itself, use [automatic hub failover](#automatic-hub-failover).
+Membership cannot change in either mode. Existing pairs keep using their
+existing configuration.
 To turn a pair into a hub group, reconcile pending edits first and enroll new
 copies with fresh epochs from a verified common baseline; do not edit a live
 pair manifest in place.
+
+## Automatic hub failover
+
+Add `"failover": true` to every instance's config. Slots `0`, `1` and `2` are
+voters. They elect one of themselves as the hub, and if it stops, the other two
+elect a replacement. A change is acknowledged to its writer only after two
+voters have stored it, so a hub failure does not lose acknowledged changes.
+
+- **Links.** Each voter needs a link to every other instance. Slots `3` to `7`
+  link only to the three voters. Every direction has its own credential.
+- **Two of three voters must be up** to exchange changes. With one voter left,
+  every instance keeps accepting local writes and delivers them when a second
+  voter returns.
+- **Enrollment.** Turn this on only for new copies from a verified common
+  baseline with fresh epochs. Do not add `failover` to an enrolled group.
+- **Which three.** The voters are always the first three slots. Put them on
+  separate machines that can reach each other. Each voter must be able to reach
+  the others over HTTPS. Moving the voter role is not supported.
+- **Storage.** Voters keep election state and the shared feed in
+  `instance_raft.db` in the data directory. Do not delete, copy or restore it
+  separately. A node refuses to start with a file left from another pairing.
+- **Disk use.** Voters discard a change once every instance, including all
+  non-voters, has saved it. One instance that stays offline makes the voters
+  keep every later change. There is no automatic limit or eviction, so watch
+  disk space.
+- **Status.** Superusers can read `GET
+  /api/novabase/instance-sync/v1/admin/election`: the observed hub slot, this
+  instance's applied position and, on voters, the feed head, what has been
+  discarded and the position each slot has confirmed.
+- **Timing.** Election normally takes a few seconds and writers retry within
+  about three seconds. This has been tested on one machine, not across regions.
 
 ## Enroll a pair (two writers)
 

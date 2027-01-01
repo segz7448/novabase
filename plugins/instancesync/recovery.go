@@ -90,7 +90,7 @@ func detach(ctx context.Context, path string) error {
 		return err
 	}
 	if n != 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM _nb_cdc_state WHERE key IN('instance-manifest','instance-outbox-head');
+		if _, err := tx.ExecContext(ctx, `DELETE FROM _nb_cdc_state WHERE key IN('instance-manifest','instance-outbox-head','instance-failover-feed','instance-failover-durable');
   DELETE FROM _nb_cdc_cursors WHERE name='turbo-x100.instance-sync';`); err != nil {
 			return err
 		}

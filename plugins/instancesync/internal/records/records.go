@@ -267,3 +267,6 @@ func Merge(tx core.App, in Record) (Record, error) {
 	}
 	return local, nil
 }
+
+// Validate checks a record received from another copy without writing it.
+func (r Record) Validate() error { return r.validate(r.Collection, r.ID) }

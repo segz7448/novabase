@@ -48,6 +48,7 @@ type Pair struct {
 	Scope          map[string]Projection // verified stable collection IDs
 	BaselineDigest string
 	Members        []Member `json:",omitempty"` // slot 0 is the hub; absent for v1 pairs
+	Failover       bool     `json:",omitempty"`
 }
 
 type Window struct {
@@ -95,19 +96,24 @@ func (p Pair) Enroll(app core.App, remoteHead int64) error {
 	if int(p.Slot) >= len(p.Members) {
 		return errors.New("local slot not enrolled")
 	}
-	if p.Slot == 0 {
+	if p.Failover {
+		if _, err := app.DB().NewQuery(`INSERT INTO _nb_cdc_state(key,value) VALUES ('instance-failover-feed',0),('instance-failover-durable',0)`).Execute(); err != nil {
+			return err
+		}
+	}
+	if p.Slot == 0 && !p.Failover {
 		if _, err := app.DB().NewQuery(`CREATE TABLE IF NOT EXISTS _nb_instance_delivery (slot INTEGER PRIMARY KEY,head INTEGER NOT NULL CHECK(head>=0)) STRICT`).Execute(); err != nil {
 			return err
 		}
 	}
 	for i, m := range p.Members {
-		if i == int(p.Slot) || p.Slot != 0 && i != 0 {
+		if i == int(p.Slot) || !p.Failover && p.Slot != 0 && i != 0 {
 			continue
 		}
 		if err := inbox.Enroll(app, m.Node, m.Epoch, remoteHead); err != nil {
 			return err
 		}
-		if p.Slot == 0 {
+		if p.Slot == 0 && !p.Failover {
 			if _, err := app.DB().NewQuery(`INSERT INTO _nb_instance_delivery(slot,head) VALUES ({:s},0)`).Bind(dbx.Params{"s": i}).Execute(); err != nil {
 				return err
 			}
@@ -279,11 +285,15 @@ func Acknowledge(app core.App, head int64) error {
 // approved selection before it can advance any replication state.
 func (p Pair) contractID() string {
 	if len(p.Members) > 0 {
+		protocol := "turbo-x100.instance.hub.v1"
+		if p.Failover {
+			protocol = "turbo-x100.instance.failover.v1"
+		}
 		encoded, _ := json.Marshal(struct {
 			Protocol, Baseline string
 			Scope              map[string]Projection
 			Members            []Member
-		}{"turbo-x100.instance.hub.v1", p.BaselineDigest, p.Scope, p.Members})
+		}{protocol, p.BaselineDigest, p.Scope, p.Members})
 		sum := sha256.Sum256(encoded)
 		return hex.EncodeToString(sum[:])
 	}
@@ -296,32 +306,43 @@ func (p Pair) contractID() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Apply rechecks peer identity and scope, drains concurrent target mutations,
-// merges the entire window and writes the receipt atomically. Projection must
-// perform only SQLite operations through tx and must preserve approved scope.
-func (p Pair) Apply(app core.App, w Window, project func(core.App, records.Record) error) (bool, error) {
-	if !p.accepts(w) || w.Contract != p.contractID() || len(w.Records) == 0 || len(w.Records) > maxRows || project == nil {
-		return false, errors.New("invalid remote scope or incarnation")
+// ValidateWindow checks that a canonical payload matches this replication group.
+func (p Pair) ValidateWindow(w Window) error {
+	if !p.accepts(w) || w.Contract != p.contractID() || len(w.Records) == 0 || len(w.Records) > maxRows {
+		return errors.New("invalid remote scope or incarnation")
 	}
 	for i, r := range w.Records {
 		if i > 0 {
 			prev := w.Records[i-1]
 			if r.Collection < prev.Collection || r.Collection == prev.Collection && r.ID <= prev.ID {
-				return false, errors.New("noncanonical replication order or duplicate row")
+				return errors.New("noncanonical replication order or duplicate row")
 			}
 		}
 		s, ok := p.Scope[r.Collection]
 		if !ok || s.Schema != r.Schema {
-			return false, errors.New("remote collection or schema not selected")
+			return errors.New("remote collection or schema not selected")
 		}
 		if r.ID == "" || !r.Within(max(2, len(p.Members))) {
-			return false, errors.New("remote record has invalid identity or slots")
+			return errors.New("remote record has invalid identity or slots")
 		}
 		for field := range r.Fields {
 			if !s.Fields[field] {
-				return false, errors.New("remote field not selected")
+				return errors.New("remote field not selected")
 			}
 		}
+	}
+	return nil
+}
+
+// Apply rechecks peer identity and scope, drains concurrent target mutations,
+// merges the entire window and writes the receipt atomically. Projection must
+// perform only SQLite operations through tx and must preserve approved scope.
+func (p Pair) Apply(app core.App, w Window, project func(core.App, records.Record) error) (bool, error) {
+	if project == nil {
+		return false, errors.New("missing projection")
+	}
+	if err := p.ValidateWindow(w); err != nil {
+		return false, err
 	}
 	return inbox.Apply(app, inbox.Window{Sender: w.Sender, Epoch: w.Epoch, After: w.After, Head: w.Head}, func(tx core.App) error {
 		if _, err := p.snapshotScope(tx); err != nil {
@@ -333,7 +354,7 @@ func (p Pair) Apply(app core.App, w Window, project func(core.App, records.Recor
 		if err := p.ingestAttachments(tx, w); err != nil {
 			return err
 		}
-		if len(p.Members) > 0 && p.Slot == 0 {
+		if len(p.Members) > 0 && p.Slot == 0 && !p.Failover {
 			if err := p.enqueueWindow(tx, w); err != nil {
 				return err
 			}
@@ -359,7 +380,7 @@ func (p Pair) accepts(w Window) bool {
 	if len(p.Members) == 0 {
 		return w.Sender == p.RemoteID && w.Epoch == p.RemoteEpoch && w.Slot == 1-p.Slot
 	}
-	if int(w.Slot) >= len(p.Members) || w.Slot == p.Slot || (p.Slot != 0 && w.Slot != 0) {
+	if int(w.Slot) >= len(p.Members) || (!p.Failover && w.Slot == p.Slot) || (!p.Failover && p.Slot != 0 && w.Slot != 0) {
 		return false
 	}
 	m := p.Members[w.Slot]
@@ -371,7 +392,7 @@ func (p Pair) remoteOrigin(origin string) bool {
 		return origin == p.RemoteID
 	}
 	for i, m := range p.Members {
-		if p.accepts(Window{Slot: uint8(i), Sender: m.Node, Epoch: m.Epoch}) && origin == m.Node {
+		if i != int(p.Slot) && p.accepts(Window{Slot: uint8(i), Sender: m.Node, Epoch: m.Epoch}) && origin == m.Node {
 			return true
 		}
 	}
@@ -406,6 +427,47 @@ func AcknowledgeFor(app core.App, slot uint8, head int64) error {
 			return errors.New("hub receipt did not advance")
 		}
 		_, err = tx.DB().NewQuery(`DELETE FROM _nb_instance_outbox WHERE head<=(SELECT MIN(head) FROM _nb_instance_delivery)`).Execute()
+		return err
+	})
+}
+
+// FeedCursor is the durable applied position of the elected-hub stream. It
+// advances atomically with the source receipt and data projection.
+func FeedCursor(app core.App) (int64, error) {
+	var head int64
+	err := app.ConcurrentDB().NewQuery(`SELECT CAST(value AS INTEGER) FROM _nb_cdc_state WHERE key='instance-failover-feed'`).Row(&head)
+	return head, err
+}
+
+// ApplyFed advances one globally ordered relay position. A copy already owns
+// its own local edits, so their echoed envelope only advances the feed cursor.
+func (p Pair) ApplyFed(ctx context.Context, app core.App, position int64, w Window) error {
+	if !p.Failover || position < 1 {
+		return errors.New("invalid elected-hub relay position")
+	}
+	if err := p.ValidateWindow(w); err != nil {
+		return err
+	}
+	return app.RunInTransaction(func(tx core.App) error {
+		if _, err := tx.DB().NewQuery(`UPDATE _nb_cdc_state SET value=value WHERE key='instance-failover-feed'`).Execute(); err != nil {
+			return err
+		}
+		head, err := FeedCursor(tx)
+		if err != nil {
+			return err
+		}
+		if position <= head {
+			return nil
+		}
+		if position-head != 1 {
+			return errors.New("gap in elected-hub relay feed")
+		}
+		if w.Slot != p.Slot {
+			if _, err := p.Apply(tx, w, func(tx core.App, r records.Record) error { return p.Project(ctx, tx, r) }); err != nil {
+				return err
+			}
+		}
+		_, err = tx.DB().NewQuery(`UPDATE _nb_cdc_state SET value={:p} WHERE key='instance-failover-feed'`).Bind(dbx.Params{"p": position}).Execute()
 		return err
 	})
 }

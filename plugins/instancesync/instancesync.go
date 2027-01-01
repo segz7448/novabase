@@ -42,6 +42,7 @@ type Config struct {
 	OutboundTokenEnv string              `json:"outboundTokenEnv"`
 	Members          []pair.Member       `json:"members,omitempty"`
 	Links            map[uint8]Link      `json:"links,omitempty"`
+	Failover         bool                `json:"failover,omitempty"`
 }
 
 // Link describes one authenticated direct connection to the hub or a spoke.
@@ -80,7 +81,7 @@ func LoadConfig(path string) (Config, error) {
 }
 
 func (c Config) validate() error {
-	if len(c.Members) > 0 || len(c.Links) > 0 {
+	if c.Failover || len(c.Members) > 0 || len(c.Links) > 0 {
 		return c.validateHub()
 	}
 	if c.Slot > 1 || c.Node == c.Peer || !identityPattern.MatchString(c.Node) || !identityPattern.MatchString(c.Epoch) || !identityPattern.MatchString(c.Peer) || !identityPattern.MatchString(c.PeerEpoch) || len(c.Collections) == 0 || len(c.Collections) > 64 {
@@ -110,7 +111,7 @@ func (c Config) validateHub() error {
 			return errors.New("invalid or duplicate hub member")
 		}
 		seen[m.Node] = true
-		if i == int(c.Slot) || c.Slot != 0 && i != 0 {
+		if i == int(c.Slot) || (!c.Failover && c.Slot != 0 && i != 0) || (c.Failover && c.Slot >= voterCount && i >= voterCount) {
 			continue
 		}
 		expected++
@@ -121,7 +122,7 @@ func (c Config) validateHub() error {
 		used[l.InboundTokenEnv], used[l.OutboundTokenEnv] = true, true
 	}
 	if len(c.Links) != expected {
-		return errors.New("only direct links between hub and spokes are allowed")
+		return errors.New("unexpected links for the configured replication topology")
 	}
 	return nil
 }
@@ -138,6 +139,7 @@ type plugin struct {
 	inbound func() string
 	sender  *wire.Sender
 	peers   map[uint8]linkedPeer
+	elected *failoverRuntime
 	mu      sync.Mutex
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -169,7 +171,12 @@ func register(app core.App, path string, transport http.RoundTripper) error {
 		return errors.New("a verified baseline SHA-256 is required for instance sync")
 	}
 	p := &plugin{app: app, config: config}
-	if len(config.Members) == 0 {
+	if config.Failover {
+		p.elected, err = newFailoverRuntime(p, transport)
+		if err != nil {
+			return err
+		}
+	} else if len(config.Members) == 0 {
 		p.inbound = func() string { return os.Getenv(config.InboundTokenEnv) }
 		p.sender, err = wire.NewSender(config.PeerOrigin, func() string { return os.Getenv(config.OutboundTokenEnv) }, transport)
 		if err != nil {
@@ -204,16 +211,24 @@ func register(app core.App, path string, transport http.RoundTripper) error {
 		return p.bootstrap(e.App)
 	}})
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		if len(p.peers) == 0 {
+		if p.elected != nil {
+			p.elected.routes(e)
+		} else if len(p.peers) == 0 {
 			e.Router.POST(wire.Path, p.receive)
 		} else {
 			e.Router.POST(wire.HubPath+"/{slot}", p.receiveHub)
 		}
 		admin := e.Router.Group("/api/novabase/instance-sync/v1/admin").Bind(apis.RequireSuperuserAuth())
 		admin.GET("/conflicts/{collection}", p.conflicts)
+		if p.elected != nil {
+			admin.GET("/election", p.elected.status)
+		}
 		admin.POST("/conflicts/{collection}/{record}", p.resolve).Bind(apis.BodyLimit(16 << 10))
 		if err := e.Next(); err != nil {
 			return err
+		}
+		if p.elected != nil {
+			return p.elected.start()
 		}
 		p.start()
 		return nil
@@ -274,7 +289,7 @@ func (p *plugin) bootstrap(app core.App) error {
 }
 
 func describe(app core.App, c Config) (pair.Pair, error) {
-	v := pair.Pair{LocalID: c.Node, Epoch: c.Epoch, Slot: c.Slot, RemoteID: c.Peer, RemoteEpoch: c.PeerEpoch, Scope: map[string]pair.Projection{}, BaselineDigest: strings.ToLower(c.BaselineDigest), Members: c.Members}
+	v := pair.Pair{LocalID: c.Node, Epoch: c.Epoch, Slot: c.Slot, RemoteID: c.Peer, RemoteEpoch: c.PeerEpoch, Scope: map[string]pair.Projection{}, BaselineDigest: strings.ToLower(c.BaselineDigest), Members: c.Members, Failover: c.Failover}
 	for id, fields := range c.Collections {
 		col, err := app.FindCollectionByNameOrId(id)
 		if err != nil {
@@ -424,6 +439,10 @@ func (p *plugin) start() {
 }
 
 func (p *plugin) stop() {
+	if p.elected != nil {
+		p.elected.stop()
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.cancel == nil {
@@ -435,6 +454,11 @@ func (p *plugin) stop() {
 }
 
 func (p *plugin) run(ctx context.Context, exchange func(context.Context) error) {
+	p.runCapped(ctx, time.Minute, exchange)
+}
+
+// runCapped is run with a chosen ceiling for the failure backoff.
+func (p *plugin) runCapped(ctx context.Context, ceiling time.Duration, exchange func(context.Context) error) {
 	delay := time.Second
 	var lastLog time.Time
 	for ctx.Err() == nil {
@@ -447,7 +471,7 @@ func (p *plugin) run(ctx context.Context, exchange func(context.Context) error) 
 				p.app.Logger().Warn("Instance sync paused before acknowledgment", "detail", errorClass(err))
 				lastLog = time.Now()
 			}
-			delay = min(delay*2, time.Minute)
+			delay = min(delay*2, ceiling)
 		} else {
 			delay = time.Second
 		}
