@@ -59,6 +59,7 @@ async function testRoute(page, cdp, id, viewport, record) {
     await page.getByRole("heading", { name: section.label, level: 1, exact: true }).waitFor();
     const bench = page.locator(benchSelector);
     if (id === "table") await bench.getByText("Fixture project 001", { exact: true }).waitFor();
+    if (id === "replication-health") await bench.getByText("12 frames behind", { exact: false }).waitFor();
     if (id === "schema") await bench.getByText(collection, { exact: true }).waitFor();
     if (id === "api") await bench.locator(".studio-apidocs-content .api-preview-table").first().waitFor();
     if (id === "sql") {
@@ -173,6 +174,24 @@ try {
                     const errors = [];
                     page.on("pageerror", error => errors.push(error.message));
                     const cdp = await context.newCDPSession(page);
+                    await page.route("**/api/novabase/instance-sync/v1/admin/health", route =>
+                        route.fulfill({
+                            json: {
+                                sampledAt: new Date().toISOString(),
+                                slot: 0,
+                                role: "hub",
+                                observedLeaderSlot: 0,
+                                local: { appliedPosition: 42, durablePosition: 42, queuedWriteWindows: 0 },
+                                relay: { head: 42, discardedThrough: 30 },
+                                replicas: Array.from({ length: 8 }, (_, slot) => ({
+                                    slot,
+                                    voter: slot < 3,
+                                    confirmedPosition: slot === 5 ? 30 : 42,
+                                    framesBehind: slot === 5 ? 12 : 0,
+                                    holdsHistory: slot === 5,
+                                })),
+                            },
+                        }));
                     // Each isolated browser context uses the real login. Studio auth is in memory.
                     await page.goto(base + "/_/#/login");
                     await page.locator("#login_identity").fill(email);
