@@ -57,6 +57,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | Realtime toolkit | [Live config, connection leases, local triggers, foreground campaigns, and telemetry](realtime-upgrades.md) | SQLite and native realtime | Studio → Operate, Access, Extend |
 | Offline sync | [Online/offline watch and atomic revision-checked change sets](offline-sync.md) | `plugins/offlinesync`, browser SDK | Configure up to 16 base collections |
 | Browser database | [SQL on the device over local copies, online or offline](browser-database.md) | `ui/public/novabase/local-db.mjs` | `/_/novabase/local-db.mjs` |
+| PostgreSQL clients | [Read-only access over the PostgreSQL wire protocol](postgres-wire.md) | `plugins/pgwire` | Off until `NOVABASE_PGWIRE` is set; superusers only |
 | Vector buckets | Separate, owner-scoped [vector storage and search](vector-buckets.md) | `plugins/vectorbuckets` | `/api/novabase/vector-buckets` |
 | Teams and workspaces | [Tenant-scoped JSON documents, private files and team roles](workspaces.md) | `plugins/workspaces` | Studio → Workspaces |
 | Policy test matrix | [Test access rules against real CRUD routes with synthetic fixtures](policy-test-matrix.md) | `plugins/policytest` | Studio → Policy tests, `novabase policy-test MATRIX` |

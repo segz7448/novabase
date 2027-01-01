@@ -57,6 +57,7 @@ import (
 	"github.com/segz7448/novabase/plugins/openapispec"
 	"github.com/segz7448/novabase/plugins/passkeys"
 	"github.com/segz7448/novabase/plugins/passwordless"
+	"github.com/segz7448/novabase/plugins/pgwire"
 	"github.com/segz7448/novabase/plugins/pitr"
 	"github.com/segz7448/novabase/plugins/policies"
 	"github.com/segz7448/novabase/plugins/policytest"
@@ -371,6 +372,13 @@ func main() {
 	schemaplan.Register(app, app.RootCmd)
 	advisor.Register(app)
 	if err := offlinesync.Register(app, os.Getenv("NOVABASE_OFFLINE_SYNC")); err != nil {
+		log.Fatal(err)
+	}
+	if err := pgwire.Register(app, pgwire.Config{
+		Address:  os.Getenv("NOVABASE_PGWIRE"),
+		CertFile: os.Getenv("NOVABASE_PGWIRE_CERT"),
+		KeyFile:  os.Getenv("NOVABASE_PGWIRE_KEY"),
+	}); err != nil {
 		log.Fatal(err)
 	}
 	if err := fileversions.Register(app, os.Getenv("NOVABASE_FILE_VERSION_FIELD")); err != nil {
