@@ -49,3 +49,11 @@ agt-owner-approval
 <plan>
 <expires as decimal seconds>
 ```
+
+## Startup checks
+
+Every start runs the full SQLite integrity check on `data.db` before serving. The
+request log database, `auxiliary.db`, only has to open; `serve` checks it in full
+in the background so that restarts do not slow down as logs grow. If it is
+damaged, NovaBase prints a warning, records an error and keeps serving. The
+`recovery` health and status commands still check both databases in full.

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -114,6 +115,13 @@ func auditVersion(ctx context.Context, db queryer) (int, error) {
 }
 
 func (s *ownerService) inspect(ctx context.Context) (inspection, error) {
+	return s.inspectDeployment(ctx, true)
+}
+
+// inspectDeployment always checks data.db in full. Without fullLogCheck the
+// request log database only has to open, so that startup time does not grow
+// with the logs; serve then checks it in the background.
+func (s *ownerService) inspectDeployment(ctx context.Context, fullLogCheck bool) (inspection, error) {
 	result := inspection{storage: "Not checked"}
 	if info, err := os.Lstat(s.app.DataDir()); err == nil && !info.IsDir() {
 		result.fault = "The deployment data path is not a directory."
@@ -156,17 +164,40 @@ func (s *ownerService) inspect(ctx context.Context) (inspection, error) {
 		result.fault = "The primary database did not pass its SQLite integrity check. Restore a verified backup."
 		return result, nil
 	}
-	aux, err := sqlitereplica.OpenReadOnly(s.path("auxiliary.db"))
-	if err == nil {
-		err = quickCheck(ctx, aux)
-		_ = aux.Close()
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err = s.checkLogDB(ctx, fullLogCheck); err != nil {
 		result.fault = "The auxiliary database did not pass its SQLite integrity check. Restore a verified backup."
 		return result, nil
 	}
 	result, _ = s.inspectDB(ctx, db)
 	return result, nil
+}
+
+func (s *ownerService) checkLogDB(ctx context.Context, full bool) error {
+	db, err := sqlitereplica.OpenReadOnly(s.path("auxiliary.db"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if full {
+		return quickCheck(ctx, db)
+	}
+	var objects int
+	return db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema`).Scan(&objects)
+}
+
+// watchLogDB runs the deferred check. Damaged diagnostics are reported, on
+// stderr first since the logger writes to that database, and do not stop serving.
+func (s *ownerService) watchLogDB(ctx context.Context, app core.App, report io.Writer) {
+	err := s.checkLogDB(ctx, true)
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	const message = "The request log database (auxiliary.db) did not pass its integrity check. NovaBase keeps serving. Restore it from a verified backup, or stop the server and move auxiliary.db aside to start a new log."
+	fmt.Fprintln(report, "WARNING: "+message)
+	app.Logger().Error(message)
 }
 
 func quickCheck(ctx context.Context, db *sql.DB) error {
@@ -347,7 +378,7 @@ func (s *ownerService) Prepare(ctx context.Context) (http.Handler, error) {
 			_ = lock.Close()
 		}
 	}()
-	r, err := s.inspect(ctx)
+	r, err := s.inspectDeployment(ctx, false)
 	if err != nil {
 		return nil, err
 	}

@@ -56,7 +56,21 @@ func RegisterOwner(app core.App, root *cobra.Command, version string) {
 			re.Response.Header().Set("Cache-Control", "no-store")
 			return re.JSON(200, map[string]string{"state": "healthy"})
 		})
-		return e.Next()
+		if err := e.Next(); err != nil {
+			return err
+		}
+		logCheck, stopLogCheck := context.WithCancel(context.Background())
+		logChecked := make(chan struct{})
+		e.App.OnTerminate().BindFunc(func(te *core.TerminateEvent) error {
+			stopLogCheck()
+			<-logChecked
+			return te.Next()
+		})
+		go func() {
+			defer close(logChecked)
+			s.watchLogDB(logCheck, e.App, os.Stderr)
+		}()
+		return nil
 	})
 	health := s.command("health", "Check the local deployment without starting it", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
 		r, err := s.inspect(c.Context())
