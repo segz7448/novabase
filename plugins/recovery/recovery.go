@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/segz7448/novabase/core"
+	"github.com/segz7448/novabase/plugins/backupcrypt"
 	"github.com/segz7448/novabase/plugins/sqlitereplica"
 	"github.com/spf13/cobra"
 )
@@ -200,6 +201,11 @@ func schema(ctx context.Context, path string) (map[string]string, error) {
 }
 
 func verifyBackup(ctx context.Context, src string, sources ...core.App) (int, error) {
+	src, done, err := backupcrypt.Plaintext(ctx, src)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
 	zr, err := zip.OpenReader(src)
 	if err != nil {
 		return 0, err

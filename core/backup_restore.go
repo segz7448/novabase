@@ -12,6 +12,7 @@ import (
 
 	"github.com/segz7448/novabase/tools/archive"
 	"github.com/segz7448/novabase/tools/osutils"
+	"github.com/segz7448/novabase/tools/seal"
 	"github.com/segz7448/novabase/tools/security"
 )
 
@@ -110,7 +111,7 @@ func (app *BaseApp) RestoreBackup(ctx context.Context, name string) error {
 				return err
 			}
 
-			err = archive.Extract(tempZip.Name(), extractedDataDir)
+			err = extractBackup(e, tempZip.Name(), extractedDataDir)
 			if err != nil {
 				return err
 			}
@@ -131,7 +132,7 @@ func (app *BaseApp) RestoreBackup(ctx context.Context, name string) error {
 			// since the blob reader currently doesn't implement ReaderAt
 			zipPath := filepath.Join(e.App.DataDir(), LocalBackupsDirName, filepath.Base(name))
 
-			err = archive.Extract(zipPath, extractedDataDir)
+			err = extractBackup(e, zipPath, extractedDataDir)
 			if err != nil {
 				return err
 			}
@@ -193,4 +194,50 @@ func (app *BaseApp) RestoreBackup(ctx context.Context, name string) error {
 
 		return nil
 	})
+}
+
+// extractBackup extracts a plain or encrypted backup archive into dir.
+// An encrypted archive is decrypted in full, and so proven whole and
+// untouched, before anything is extracted.
+func extractBackup(e *BackupEvent, archivePath, dir string) error {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	head := make([]byte, 8)
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	if !seal.IsSealed(head[:n]) {
+		return archive.Extract(archivePath, dir)
+	}
+	if e.Unseal == nil {
+		return errors.New("this backup is encrypted and no backup key is configured")
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	plain, err := e.Unseal(f)
+	if err != nil {
+		return err
+	}
+
+	temp, err := os.CreateTemp(filepath.Join(e.App.DataDir(), LocalTempDirName), "pb_restore_open")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	defer temp.Close()
+
+	if _, err := io.Copy(temp, plain); err != nil {
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+
+	return archive.Extract(temp.Name(), dir)
 }

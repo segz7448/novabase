@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -101,6 +102,12 @@ type BackupEvent struct {
 	Context context.Context
 	Name    string   // the name of the backup to create/restore.
 	Exclude []string // list of dir entries to exclude from the backup create/restore.
+
+	// Seal, when a handler sets it during create, encrypts the whole archive
+	// on its way to disk. Nil leaves the backup as a plain zip.
+	Seal func(io.Writer) (io.WriteCloser, error)
+	// Unseal opens an encrypted archive during restore.
+	Unseal func(io.Reader) (io.Reader, error)
 }
 
 type ServeEvent struct {

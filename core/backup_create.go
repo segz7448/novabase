@@ -151,7 +151,7 @@ func createZip(be *BackupEvent, tempZipPath string) error {
 		be.App.onFilesystemNewWriter().Unbind(tempFilesHookId)
 	}()
 
-	zipper, err := newZipWriter(tempZipPath)
+	zipper, err := newZipWriter(tempZipPath, be.Seal)
 	if err != nil {
 		return err
 	}
@@ -300,23 +300,35 @@ type zipWriter struct {
 	mu     sync.Mutex
 	w      *zip.Writer
 	f      *os.File
+	sealed io.WriteCloser // nil unless the backup is encrypted
 	closed bool
 }
 
-func newZipWriter(zipFilePath string) (*zipWriter, error) {
+func newZipWriter(zipFilePath string, seal func(io.Writer) (io.WriteCloser, error)) (*zipWriter, error) {
 	f, err := os.Create(zipFilePath)
 	if err != nil {
 		return nil, err
 	}
 
-	w := zip.NewWriter(f)
+	// an encrypted archive never exists on disk in the clear
+	var out io.Writer = f
+	var sealed io.WriteCloser
+	if seal != nil {
+		if sealed, err = seal(f); err != nil {
+			return nil, errors.Join(err, f.Close(), os.Remove(zipFilePath))
+		}
+		out = sealed
+	}
+
+	w := zip.NewWriter(out)
 	w.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
 		return flate.NewWriter(out, flate.BestSpeed)
 	})
 
 	return &zipWriter{
-		w: w,
-		f: f,
+		w:      w,
+		f:      f,
+		sealed: sealed,
 	}, nil
 }
 
@@ -330,7 +342,12 @@ func (z *zipWriter) close() error {
 
 	z.closed = true
 
-	return errors.Join(z.w.Close(), z.f.Close())
+	err := z.w.Close()
+	if z.sealed != nil {
+		err = errors.Join(err, z.sealed.Close())
+	}
+
+	return errors.Join(err, z.f.Close())
 }
 
 func (z *zipWriter) copyFileToZip(localPath string, zipPath string) error {

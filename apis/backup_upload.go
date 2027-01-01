@@ -1,12 +1,14 @@
 package apis
 
 import (
+	"io"
 	"net/http"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/segz7448/novabase/core"
 	"github.com/segz7448/novabase/core/validators"
 	"github.com/segz7448/novabase/tools/filesystem"
+	"github.com/segz7448/novabase/tools/seal"
 )
 
 func backupUpload(e *core.RequestEvent) error {
@@ -51,10 +53,27 @@ func (form *backupUploadForm) validate() error {
 		validation.Field(
 			&form.File,
 			validation.Required,
-			validation.By(validators.UploadedFileMimeType([]string{"application/zip"})),
+			validation.By(uploadedBackupType),
 			validation.By(form.checkUniqueName),
 		),
 	)
+}
+
+// uploadedBackupType accepts a zip archive or an encrypted backup. An
+// encrypted one is only proven good when it is restored with its key.
+func uploadedBackupType(value any) error {
+	if v, _ := value.(*filesystem.File); v != nil {
+		if f, err := v.Reader.Open(); err == nil {
+			head := make([]byte, 8)
+			n, _ := io.ReadFull(f, head)
+			_ = f.Close()
+			if seal.IsSealed(head[:n]) {
+				return nil
+			}
+		}
+	}
+
+	return validators.UploadedFileMimeType([]string{"application/zip"})(value)
 }
 
 func (form *backupUploadForm) checkUniqueName(value any) error {

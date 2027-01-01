@@ -24,6 +24,7 @@ import (
 	"github.com/segz7448/novabase/plugins/apikeys"
 	"github.com/segz7448/novabase/plugins/audit"
 	"github.com/segz7448/novabase/plugins/authguard"
+	"github.com/segz7448/novabase/plugins/backupcrypt"
 	"github.com/segz7448/novabase/plugins/broadcast"
 	"github.com/segz7448/novabase/plugins/cdc"
 	"github.com/segz7448/novabase/plugins/connectors"
@@ -345,6 +346,9 @@ func main() {
 	sqlitereplica.Register(app, app.RootCmd)
 	sqlitereplica.RegisterBranch(app, app.RootCmd)
 	incremental.Register(app, app.RootCmd)
+	if err := backupcrypt.Register(app, app.RootCmd); err != nil {
+		log.Fatal(err)
+	}
 	recovery.Register(app, app.RootCmd)
 	recovery.RegisterOwner(app, app.RootCmd, novabase.Version)
 	pitr.Register(app, app.RootCmd, os.Getenv("NOVABASE_PITR_DIR"))
