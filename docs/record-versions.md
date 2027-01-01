@@ -25,6 +25,10 @@ If-Match: "3f0c1a..."
 
 Without `If-Match` the request behaves as before (last write wins). `If-Match: *` only requires that the record still exists.
 
+## Retry with the generated TypeScript SDK
+
+Use [`updateWithRetry`](typed-sdk.md#retry-an-update-when-a-record-changes) to reread and recompute the update on HTTP 412. It never replays an ambiguous network failure.
+
 ## Retry loop (JavaScript)
 
 ```js

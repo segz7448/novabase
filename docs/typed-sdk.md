@@ -38,3 +38,22 @@ collection. Use the standard forms/multipart API. The current server's access
 rules still decide whether a method is permitted. Types describe the schema,
 not policy results; client-side type-checking is not a runtime validator.
 Regenerate after schema changes and run your normal TypeScript compiler in CI.
+
+## Retry an update when a record changes
+
+```ts
+const updated = await db.updateWithRetry('orders', order.id, current => ({
+  price: current.price + 1,
+}), { maxAttempts: 8 });
+```
+
+The client reads the latest record and sends a conditional PATCH with its
+[record version](record-versions.md). On HTTP 412 it waits briefly, reads again,
+and runs your callback against that result. Keep the callback free of side
+effects: it can run more than once. The default is six total attempts; set
+`maxAttempts` from 1 to 16 or pass an `AbortSignal` to stop waiting and retrying.
+The final conflict is a `NovaBaseSDKError` with status 412. The client never
+retries a server error, an authorization error, a callback error, a network
+failure or a missing version. A canceled or failed network request may already
+have committed; check the record before retrying it yourself. This method needs
+both record view and update access. Ordinary `update` is unchanged.

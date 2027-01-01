@@ -45,6 +45,11 @@ const api = novaBaseClient('https://example.test');
 void api.create('orders',{price:12,status:'new'});
 void api.update('orders','abc',{price:23});
 void api.get('totals','abc');
+void api.updateWithRetry('orders','abc', row => ({price:row.price + 1}));
+// @ts-expect-error wrong recomputed price type
+void api.updateWithRetry('orders','abc', () => ({price:'12'}));
+// @ts-expect-error version-aware writes still exclude views
+void api.updateWithRetry('totals','abc', () => ({price:12}));
 // @ts-expect-error wrong price type
 void api.create('orders',{price:'12',status:'new'});
 // @ts-expect-error unknown value
@@ -68,6 +73,60 @@ let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',async()
   const fetched=await db.get('orders',row.id);
   const list=await db.list('orders',{filter:'price = 21',perPage:10});
   if (updated.status!=='sent'||fetched.price!==21||list.items.length!==1) throw Error('CRUD response mismatch');
+  let attempts=0;
+  const retried=await db.updateWithRetry('orders',row.id,async current=>{
+    if (++attempts===1) await db.update('orders',row.id,{price:50});
+    return {price:current.price+1};
+  });
+  if (attempts!==2 || retried.price!==51) throw Error('retry did not reread after real concurrent change');
+  const add=()=>db.updateWithRetry('orders',row.id,current=>({price:current.price+1}),{maxAttempts:16});
+  await Promise.all(Array.from({length:8},add));
+  if ((await db.get('orders',row.id)).price!==59) throw Error('lost a concurrent increment');
+  attempts=0;
+  try {
+    await db.updateWithRetry('orders',row.id,async current=>{
+      attempts++;
+      await db.update('orders',row.id,{price:current.price+1});
+      return {price:current.price+100};
+    },{maxAttempts:2});
+    throw Error('should stop on repeated conflict');
+  } catch(e) { if (!(e instanceof NovaBaseSDKError) || e.status!==412 || attempts!==2) throw e; }
+  if ((await db.get('orders',row.id)).price!==61) throw Error('stale write applied or repeated after the limit');
+  attempts=0;
+  try {
+    await db.updateWithRetry('orders',row.id,()=>{attempts++;return {status:'invalid'};});
+    throw Error('should stop on validation error');
+  } catch(e) { if (!(e instanceof NovaBaseSDKError) || e.status!==400 || attempts!==1) throw e; }
+  const cancel=new AbortController();
+  try {
+    await db.updateWithRetry('orders',row.id,current=>{cancel.abort();return {price:current.price+100};},{signal:cancel.signal});
+    throw Error('should stop after cancellation');
+  } catch(e) { if (e.name!=='AbortError') throw e; }
+  if ((await db.get('orders',row.id)).price!==61) throw Error('sent after cancellation');
+  let sent=0;
+  const lostResponse=novaBaseClient(info.origin,{token:()=>info.token,fetch:async (url,init)=>{
+    const response=await fetch(url,init);
+    if (init.method==='PATCH') {
+      sent++;
+      if (!response.ok) throw Error('fixture failed to commit');
+      await response.body.cancel();
+      throw new TypeError('injected lost response after commit');
+    }
+    return response;
+  }});
+  try {
+    await lostResponse.updateWithRetry('orders',row.id,current=>({price:current.price+1}));
+    throw Error('should surface lost response');
+  } catch(e) { if (e.message!=='injected lost response after commit') throw e; }
+  if (sent!==1 || (await db.get('orders',row.id)).price!==62) throw Error('ambiguous write was replayed');
+  const oldServer=novaBaseClient(info.origin,{token:()=>info.token,fetch:async (url,init)=>{
+    if (init.method==='PATCH') throw Error('missing ETag triggered an unconditional write');
+    const plain=new URL(url);plain.searchParams.delete('etag');return fetch(plain,init);
+  }});
+  try {
+    await oldServer.updateWithRetry('orders',row.id,()=>{throw Error('called updater without ETag');});
+    throw Error('missing version not reported');
+  } catch(e) { if (!/record version is missing/.test(e.message)) throw e; }
   await db.remove('orders',row.id);
   try {await db.get('orders',row.id);throw Error('deleted record exists');}
   catch (e) {if (!(e instanceof NovaBaseSDKError)||e.status!==404) throw e;}
@@ -81,7 +140,7 @@ let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',async()
                     "[...document.querySelectorAll('button')].find(b=>b.textContent==='Generate TypeScript SDK' && !b.disabled)?.click()",
                     "document.body.innerText.includes('Generated TypeScript SDK') && document.body.innerText.includes('price')")
                 print('PASS Studio generated schema types from the running API')
-            print('PASS typed SDK: deterministic generation, 7 compile-time invalid cases rejected, actual create/update/get/list/delete and 404, private schema filtering')
+            print('PASS typed SDK: deterministic generation, 9 compile-time invalid cases rejected, real CRUD and 404, private schema filtering, actual version-conflict retries, exact concurrent result, bounded attempts, cancellation and no replay after a lost response')
         finally:
             p.terminate();p.wait(timeout=7)
 
