@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
@@ -253,6 +254,12 @@ func (f *FileField) ValidateValue(ctx context.Context, app App, record *Record) 
 	oldExistingStrings := f.toSliceValue(f.getLatestOldValue(app, record))
 	existingStrings := list.ToInterfaceSlice(f.extractPlainStrings(files))
 	addedStrings := f.excludeFiles(existingStrings, oldExistingStrings)
+
+	// names that another writer removed since the load are dropped by
+	// [Record.RebaseFiles], they are not new submissions
+	if slices.Contains(record.rebasedFiles, f.Name) {
+		addedStrings = f.excludeFiles(addedStrings, f.toSliceValue(record.Original().GetRaw(f.Name)))
+	}
 
 	if len(addedStrings) > 0 {
 		invalidFiles := make([]string, len(addedStrings))
@@ -826,4 +833,63 @@ func (f *FileField) getFileName(file any) string {
 	default:
 		return ""
 	}
+}
+
+// WillRebaseFiles declares that [Record.RebaseFiles] will be called for the
+// field when the record is written, so that a file removed by another writer in
+// the meantime doesn't fail validation.
+func (m *Record) WillRebaseFiles(name string) *Record {
+	m.rebasedFiles = append(slices.Clip(m.rebasedFiles), name)
+	return m
+}
+
+// RebaseFiles reapplies the files added to and removed from a multiple file
+// field since the record was loaded on top of the value stored now, so that
+// concurrent uploads and removals all count. It is meant for [Record.GuardWrite]
+// and does no file transfer. Other fields are left as they are.
+func (m *Record) RebaseFiles(tx App, name string) error {
+	f, ok := m.Collection().Fields.GetByName(name).(*FileField)
+	if !ok || !f.IsMultiple() || m.IsNew() {
+		return nil
+	}
+
+	stored, err := tx.FindRecordById(m.Collection(), m.LastSavedPK().(string))
+	if err != nil {
+		return err
+	}
+
+	loaded := m.Original().GetStringSlice(name)
+	changed := f.toSliceValue(m.GetRaw(name))
+
+	var added []any
+	kept := make([]string, 0, len(changed))
+	for _, v := range changed {
+		if fileName := f.getFileName(v); slices.Contains(loaded, fileName) {
+			kept = append(kept, fileName)
+		} else {
+			added = append(added, v)
+		}
+	}
+
+	var result []any
+	for _, fileName := range stored.GetStringSlice(name) {
+		if !slices.Contains(loaded, fileName) || slices.Contains(kept, fileName) {
+			result = append(result, fileName)
+		}
+	}
+	if len(added) > 0 && f.getFileName(changed[0]) == f.getFileName(added[0]) {
+		result = append(added, result...)
+	} else {
+		result = append(result, added...)
+	}
+
+	if len(result) > f.maxSelect() {
+		return validation.Errors{name: validation.NewError("validation_too_many_files", "The maximum allowed files is {{.maxSelect}}").
+			SetParams(map[string]any{"maxSelect": f.maxSelect()})}
+	}
+
+	m.RebaseOriginal(name, stored.GetRaw(name))
+	m.SetRaw(name, result)
+
+	return nil
 }

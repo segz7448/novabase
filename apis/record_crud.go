@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -452,6 +453,17 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 		rawBody := maps.Clone(requestInfo.Body)
 		modified := modifierFields(collection, rawBody, data)
 
+		// file lists are merged at write time instead, so that uploads don't
+		// hold the write lock
+		var modifiedFiles []string
+		modified = slices.DeleteFunc(modified, func(name string) bool {
+			if collection.Fields.GetByName(name).Type() != core.FieldTypeFile {
+				return false
+			}
+			modifiedFiles = append(modifiedFiles, name)
+			return true
+		})
+
 		// replace modifiers fields so that the resolved value is always
 		// available when accessing requestInfo.Body
 		requestInfo.Body = data
@@ -475,10 +487,19 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			return nil
 		}
 
+		eager := record
+
 		// refetch with access checks
 		record, err = e.App.FindRecordById(collection, recordId, ruleFunc)
 		if err != nil {
 			return firstApiError(err, e.NotFoundError("", err))
+		}
+
+		// the submitted file lists were built from the first read, so the
+		// request's own additions and removals are measured against it
+		for _, name := range modifiedFiles {
+			record.RebaseOriginal(name, eager.GetRaw(name))
+			record.WillRebaseFiles(name)
 		}
 
 		form := forms.NewRecordUpsert(e.App, record)
@@ -516,6 +537,22 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			// would undo whatever another request or sync committed meanwhile
 			e.Record.WriteChangedFieldsOnce()
 
+			// the rule was checked on an earlier read; check it again together
+			// with the write so that a concurrent change can't slip in between
+			guard := accessGuard(collection, recordId, ruleFunc)
+			e.Record.GuardWrite(func(tx core.App) error {
+				if err := guard(tx); err != nil {
+					return err
+				}
+				for _, name := range modifiedFiles {
+					if err := e.Record.RebaseFiles(tx, name); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			defer e.Record.GuardWrite(nil)
+
 			ifMatch := e.Request.Header.Get(headerIfMatch)
 			var err error
 			if ifMatch == "" && len(modified) == 0 {
@@ -528,7 +565,7 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 						}
 					}
 					if len(modified) > 0 {
-						if err := rebaseModifiers(tx, e, modified, rawBody, loaded, ruleFunc); err != nil {
+						if err := rebaseModifiers(tx, e, modified, rawBody, loaded); err != nil {
 							return err
 						}
 					}
@@ -649,6 +686,8 @@ func recordDelete(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 
 		hookErr := e.App.OnRecordDeleteRequest().Trigger(event, func(e *core.RecordRequestEvent) error {
 			ctx := context.WithoutCancel(e.Request.Context())
+			e.Record.GuardWrite(accessGuard(collection, recordId, ruleFunc))
+			defer e.Record.GuardWrite(nil)
 			var err error
 			if ifMatch := e.Request.Header.Get(headerIfMatch); ifMatch == "" {
 				err = e.App.DeleteWithContext(ctx, e.Record)
@@ -696,6 +735,17 @@ func recordDelete(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 	}
 }
 
+// accessGuard fails with 404 if the record is gone or the API rule no longer
+// allows the request to change it.
+func accessGuard(collection *core.Collection, recordId string, rule func(*dbx.SelectQuery) error) func(core.App) error {
+	return func(tx core.App) error {
+		if _, err := tx.FindRecordById(collection, recordId, rule); err != nil {
+			return router.NewNotFoundError("", err)
+		}
+		return nil
+	}
+}
+
 // -------------------------------------------------------------------
 
 // modifierFields lists the fields the request changes relative to their stored
@@ -718,7 +768,7 @@ func modifierFields(collection *core.Collection, body, data map[string]any) []st
 // rebaseModifiers applies the request's modifiers to the row as it is under the
 // write lock, so concurrent increments and appends all count. A value that a
 // hook replaced after the request was loaded is left as the hook set it.
-func rebaseModifiers(tx core.App, e *core.RecordRequestEvent, modified []string, rawBody, loaded map[string]any, updateRule func(*dbx.SelectQuery) error) error {
+func rebaseModifiers(tx core.App, e *core.RecordRequestEvent, modified []string, rawBody, loaded map[string]any) error {
 	current, err := tx.FindRecordById(e.Record.Collection(), e.Record.LastSavedPK().(string))
 	if err != nil {
 		return err
@@ -744,11 +794,6 @@ func rebaseModifiers(tx core.App, e *core.RecordRequestEvent, modified []string,
 		e.Record.RebaseOriginal(name, current.GetRaw(name))
 		e.Record.Set(name, value)
 		info.Body[name] = value
-	}
-
-	// the update rule was checked against the older values
-	if _, err := tx.FindRecordById(e.Record.Collection(), current.Id, updateRule); err != nil {
-		return router.NewNotFoundError("", err)
 	}
 
 	return nil

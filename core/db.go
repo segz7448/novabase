@@ -125,20 +125,22 @@ func (app *BaseApp) delete(ctx context.Context, model Model, isForAuxDB bool) er
 
 		// db write
 		return e.App.OnModelDeleteExecute().Trigger(event, func(e *ModelEvent) error {
-			var db dbx.Builder
-			if isForAuxDB {
-				db = e.App.AuxNonconcurrentDB()
-			} else {
-				db = e.App.NonconcurrentDB()
-			}
+			return guardedWrite(e.App, e.Model, func(app App) error {
+				var db dbx.Builder
+				if isForAuxDB {
+					db = app.AuxNonconcurrentDB()
+				} else {
+					db = app.NonconcurrentDB()
+				}
 
-			return baseLockRetry(func(attempt int) error {
-				_, err := db.Delete(e.Model.TableName(), dbx.HashExp{
-					idColumn: pk,
-				}).WithContext(e.Context).Execute()
+				return baseLockRetry(func(attempt int) error {
+					_, err := db.Delete(e.Model.TableName(), dbx.HashExp{
+						idColumn: pk,
+					}).WithContext(e.Context).Execute()
 
-				return err
-			}, defaultMaxLockRetries)
+					return err
+				}, defaultMaxLockRetries)
+			})
 		})
 	})
 	if deleteErr != nil {
@@ -397,37 +399,39 @@ func (app *BaseApp) update(ctx context.Context, model Model, withValidations boo
 
 		// db write
 		return e.App.OnModelUpdateExecute().Trigger(event, func(e *ModelEvent) error {
-			var db dbx.Builder
-			if isForAuxDB {
-				db = e.App.AuxNonconcurrentDB()
-			} else {
-				db = e.App.NonconcurrentDB()
-			}
-
-			writeErr := baseLockRetry(func(attempt int) error {
-				if m, ok := e.Model.(DBExporter); ok {
-					data, err := m.DBExport(e.App)
-					if err != nil {
-						return err
-					}
-
-					// note: for now disallow primary key change for consistency with dbx.ModelQuery.Update()
-					if data[idColumn] != e.Model.LastSavedPK() {
-						return errors.New("primary key change is not allowed")
-					}
-
-					if err := encodeRecordStorage(e.App, e.Model, data); err != nil {
-						return err
-					}
-					_, err = db.Update(e.Model.TableName(), data, dbx.HashExp{
-						idColumn: e.Model.LastSavedPK(),
-					}).WithContext(e.Context).Execute()
-
-					return err
+			writeErr := guardedWrite(e.App, e.Model, func(app App) error {
+				var db dbx.Builder
+				if isForAuxDB {
+					db = app.AuxNonconcurrentDB()
+				} else {
+					db = app.NonconcurrentDB()
 				}
 
-				return db.Model(e.Model).WithContext(e.Context).Update()
-			}, defaultMaxLockRetries)
+				return baseLockRetry(func(attempt int) error {
+					if m, ok := e.Model.(DBExporter); ok {
+						data, err := m.DBExport(e.App)
+						if err != nil {
+							return err
+						}
+
+						// note: for now disallow primary key change for consistency with dbx.ModelQuery.Update()
+						if data[idColumn] != e.Model.LastSavedPK() {
+							return errors.New("primary key change is not allowed")
+						}
+
+						if err := encodeRecordStorage(e.App, e.Model, data); err != nil {
+							return err
+						}
+						_, err = db.Update(e.Model.TableName(), data, dbx.HashExp{
+							idColumn: e.Model.LastSavedPK(),
+						}).WithContext(e.Context).Execute()
+
+						return err
+					}
+
+					return db.Model(e.Model).WithContext(e.Context).Update()
+				}, defaultMaxLockRetries)
+			})
 			if writeErr == nil {
 				switch m := e.Model.(type) {
 				case *Record:
@@ -522,4 +526,34 @@ func validateRecordId(app App, collectionNameOrId string) validation.RuleFunc {
 
 		return nil
 	}
+}
+
+// guardedWrite runs write, first applying the record's pending write guard (if
+// any) in the same transaction so that nothing can change between the two.
+func guardedWrite(app App, model Model, write func(app App) error) error {
+	var record *Record
+	switch m := model.(type) {
+	case *Record:
+		record = m
+	case RecordProxy:
+		record = m.ProxyRecord()
+	}
+
+	if record == nil || record.writeGuard == nil {
+		return write(app)
+	}
+
+	guard := record.writeGuard
+
+	return app.RunInTransaction(func(tx App) error {
+		if err := guard(tx); err != nil {
+			return err
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		// later saves by hooks are their own writes
+		record.writeGuard = nil
+		return nil
+	})
 }

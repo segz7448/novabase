@@ -22,6 +22,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"github.com/segz7448/novabase/tools/router"
 	"io"
 	"net/http"
 	"os"
@@ -304,7 +306,23 @@ func (p *plugin) attach(e *core.RequestEvent) error {
 	} else {
 		rec.Set(b.Field, file)
 	}
+	// the upload takes a while: write only this field, on top of the files
+	// stored by then, and only if the record may still be updated
+	rec.WriteChangedFieldsOnce()
+	rec.WillRebaseFiles(b.Field)
+	rec.GuardWrite(func(tx core.App) error {
+		if !e.HasSuperuserAuth() {
+			if ok, err := tx.CanAccessRecord(rec, info, col.UpdateRule); err != nil || !ok {
+				return router.NewForbiddenError("You are not allowed to update this record.", nil)
+			}
+		}
+		return rec.RebaseFiles(tx, b.Field)
+	})
 	if err := p.app.Save(rec); err != nil {
+		var apiErr *router.ApiError
+		if errors.As(err, &apiErr) {
+			return apiErr
+		}
 		return e.BadRequestError("Could not attach the file: "+err.Error(), nil)
 	}
 	p.remove(m.ID)

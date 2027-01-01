@@ -51,6 +51,8 @@ type Record struct {
 	ignoreEmailVisibility bool
 	ignoreUnchangedFields bool
 	changedOnlyOnce       bool
+	writeGuard            func(App) error
+	rebasedFiles          []string
 }
 
 const systemHookIdRecord = "__pbRecordSystemHook__"
@@ -839,6 +841,13 @@ func (m *Record) IgnoreEmailVisibility(state bool) *Record {
 // usual, because Original() is not refreshed by a save.
 func (m *Record) WriteChangedFieldsOnce() *Record {
 	m.changedOnlyOnce = true
+	return m
+}
+
+// GuardWrite makes the next UPDATE or DELETE of this record run guard in the
+// same transaction as the write, which is abandoned if guard fails.
+func (m *Record) GuardWrite(guard func(tx App) error) *Record {
+	m.writeGuard = guard
 	return m
 }
 
