@@ -65,6 +65,7 @@ import (
 	"github.com/segz7448/novabase/plugins/prompts"
 	"github.com/segz7448/novabase/plugins/push"
 	"github.com/segz7448/novabase/plugins/queues"
+	"github.com/segz7448/novabase/plugins/reactive"
 	"github.com/segz7448/novabase/plugins/realspeed"
 	"github.com/segz7448/novabase/plugins/recordtriggers"
 	"github.com/segz7448/novabase/plugins/recovery"
@@ -290,6 +291,11 @@ func main() {
 	fieldcrypt.Register(app)
 	revisions.Register(app)
 	livequery.Register(app)
+	reactiveEvery := 100 * time.Millisecond
+	if os.Getenv("NOVABASE_QUIET") == "1" {
+		reactiveEvery = time.Second
+	}
+	reactive.Register(app, reactiveEvery)
 	geo.Register(app)
 	sessions.Register(app)
 	if err := ipfirewall.Register(app, ipfirewall.Config{Allow: os.Getenv("NOVABASE_IP_ALLOW"), Deny: os.Getenv("NOVABASE_IP_DENY"), TrustedProxies: os.Getenv("NOVABASE_IP_TRUSTED_PROXIES")}); err != nil {

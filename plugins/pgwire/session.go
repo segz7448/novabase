@@ -8,16 +8,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
-	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/segz7448/novabase/core"
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const textOID = 25
@@ -64,27 +60,8 @@ type session struct {
 // newSession opens a private connection that the operating system holds
 // read-only, so no statement can write whatever it says.
 func (s *server) newSession(admin *core.Record, w *bufio.Writer) (*session, error) {
-	path, err := filepath.Abs(filepath.Join(s.app.DataDir(), "data.db"))
+	db, conn, err := OpenReadOnly(s.ctx, s.app.DataDir())
 	if err != nil {
-		return nil, err
-	}
-	dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String() +
-		"?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)&_defensive=1"
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := db.Conn(s.ctx)
-	if err == nil {
-		// no other database file can be attached
-		_, err = sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-	}
-	if err == nil {
-		// one value can be no larger than a whole result
-		_, err = sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_LENGTH, maxResultBytes)
-	}
-	if err != nil {
-		_ = db.Close()
 		return nil, err
 	}
 	return &session{s: s, w: w, db: db, conn: conn, adminID: admin.Id, tokenKey: admin.TokenKey(), tx: 'I',

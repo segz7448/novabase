@@ -97,6 +97,12 @@ export const SECTIONS = [
         hint: "Versioned JSON config and A/B experiments",
     },
     {
+        id: "reactive-queries",
+        label: "Reactive queries",
+        icon: "ri-refresh-line",
+        hint: "Saved SQL that pushes new rows when data changes",
+    },
+    {
         id: "live-queries",
         label: "Live queries",
         icon: "ri-radar-line",
@@ -233,6 +239,7 @@ export const GROUPS = [
             "feature-flags",
             "remote-config",
             "live-queries",
+            "reactive-queries",
             "geo-search",
             "logs",
             "realtime",

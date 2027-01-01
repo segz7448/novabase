@@ -28,6 +28,7 @@ import { platform } from "@/studio/platform";
 import { policiesEditor } from "@/studio/policiesEditor";
 import { policyTests } from "@/studio/policyTests";
 import { promptRegressions } from "@/studio/promptRegressions";
+import { reactiveQueries } from "@/studio/reactiveQueries";
 import { realSpeed } from "@/studio/realSpeed";
 import { foregroundAdmin, liveTelemetryAdmin, localTriggersAdmin } from "@/studio/realtimeAdmin";
 import { realtimeViewer } from "@/studio/realtimeViewer";
@@ -80,6 +81,8 @@ export function pageStudio(route) {
         ? localTriggersAdmin()
         : section.id == "live-telemetry"
         ? liveTelemetryAdmin()
+        : section.id == "reactive-queries"
+        ? reactiveQueries()
         : section.id == "live-queries"
         ? liveQueries()
         : section.id == "geo-search"
