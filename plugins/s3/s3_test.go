@@ -229,6 +229,16 @@ func TestDeleteNonEmptyBucket(t *testing.T) {
 	}
 }
 
+// tamper always changes the signature. Overwriting the tail with a fixed value
+// left one signature in 256 intact, and the request then rightly succeeded.
+func tamper(authorization string) string {
+	last := "0"
+	if strings.HasSuffix(authorization, last) {
+		last = "1"
+	}
+	return authorization[:len(authorization)-1] + last
+}
+
 func TestAuthFailures(t *testing.T) {
 	f := setup(t)
 	// no auth header
@@ -240,7 +250,7 @@ func TestAuthFailures(t *testing.T) {
 	}
 	// tampered signature
 	req = f.signRequest(t, "GET", Base, nil, nil)
-	req.Header.Set("Authorization", req.Header.Get("Authorization")[:len(req.Header.Get("Authorization"))-2]+"00")
+	req.Header.Set("Authorization", tamper(req.Header.Get("Authorization")))
 	rec = httptest.NewRecorder()
 	f.h.ServeHTTP(rec, req)
 	if rec.Code != 403 {
