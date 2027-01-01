@@ -34,6 +34,18 @@ def port_url(port, path):
     return f'http://{HOST}:{port}{path}'
 
 
+def traced_server(tracer, binary):
+    """The child of strace that runs the server. strace also starts short-lived
+    helper children of its own, which must not be mistaken for it."""
+    for child in Path(f'/proc/{tracer}/task/{tracer}/children').read_text().split():
+        try:
+            if os.path.samefile(f'/proc/{child}/exe', binary):
+                return int(child)
+        except OSError:
+            pass
+    return None
+
+
 @contextmanager
 def boot(binary, folder, functions, quiet=False, calls=False, trace=None, label='server', env_overrides=None):
     port, profile = free_port(), free_port()
@@ -59,9 +71,7 @@ def boot(binary, folder, functions, quiet=False, calls=False, trace=None, label=
             for _ in range(200):
                 expect(proc.poll() is None, 'server exited while starting')
                 if trace and pid is None:
-                    children = Path(f'/proc/{proc.pid}/task/{proc.pid}/children').read_text().split()
-                    if children:
-                        pid = int(children[0])
+                    pid = traced_server(proc.pid, binary)
                 try:
                     api.request('GET','/api/health')
                     expect(pid is not None, 'server PID for trace not found')
