@@ -97,7 +97,10 @@ import (
 func main() {
 	// keep more warm database connections: under many concurrent requests the
 	// default of 15 idle connections makes the pool open and close connections
-	advisor := sqliteadvisor.New(os.Getenv("NOVABASE_SQLITE_ADVISOR") == "1")
+	autoIndex := os.Getenv("NOVABASE_AUTO_INDEX") == "1"
+	advisor := sqliteadvisor.New(os.Getenv("NOVABASE_SQLITE_ADVISOR") == "1" || autoIndex)
+	advisor.AutoIndex = autoIndex
+	advisor.Profile = os.Getenv("NOVABASE_QUERY_PROFILE") == "1"
 	app := novabase.NewWithConfig(novabase.Config{
 		DBConnect:        advisor.Connect,
 		DefaultDev:       strings.HasPrefix(os.Args[0], os.TempDir()+"/go-build"),

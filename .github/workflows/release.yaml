@@ -62,6 +62,7 @@ jobs:
           python3 examples/local-testing/branch_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/materialized_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/pgwire_smoke.py "$RUNNER_TEMP/novabase-integration"
+          python3 examples/local-testing/auto_index_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/angular_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/recovery_smoke.py "$RUNNER_TEMP/novabase-integration"
           python3 examples/local-testing/install_update_smoke.py "$RUNNER_TEMP/novabase-integration"

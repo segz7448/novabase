@@ -36,6 +36,14 @@ type Advisor struct {
 	mu      sync.Mutex
 	groups  map[key]*samples
 	skipped uint64
+
+	// Set both before the database opens. Each is a separate opt-in.
+	Profile   bool // time every read, grouped by SQL with literals removed
+	AutoIndex bool // create indexes for slow, frequent, recognized filters
+
+	shapes        map[string]*samples
+	shapeTotal    map[string]time.Duration
+	shapesSkipped uint64
 }
 type finding struct {
 	Collection string  `json:"collection"`
@@ -53,19 +61,31 @@ type report struct {
 	Minimum  int       `json:"minimum"`
 	Dropped  uint64    `json:"dropped"`
 	Findings []finding `json:"findings"`
+
+	ProfileEnabled bool        `json:"profileEnabled"`
+	ProfileDropped uint64      `json:"profileDropped"`
+	Profile        []profiled  `json:"profile"`
+	AutoIndex      bool        `json:"autoIndex"`
+	AutoIndexes    []autoIndex `json:"autoIndexes"`
 }
 
 // Connect wraps an app's DB connector. Opt-in taps run only against the primary data DB.
 func New(enabled bool) *Advisor { return &Advisor{enabled: enabled, groups: make(map[key]*samples)} }
 func (a *Advisor) Connect(path string) (*dbx.DB, error) {
 	db, err := core.DefaultDBConnect(path)
-	if err == nil && a.enabled && filepath.Base(path) == "data.db" {
+	if err == nil && (a.enabled || a.Profile) && filepath.Base(path) == "data.db" {
 		db.QueryObserveFunc = a.observe
 	}
 	return db, err
 }
 func (a *Advisor) observe(elapsed time.Duration, template string, failure error) {
-	if failure != nil || len(template) > 800 {
+	if failure != nil {
+		return
+	}
+	if a.Profile {
+		a.profile(elapsed, template)
+	}
+	if !a.enabled || len(template) > 800 {
 		return
 	}
 	m := shape.FindStringSubmatch(template)
@@ -203,8 +223,15 @@ func (a *Advisor) Register(app core.App) {
 			e.Response.Header().Set("Cache-Control", "no-store")
 			ctx, cancel := context.WithTimeout(e.Request.Context(), 2*time.Second)
 			defer cancel()
-			return e.JSON(200, a.read(ctx, e.App))
+			result := a.read(ctx, e.App)
+			a.readProfile(&result)
+			result.AutoIndex = a.AutoIndex
+			result.AutoIndexes = autoIndexes(e.App)
+			return e.JSON(200, result)
 		}).Bind(apis.RequireSuperuserAuth())
 		return e.Next()
 	})
+	if a.AutoIndex {
+		a.runAutoIndex(app)
+	}
 }
