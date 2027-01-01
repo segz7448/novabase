@@ -42,6 +42,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,9 +59,9 @@ const configReady = "__nbVectorConfigReady"
 var safeRe = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 
 type conf struct {
-	collection, field, metric, encoding   string
-	dims                                  int
-	embedFrom, embedURL, embedModel, keyE string
+	collection, field, metric, encoding, index string
+	dims                                       int
+	embedFrom, embedURL, embedModel, keyE      string
 }
 
 type plugin struct{ app core.App }
@@ -76,6 +77,18 @@ func MustRegister(app core.App) {
 func Register(app core.App) error {
 	p := &plugin{app: app}
 	instances.Store(app, p)
+	app.OnCollectionUpdateExecute().BindFunc(func(e *core.CollectionEvent) error {
+		if err := keepAngularSources(e.App, e.Collection); err != nil {
+			return err
+		}
+		return e.Next()
+	})
+	app.OnCollectionDeleteExecute().BindFunc(func(e *core.CollectionEvent) error {
+		if err := refuseAngularSourceEdit(e.App, e.Collection); err != nil {
+			return err
+		}
+		return e.Next()
+	})
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		e.App.Store().Remove(configReady)
 		if err := e.Next(); err != nil {
@@ -213,11 +226,18 @@ func Register(app core.App) error {
 
 func (p *plugin) ensureConfig() error {
 	encoding := &core.SelectField{Name: "encoding", MaxSelect: 1, Values: []string{float32Encoding, int8Encoding, int4Encoding, binaryEncoding}}
+	index := &core.SelectField{Name: "index", MaxSelect: 1, Values: []string{angularIndex}}
 	if existing, err := p.app.FindCollectionByNameOrId(ConfigCollection); err == nil {
-		if existing.Fields.GetByName("encoding") != nil {
+		changed := false
+		for _, f := range []core.Field{encoding, index} {
+			if existing.Fields.GetByName(f.GetName()) == nil {
+				existing.Fields.Add(f)
+				changed = true
+			}
+		}
+		if !changed {
 			return nil
 		}
-		existing.Fields.Add(encoding)
 		return p.app.Save(existing)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -226,6 +246,7 @@ func (p *plugin) ensureConfig() error {
 	c.System = true
 	c.Fields.Add(
 		encoding,
+		index,
 		&core.TextField{Name: "collection", Required: true},
 		&core.TextField{Name: "field", Required: true},
 		&core.NumberField{Name: "dims", Required: true, OnlyInt: true, Min: floatPtr(1), Max: floatPtr(8192)},
@@ -251,7 +272,7 @@ func toConf(r *core.Record) conf {
 	if encoding == "" {
 		encoding = float32Encoding
 	}
-	return conf{encoding: encoding, collection: r.GetString("collection"), field: r.GetString("field"), dims: r.GetInt("dims"), metric: m,
+	return conf{encoding: encoding, index: r.GetString("index"), collection: r.GetString("collection"), field: r.GetString("field"), dims: r.GetInt("dims"), metric: m,
 		embedFrom: r.GetString("embed_from"), embedURL: r.GetString("embed_url"), embedModel: r.GetString("embed_model"), keyE: r.GetString("embed_key_env")}
 }
 
@@ -280,6 +301,16 @@ func tableName(c conf) string {
 }
 
 func dropIndex(app core.App, c conf) error {
+	if c.index == angularIndex || app.HasTable(pendingName(c)) {
+		for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+			if _, err := app.DB().NewQuery("DROP TRIGGER IF EXISTS " + ident(pendingTrigger(c, op))).Execute(); err != nil {
+				return err
+			}
+		}
+		if _, err := app.DB().NewQuery("DROP TABLE IF EXISTS " + pendingTable(c)).Execute(); err != nil {
+			return err
+		}
+	}
 	_, err := app.DB().NewQuery("DROP TABLE IF EXISTS " + table(c)).Execute()
 	return err
 }
@@ -350,8 +381,15 @@ func storeVector(app core.App, c conf, id, raw string) error {
 			changes += ",center=excluded.center"
 		}
 	}
+	sig := 0
+	if c.index == angularIndex {
+		sig, _ = angularSignature(v)
+		cols += ",bucket"
+		values += ",{:bucket}"
+		changes += ",bucket=excluded.bucket"
+	}
 	_, err = app.DB().NewQuery("INSERT INTO " + table(c) + " (" + cols + ") VALUES (" + values + ") ON CONFLICT(id) DO UPDATE SET " + changes).
-		Bind(dbx.Params{"i": id, "n": norm, "v": blob, "s": scale, "c": center}).Execute()
+		Bind(dbx.Params{"i": id, "n": norm, "v": blob, "s": scale, "c": center, "bucket": sig}).Execute()
 	return err
 }
 
@@ -362,10 +400,20 @@ func syncOne(app core.App, c conf, id string) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	return storeVector(app, c, id, raw)
+	if err = storeVector(app, c, id, raw); err != nil {
+		return err
+	}
+	if c.index == angularIndex {
+		_, err = app.DB().NewQuery("DELETE FROM " + pendingTable(c) + " WHERE id={:id}").Bind(dbx.Params{"id": id}).Execute()
+		return err
+	}
+	return nil
 }
 
 func rebuild(app core.App, c conf, force bool) error {
+	if c.index == angularIndex && (c.metric != "cosine" || c.dims < 32 || c.dims > 8192) {
+		return errors.New("angular12 requires cosine vectors between 32 and 8192 dimensions")
+	}
 	col, err := app.FindCollectionByNameOrId(c.collection)
 	if err != nil {
 		return err
@@ -374,19 +422,32 @@ func rebuild(app core.App, c conf, force bool) error {
 		return errors.New("vector field must name an existing collection field")
 	}
 	if !force && app.HasTable(tableName(c)) {
-		var extra int
-		if err := app.DB().NewQuery(`SELECT count(*) FROM pragma_table_info({:t}) WHERE name IN ('scale','center')`).Bind(dbx.Params{"t": tableName(c)}).Row(&extra); err != nil {
+		var installed string
+		if err := app.DB().NewQuery(`SELECT coalesce(group_concat(name,','),'') FROM
+			(SELECT name FROM pragma_table_info({:t}) WHERE name IN ('scale','center','bucket') ORDER BY name)`).Bind(dbx.Params{"t": tableName(c)}).Row(&installed); err != nil {
 			return err
 		}
-		expected := 0
-		if c.encoding != float32Encoding {
-			expected = 1
+		var expected []string
+		if c.index == angularIndex {
+			expected = append(expected, "bucket")
 		}
 		if c.encoding == binaryEncoding {
-			expected = 2
+			expected = append(expected, "center")
 		}
-		if expected == extra {
-			return nil
+		if c.encoding != float32Encoding {
+			expected = append(expected, "scale")
+		}
+		if installed == strings.Join(expected, ",") {
+			if c.index != angularIndex {
+				return nil
+			}
+			ready, err := activePending(app, c)
+			if err != nil {
+				return err
+			}
+			if ready {
+				return drainPending(app, c)
+			}
 		}
 	}
 	if err := dropIndex(app, c); err != nil {
@@ -399,8 +460,16 @@ func rebuild(app core.App, c conf, force bool) error {
 	if c.encoding == binaryEncoding {
 		schema += ", center REAL NOT NULL"
 	}
+	if c.index == angularIndex {
+		schema += ", bucket INTEGER NOT NULL"
+	}
 	if _, err := app.DB().NewQuery("CREATE TABLE " + table(c) + schema + ")").Execute(); err != nil {
 		return err
+	}
+	if c.index == angularIndex {
+		if _, err := app.DB().NewQuery("CREATE INDEX " + ident(tableName(c)+"_angular") + " ON " + table(c) + "(bucket)").Execute(); err != nil {
+			return err
+		}
 	}
 	last := ""
 	for {
@@ -413,6 +482,9 @@ func rebuild(app core.App, c conf, force bool) error {
 			return err
 		}
 		if len(rows) == 0 {
+			if c.index == angularIndex {
+				return installPending(app, c)
+			}
 			return nil
 		}
 		for _, r := range rows {
@@ -541,7 +613,7 @@ func (p *plugin) top(c conf, q []float32, k int) ([]hit, error) {
 }
 
 func (p *plugin) topContext(ctx context.Context, c conf, q []float32, k int) ([]hit, error) {
-	if k <= 0 || k > 500 || len(q) != c.dims {
+	if k <= 0 || k > 500 || len(q) != c.dims || (c.index == angularIndex && (len(q) < 32 || len(q) > 8192)) {
 		return nil, errors.New("invalid vector or limit")
 	}
 	var qn, qsum float64
@@ -567,7 +639,15 @@ func (p *plugin) topContext(ctx context.Context, c conf, q []float32, k int) ([]
 			lut = binaryLookup(q)
 		}
 	}
-	rows, err := p.app.DB().NewQuery("SELECT " + columns + " FROM " + table(c)).WithContext(ctx).Rows()
+	statement := "SELECT " + columns + " FROM " + table(c)
+	if c.index == angularIndex {
+		keys := make([]string, 0, angularProbeCount)
+		for _, n := range angularProbes(q) {
+			keys = append(keys, strconv.Itoa(n))
+		}
+		statement += " WHERE bucket IN (" + strings.Join(keys, ",") + ") AND NOT EXISTS(SELECT 1 FROM " + pendingTable(c) + ")"
+	}
+	rows, err := p.app.DB().NewQuery(statement).WithContext(ctx).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -621,6 +701,9 @@ func (p *plugin) topContext(ctx context.Context, c conf, q []float32, k int) ([]
 		if err != nil {
 			return nil, err
 		}
+	}
+	if c.index == angularIndex && len(out) < k {
+		return p.scanSource(ctx, c, q, qn, k, "", nil)
 	}
 	sort.Slice(out, func(i, j int) bool { return better(out[i], out[j]) })
 	return out[:min(k, len(out))], nil
@@ -746,16 +829,7 @@ func (p *plugin) search(e *core.RequestEvent) error {
 	if !e.HasSuperuserAuth() && col.ListRule != nil && *col.ListRule != "" {
 		candidates *= 5
 	}
-	var hits []hit
-	if in.Exact && c.encoding != float32Encoding {
-		var qn float64
-		for _, x := range q {
-			qn += float64(x) * float64(x)
-		}
-		hits, err = p.scanSource(e.Request.Context(), *c, q, math.Sqrt(qn), candidates, "", nil)
-	} else {
-		hits, err = p.topContext(e.Request.Context(), *c, q, candidates)
-	}
+	hits, err := p.rankHits(e.Request.Context(), *c, q, candidates, in.Exact)
 	if err != nil {
 		return e.InternalServerError("", err)
 	}
@@ -798,7 +872,7 @@ func (p *plugin) search(e *core.RequestEvent) error {
 	if items == nil {
 		items = []map[string]any{}
 	}
-	return e.JSON(http.StatusOK, map[string]any{"metric": c.metric, "field": c.field, "encoding": c.encoding, "approximate": c.encoding != float32Encoding && !in.Exact, "total": len(items), "items": items})
+	return e.JSON(http.StatusOK, map[string]any{"metric": c.metric, "field": c.field, "encoding": c.encoding, "index": c.index, "approximate": (c.encoding != float32Encoding || c.index == angularIndex) && !in.Exact, "total": len(items), "items": items})
 }
 
 var instances sync.Map // core.App -> *plugin
@@ -808,15 +882,28 @@ var instances sync.Map // core.App -> *plugin
 // empty to use the first registered vector field. It does not apply access
 // rules, the caller must.
 func Rank(app core.App, collection, field string, vec []float32, text string, n int) ([]string, error) {
+	ids, _, err := RankContext(context.Background(), app, collection, field, vec, text, n, false)
+	return ids, err
+}
+
+type RankInfo struct {
+	Index       string `json:"index,omitempty"`
+	Encoding    string `json:"encoding"`
+	Approximate bool   `json:"approximate"`
+}
+
+// RankContext is the internal vector leg of hybrid search. The caller still
+// applies collection access rules before returning records.
+func RankContext(ctx context.Context, app core.App, collection, field string, vec []float32, text string, n int, exact bool) ([]string, RankInfo, error) {
 	v, ok := instances.Load(app)
 	if !ok {
-		return nil, errors.New("vector plugin is not registered")
+		return nil, RankInfo{}, errors.New("vector plugin is not registered")
 	}
 	p := v.(*plugin)
 	var c *conf
 	cs, err := confs(app, collection)
 	if err != nil {
-		return nil, err
+		return nil, RankInfo{}, err
 	}
 	for _, x := range cs {
 		if field == "" || x.field == field {
@@ -826,28 +913,49 @@ func Rank(app core.App, collection, field string, vec []float32, text string, n 
 		}
 	}
 	if c == nil {
-		return nil, errors.New("no vector field is registered for this collection")
+		return nil, RankInfo{}, errors.New("no vector field is registered for this collection")
 	}
 	q := vec
 	if q == nil {
 		if c.embedURL == "" {
-			return nil, errors.New("this field has no embed_url, send a vector instead")
+			return nil, RankInfo{}, errors.New("this field has no embed_url, send a vector instead")
 		}
 		var err error
 		if q, err = c.embed(text); err != nil {
-			return nil, fmt.Errorf("embedding failed: %w", err)
+			return nil, RankInfo{}, fmt.Errorf("embedding failed: %w", err)
 		}
 	}
 	if len(q) != c.dims {
-		return nil, fmt.Errorf("vector has %d dimensions, expected %d", len(q), c.dims)
+		return nil, RankInfo{}, fmt.Errorf("vector has %d dimensions, expected %d", len(q), c.dims)
 	}
-	hits, err := p.top(*c, q, n)
+	info := RankInfo{Index: c.index, Encoding: c.encoding, Approximate: !exact && (c.encoding != float32Encoding || c.index == angularIndex)}
+	hits, err := p.rankHits(ctx, *c, q, n, exact)
 	if err != nil {
-		return nil, err
+		return nil, RankInfo{}, err
 	}
 	ids := make([]string, len(hits))
 	for i, h := range hits {
 		ids[i] = h.id
 	}
-	return ids, nil
+	return ids, info, nil
+}
+
+func (p *plugin) rankHits(ctx context.Context, c conf, q []float32, n int, exact bool) ([]hit, error) {
+	if n < 1 || n > 500 || len(q) != c.dims {
+		return nil, errors.New("invalid vector or limit")
+	}
+	if exact {
+		if c.encoding != float32Encoding || c.index == angularIndex {
+			var norm float64
+			for _, x := range q {
+				v := float64(x)
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return nil, errors.New("invalid vector number")
+				}
+				norm += v * v
+			}
+			return p.scanSource(ctx, c, q, math.Sqrt(norm), n, "", nil)
+		}
+	}
+	return p.topContext(ctx, c, q, n)
 }

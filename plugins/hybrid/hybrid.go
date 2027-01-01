@@ -59,12 +59,13 @@ func search(e *core.RequestEvent) error {
 		return e.ForbiddenError("Only superusers can search this collection.", nil)
 	}
 	var in struct {
-		Q       string             `json:"q"`
-		Vector  []float32          `json:"vector"`
-		Field   string             `json:"field"`
-		Limit   int                `json:"limit"`
-		K       float64            `json:"k"`
-		Weights map[string]float64 `json:"weights"`
+		Q           string             `json:"q"`
+		Vector      []float32          `json:"vector"`
+		Field       string             `json:"field"`
+		Limit       int                `json:"limit"`
+		K           float64            `json:"k"`
+		Weights     map[string]float64 `json:"weights"`
+		ExactVector bool               `json:"exactVector"`
 	}
 	if err := e.BindBody(&in); err != nil {
 		return e.BadRequestError("Invalid body.", err)
@@ -93,6 +94,7 @@ func search(e *core.RequestEvent) error {
 	var lists [][]string
 	var weights []float64
 	used := map[string]string{}
+	var vectorInfo *vector.RankInfo
 	if in.Q != "" {
 		if ids, err := fts.Rank(e.App, col, in.Q, pool); err == nil {
 			lists, weights = append(lists, ids), append(weights, wt)
@@ -102,7 +104,8 @@ func search(e *core.RequestEvent) error {
 		}
 	}
 	if in.Vector != nil || in.Q != "" {
-		if ids, err := vector.Rank(e.App, col.Name, in.Field, in.Vector, in.Q, pool); err == nil {
+		if ids, rankInfo, err := vector.RankContext(e.Request.Context(), e.App, col.Name, in.Field, in.Vector, in.Q, pool, in.ExactVector); err == nil {
+			vectorInfo = &rankInfo
 			lists, weights = append(lists, ids), append(weights, wv)
 			used["vector"] = "ok"
 		} else {
@@ -166,5 +169,5 @@ func search(e *core.RequestEvent) error {
 	for i, r := range kept {
 		items[i]["record"] = r
 	}
-	return e.JSON(http.StatusOK, map[string]any{"k": in.K, "used": used, "total": len(items), "items": items})
+	return e.JSON(http.StatusOK, map[string]any{"k": in.K, "used": used, "vector": vectorInfo, "total": len(items), "items": items})
 }
