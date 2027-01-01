@@ -14,6 +14,7 @@ import (
 	"github.com/segz7448/novabase/tools/osutils"
 	"github.com/segz7448/novabase/tools/seal"
 	"github.com/segz7448/novabase/tools/security"
+	"github.com/segz7448/novabase/tools/signed"
 )
 
 // RestoreBackup restores the backup with the specified name and restarts
@@ -196,9 +197,9 @@ func (app *BaseApp) RestoreBackup(ctx context.Context, name string) error {
 	})
 }
 
-// extractBackup extracts a plain or encrypted backup archive into dir.
-// An encrypted archive is decrypted in full, and so proven whole and
-// untouched, before anything is extracted.
+// extractBackup extracts a backup archive into dir. With Unseal set, every
+// archive passes through it into a temporary copy, which proves an encrypted
+// or signed one whole and untouched before anything is extracted.
 func extractBackup(e *BackupEvent, archivePath, dir string) error {
 	f, err := os.Open(archivePath)
 	if err != nil {
@@ -206,19 +207,16 @@ func extractBackup(e *BackupEvent, archivePath, dir string) error {
 	}
 	defer f.Close()
 
-	head := make([]byte, 8)
-	n, err := io.ReadFull(f, head)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return err
-	}
-	if !seal.IsSealed(head[:n]) {
-		return archive.Extract(archivePath, dir)
-	}
 	if e.Unseal == nil {
-		return errors.New("this backup is encrypted and no backup key is configured")
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return err
+		head := make([]byte, 8)
+		n, err := io.ReadFull(f, head)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			return err
+		}
+		if seal.IsSealed(head[:n]) || signed.IsSigned(head[:n]) {
+			return errors.New("this backup is encrypted or signed and no backup key is configured")
+		}
+		return archive.Extract(archivePath, dir)
 	}
 	plain, err := e.Unseal(f)
 	if err != nil {

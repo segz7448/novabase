@@ -19,6 +19,7 @@ Start with the [README control-plane tour](../README.md#control-plane-tour) for 
 | Backup encryption | [Opt-in, owner-chosen encryption of backups](backup-encryption.md) | `plugins/backupcrypt`, `tools/seal` | `NOVABASE_BACKUP_ENCRYPTION`, `novabase encryption` |
 | File encryption | [Opt-in, owner-chosen encryption of uploaded files](file-encryption.md) | `plugins/filecrypt`, `tools/sealedfs` | `NOVABASE_FILE_ENCRYPTION` |
 | External key managers | [Vault, AWS, Google and Azure keys for backups and files](external-keys.md) | `tools/kms` | `NOVABASE_BACKUP_KMS_KEY`, `NOVABASE_FILE_KMS_KEY` |
+| Post-quantum backups | [Hybrid recipient keys and signatures](post-quantum.md) | `tools/seal`, `tools/signed` | `NOVABASE_BACKUP_RECIPIENT`, `NOVABASE_BACKUP_SIGN_KEY`, `NOVABASE_BACKUP_VERIFY_KEY` |
 | Durable record webhooks | [SQLite transactional deliveries](sqlite-record-webhooks.md) | `plugins/agenthooks`, `plugins/queues` | Stable signed delivery IDs |
 | Change data capture | [SQLite-level change feed, Turbo Engine X100](change-data-capture.md) | `plugins/cdc` | Off until `NOVABASE_CDC` is set |
 | Instance sync | [Two-instance active/active replication](instance-sync.md) | `plugins/instancesync` | Off until `NOVABASE_INSTANCE_SYNC_CONFIG` is set |

@@ -106,7 +106,8 @@ type BackupEvent struct {
 	// Seal, when a handler sets it during create, encrypts the whole archive
 	// on its way to disk. Nil leaves the backup as a plain zip.
 	Seal func(io.Writer) (io.WriteCloser, error)
-	// Unseal opens an encrypted archive during restore.
+	// Unseal opens an encrypted or signed archive during restore. When set it
+	// receives every archive, as an *os.File.
 	Unseal func(io.Reader) (io.Reader, error)
 }
 

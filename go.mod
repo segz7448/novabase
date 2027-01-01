@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/benbjohnson/litestream v0.5.20
+	github.com/cloudflare/circl v1.6.5
 	github.com/disintegration/imaging v1.6.2
 	github.com/domodwyer/mailyak/v3 v3.6.2
 	github.com/dop251/goja v0.0.0-20261023121931-6ace4dde0b29

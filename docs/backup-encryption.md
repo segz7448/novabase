@@ -61,3 +61,5 @@ NOVABASE_BACKUP_KEY_FILE=/secure/backup.key novabase encryption decrypt nb_backu
   readable-by-others key file, key inside the data directory) does not start.
 
 The key can also stay in an [external key manager](external-keys.md).
+
+Backups can also be sealed to a public key and signed: see [post-quantum backups](post-quantum.md).

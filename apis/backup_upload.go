@@ -9,6 +9,7 @@ import (
 	"github.com/segz7448/novabase/core/validators"
 	"github.com/segz7448/novabase/tools/filesystem"
 	"github.com/segz7448/novabase/tools/seal"
+	"github.com/segz7448/novabase/tools/signed"
 )
 
 func backupUpload(e *core.RequestEvent) error {
@@ -67,7 +68,7 @@ func uploadedBackupType(value any) error {
 			head := make([]byte, 8)
 			n, _ := io.ReadFull(f, head)
 			_ = f.Close()
-			if seal.IsSealed(head[:n]) {
+			if seal.IsSealed(head[:n]) || signed.IsSigned(head[:n]) {
 				return nil
 			}
 		}

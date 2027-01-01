@@ -111,7 +111,7 @@ func post(ctx context.Context, address string, body any, headers map[string]stri
 type Keys struct {
 	primary provider
 	others  []provider
-	local   *seal.LocalKeys
+	local   seal.Wrapper
 
 	mu    sync.Mutex
 	cache map[[32]byte]cached
@@ -124,7 +124,10 @@ type cached struct {
 
 // New builds the keys from URIs and optional local keys. With no URI the local
 // keys do the wrapping.
-func New(uris []string, local *seal.LocalKeys) (*Keys, error) {
+func New(uris []string, local seal.Wrapper) (*Keys, error) {
+	if ring, ok := local.(*seal.LocalKeys); ok && ring == nil {
+		local = nil
+	}
 	k := &Keys{local: local, cache: map[[32]byte]cached{}}
 	for _, uri := range uris {
 		p, err := open(uri)
@@ -173,7 +176,7 @@ func (k *Keys) Wrap(ctx context.Context, dataKey, header []byte) (string, []byte
 // Unwrap implements seal.Wrapper. Opened data keys are remembered for a few
 // minutes so that reading a file often does not call the manager each time.
 func (k *Keys) Unwrap(ctx context.Context, keyID string, wrapped, header []byte) ([]byte, error) {
-	if strings.HasPrefix(keyID, "local-") {
+	if strings.HasPrefix(keyID, "local-") || strings.HasPrefix(keyID, "pq-") {
 		if k.local == nil {
 			return nil, seal.ErrNoKey
 		}
@@ -230,17 +233,15 @@ func env(name string) (string, error) {
 // returns nil when neither is set.
 func FromEnv(keyFileVar, kmsVar string) (seal.Wrapper, error) {
 	paths, uris := seal.SplitPaths(os.Getenv(keyFileVar)), seal.SplitPaths(os.Getenv(kmsVar))
-	var local *seal.LocalKeys
+	var local seal.Wrapper
 	if len(paths) > 0 {
-		var err error
-		if local, err = seal.LoadKeys(paths); err != nil {
+		ring, err := seal.LoadRing(paths, nil)
+		if err != nil {
 			return nil, err
 		}
+		local = ring
 	}
 	if len(uris) == 0 {
-		if local == nil {
-			return nil, nil
-		}
 		return local, nil
 	}
 	return New(uris, local)
