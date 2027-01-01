@@ -43,6 +43,8 @@ type Config struct {
 	Members          []pair.Member       `json:"members,omitempty"`
 	Links            map[uint8]Link      `json:"links,omitempty"`
 	Failover         bool                `json:"failover,omitempty"`
+	// CRDT names fields whose concurrent edits combine instead of conflicting.
+	CRDT map[string]map[string]string `json:"crdt,omitempty"` // collection ID, field, kind
 }
 
 // Link describes one authenticated direct connection to the hub or a spoke.
@@ -309,6 +311,11 @@ func (p *plugin) bootstrap(app core.App) error {
 }
 
 func describe(app core.App, c Config) (pair.Pair, error) {
+	for id := range c.CRDT {
+		if _, ok := c.Collections[id]; !ok {
+			return pair.Pair{}, errors.New("conflict-free fields must belong to a synced collection")
+		}
+	}
 	v := pair.Pair{LocalID: c.Node, Epoch: c.Epoch, Slot: c.Slot, RemoteID: c.Peer, RemoteEpoch: c.PeerEpoch, Scope: map[string]pair.Projection{}, BaselineDigest: strings.ToLower(c.BaselineDigest), Members: c.Members, Failover: c.Failover}
 	for id, fields := range c.Collections {
 		col, err := app.FindCollectionByNameOrId(id)
@@ -329,7 +336,11 @@ func describe(app core.App, c Config) (pair.Pair, error) {
 			}
 			keys[field] = true
 		}
-		v.Scope[id] = pair.Projection{Schema: schema, Fields: keys}
+		kinds, err := describeKinds(col, keys, c.CRDT[id])
+		if err != nil {
+			return pair.Pair{}, err
+		}
+		v.Scope[id] = pair.Projection{Schema: schema, Fields: keys, Kinds: kinds}
 	}
 	return v, nil
 }
@@ -564,3 +575,29 @@ func (p *plugin) deliver(ctx context.Context, sender *wire.Sender, next func(cor
 }
 
 var _ http.Handler = wire.Receiver{}
+
+// describeKinds refuses field settings under which a correct merge could still
+// fail local validation and stop replication.
+func describeKinds(col *core.Collection, synced map[string]bool, wanted map[string]string) (map[string]string, error) {
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	for name, kind := range wanted {
+		if !synced[name] {
+			return nil, errors.New("conflict-free field is not in the sync scope: " + name)
+		}
+		switch f := col.Fields.GetByName(name).(type) {
+		case *core.NumberField:
+			if kind != records.KindCounter || !f.OnlyInt || f.Required || f.Min != nil || f.Max != nil {
+				return nil, errors.New("a counter must be a whole-number field with no required, minimum or maximum setting: " + name)
+			}
+		case *core.SelectField:
+			if kind != records.KindSet || !f.IsMultiple() || f.MaxSelect < len(f.Values) || f.Required {
+				return nil, errors.New("a set must be an optional multiple select that allows every choice at once: " + name)
+			}
+		default:
+			return nil, errors.New("only number and multiple select fields can be conflict-free: " + name)
+		}
+	}
+	return wanted, nil
+}

@@ -23,6 +23,8 @@ type Record struct {
 	Schema     string                  `json:"schema"`
 	Presence   causal.Field            `json:"presence"`
 	Fields     map[string]causal.Field `json:"fields"`
+	Counters   map[string]Counter      `json:"counters,omitempty"`
+	Sets       map[string]Set          `json:"sets,omitempty"`
 }
 
 // Local describes one authorized mutation captured from the local database.
@@ -32,6 +34,7 @@ type Local struct {
 	Schema     string
 	Operation  string
 	Values     map[string]json.RawMessage
+	Kinds      map[string]string // conflict-free fields, by name
 }
 
 func Install(app core.App) error {
@@ -79,6 +82,26 @@ func (r Record) validate(collection, id string) error {
 			return errors.New("invalid replication field name")
 		}
 		if err := f.Validate(); err != nil {
+			return err
+		}
+	}
+	if len(r.Counters)+len(r.Sets)+len(r.Fields) > 500 {
+		return errors.New("invalid replication field count")
+	}
+	for k, c := range r.Counters {
+		if _, both := r.Fields[k]; both || k == "" || k == "id" {
+			return errors.New("invalid replication field name")
+		}
+		if err := c.validate(); err != nil {
+			return err
+		}
+	}
+	for k, s := range r.Sets {
+		_, field := r.Fields[k]
+		if _, counter := r.Counters[k]; field || counter || k == "" || k == "id" {
+			return errors.New("invalid replication field name")
+		}
+		if err := s.validate(); err != nil {
 			return err
 		}
 	}
@@ -142,6 +165,12 @@ func Capture(tx core.App, replica uint8, ch Local) (Record, error) {
 		return Record{}, err
 	}
 	for key, value := range ch.Values {
+		if kind := ch.Kinds[key]; kind != "" {
+			if err := r.capture(replica, key, kind, value); err != nil {
+				return Record{}, fmt.Errorf("capture field %s: %w", key, err)
+			}
+			continue
+		}
 		r.Fields[key], err = r.Fields[key].Assign(replica, value)
 		if err != nil {
 			return Record{}, fmt.Errorf("capture field %s: %w", key, err)
@@ -161,6 +190,20 @@ func (r Record) Within(slots int) bool {
 	for _, f := range r.Fields {
 		if !f.Within(slots) {
 			return false
+		}
+	}
+	for _, c := range r.Counters {
+		for i := max(slots, 0); i < causal.MaxReplicas; i++ {
+			if c.Up[i] != 0 || c.Down[i] != 0 {
+				return false
+			}
+		}
+	}
+	for _, s := range r.Sets {
+		for _, f := range s {
+			if !f.Within(slots) {
+				return false
+			}
 		}
 	}
 	return true
@@ -201,6 +244,7 @@ func (r Record) Projection() (map[string]json.RawMessage, bool) {
 			}
 		}
 	}
+	r.projectKinds(projected)
 	return projected, conflict
 }
 
@@ -261,6 +305,9 @@ func Merge(tx core.App, in Record) (Record, error) {
 		if err != nil {
 			return Record{}, fmt.Errorf("merge field %s: %w", key, err)
 		}
+	}
+	if err := local.mergeKinds(in); err != nil {
+		return Record{}, err
 	}
 	if err := save(tx, local); err != nil {
 		return Record{}, err

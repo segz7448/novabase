@@ -171,6 +171,33 @@ provisional field value; a concurrent delete hides the row until resolved. Super
 `POST .../conflicts/{collectionId}/{recordId}` with the returned `revision` and
 `choices` mapping fields to replica slots. A stale revision is rejected.
 
+## Conflict-free fields
+
+By default, two different values written to one field are both kept for review.
+For two kinds of field you can choose to combine them instead. Add `crdt` to
+every instance's config, naming fields that are already in `collections`:
+
+```json
+"crdt": {"stable_collection_id": {"views": "counter", "labels": "set"}}
+```
+
+- `counter`: a number field set to whole numbers only. Each instance's increases
+  and decreases are added together. Writing a plain value counts as the change
+  from what that instance showed, so two copies that both "reset to 0" from 10
+  each subtract 10 and the result is -10. Use a normal field where the last
+  reviewed value matters more than the sum. Stock levels that must not go
+  below zero are not safe as offline counters.
+- `set`: a multiple select that allows all of its choices at once. Adds and
+  removes combine. If one copy adds a choice while another removes it, it stays.
+  The order of choices is not preserved.
+
+A counter holds up to about 560 trillion in either direction; replication stops
+on a larger value. Neither may be required, and a counter may not have a minimum or maximum,
+because a correct merge could then fail validation and stop replication.
+Text, dates, relations and other fields keep the review behaviour. The choice
+is part of the group's identity: set it before enrollment, from a common
+baseline, and do not change it on a running group.
+
 ## Limits and recovery
 
 - Scope is explicit. Auth, schema, rules, system tables, relations, hidden or

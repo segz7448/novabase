@@ -111,7 +111,8 @@ def main():
             token=[None]*(count+1)
             token[0]=start(0,False)
             collection=call(0,'POST','/api/collections',{'name':'sharednotes','type':'base',
-                'fields':[{'name':f'field{i}','type':'text'} for i in range(count)]+[{'name':'title','type':'text'},{'name':'file','type':'file','maxSelect':1}]},token[0])
+                'fields':[{'name':f'field{i}','type':'text'} for i in range(count)]+[{'name':'title','type':'text'},{'name':'file','type':'file','maxSelect':1},
+                    {'name':'hits','type':'number','onlyInt':True},{'name':'tags','type':'select','maxSelect':4,'values':['a','b','c','d']}]},token[0])
             records='/api/collections/sharednotes/records'
             record=call(0,'POST',records,{'title':'start'},token[0])
             path=records+'/'+record['id']
@@ -130,7 +131,8 @@ def main():
                     links[count]={'origin':f'https://127.0.0.1:{ports[count]}',
                                   'inboundTokenEnv':f'NB_TEST_{count}_{i}','outboundTokenEnv':f'NB_TEST_{i}_{count}'}
                 c={**members[i],'slot':i,'members':members,'links':links,'failover':True,
-                   'collections':{collection['id']:[f'field{n}' for n in range(count)]+['title','file']}}
+                   'collections':{collection['id']:[f'field{n}' for n in range(count)]+['title','file','hits','tags']},
+                   'crdt':{collection['id']:{'hits':'counter','tags':'set'}}}
                 config[i].write_text(json.dumps(c))
                 c['baselineDigest']=json.loads(run(i,'instance-sync','fingerprint',config[i]).stdout)['digest']
                 config[i].write_text(json.dumps(c))
@@ -201,6 +203,22 @@ def main():
             wait(lambda:value(remaining,'field3')=='without quorum' and value(old,'field3')=='without quorum', 'pending write not relayed when quorum returned')
             token[replacement]=start(replacement,True)
             wait(lambda:all(value(i,'field3')=='without quorum' and value(i,'file')==filename for i in range(count)), 'restarted nodes did not agree')
+            # Counters and multiple selects: copies change the same fields while
+            # they cannot reach each other, and all of it survives.
+            def row(i):return call(i,'GET',path,token=token[i])
+            def combined(hits,tags):
+                return all(row(i)['hits']==hits and sorted(row(i)['tags'])==sorted(tags) for i in range(count))
+            call(0,'PATCH',path,{'hits':10,'tags':['a','b']},token[0])
+            wait(lambda:combined(10,['a','b']), 'starting values did not spread')
+            stop(1,hard=True); stop(2,hard=True)   # no quorum: nothing can sync
+            call(0,'PATCH',path,{'hits+':1,'tags+':['c']},token[0])
+            call(3,'PATCH',path,{'hits+':100,'tags+':['d'],'tags-':['a']},token[3])
+            assert row(0)['hits']==11 and row(3)['hits']==110
+            token[1]=start(1,True); token[2]=start(2,True)
+            wait(lambda:combined(111,['b','c','d']), 'offline counter and set edits did not combine')
+            for i in range(count): call(i,'PATCH',path,{'hits+':-(i+1)},token[i])
+            wait(lambda:combined(101,['b','c','d']), 'concurrent decrements were lost')
+            assert not call(0,'GET','/api/novabase/instance-sync/v1/admin/conflicts/'+collection['id'],token=token[0])['items']
             # A writer that is away holds its frames, then drains them.
             held=relay(0)[0]
             stop(3,hard=True)

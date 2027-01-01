@@ -27,7 +27,7 @@ func TestTwoSQLiteDatabasesMergeEditsAndKeepDeleteConflict(t *testing.T) {
 		var out Record
 		if err := a.RunInTransaction(func(tx core.App) error {
 			var err error
-			out, err = Capture(tx, node, Local{"notes", "example", "v1", op, values})
+			out, err = Capture(tx, node, Local{"notes", "example", "v1", op, values, nil})
 			return err
 		}); err != nil {
 			t.Fatal(err)

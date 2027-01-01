@@ -184,7 +184,7 @@ func (p Pair) seed(ctx context.Context, tx core.App, scope fingerprint.Scope, ve
 			}
 			// Both sides get the same initial dot. Slots start producing distinct
 			// updates only after this shared baseline has been committed.
-			captured, err := records.Capture(tx, 0, records.Local{Collection: c.Id, ID: r.ID, Schema: scope.Schema, Operation: "insert", Values: vals})
+			captured, err := records.Capture(tx, 0, records.Local{Collection: c.Id, ID: r.ID, Schema: scope.Schema, Operation: "insert", Values: vals, Kinds: p.Scope[c.Id].Kinds})
 			if err != nil {
 				return err
 			}

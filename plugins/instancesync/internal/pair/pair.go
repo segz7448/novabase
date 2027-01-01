@@ -31,6 +31,7 @@ const (
 type Projection struct {
 	Schema string
 	Fields map[string]bool
+	Kinds  map[string]string `json:",omitempty"` // conflict-free fields
 }
 
 // Member binds a fixed slot to its durable node identity and incarnation.
@@ -191,7 +192,7 @@ func (p Pair) Stage(app core.App) error {
 			if ch.Op == "update" && len(values) == 0 {
 				continue
 			}
-			rec, err := records.Capture(tx, p.Slot, records.Local{Collection: ch.CollectionID, ID: ch.RecordID, Schema: ch.Schema, Operation: ch.Op, Values: values})
+			rec, err := records.Capture(tx, p.Slot, records.Local{Collection: ch.CollectionID, ID: ch.RecordID, Schema: ch.Schema, Operation: ch.Op, Values: values, Kinds: projection.Kinds})
 			if err != nil {
 				return err
 			}
@@ -336,8 +337,18 @@ func (p Pair) ValidateWindow(w Window) error {
 			return errors.New("remote record has invalid identity or slots")
 		}
 		for field := range r.Fields {
-			if !s.Fields[field] {
+			if !s.Fields[field] || s.Kinds[field] != "" {
 				return errors.New("remote field not selected")
+			}
+		}
+		for field := range r.Counters {
+			if !s.Fields[field] || s.Kinds[field] != records.KindCounter {
+				return errors.New("remote counter not selected")
+			}
+		}
+		for field := range r.Sets {
+			if !s.Fields[field] || s.Kinds[field] != records.KindSet {
+				return errors.New("remote set not selected")
 			}
 		}
 	}
